@@ -97,7 +97,7 @@ GENERATED_NOTE = "SOURCE: the project's shot list says this picture was made by 
 
 PROMPT_HASH = hashlib.sha256((SYSTEM + USER + GENERATED_NOTE).encode("utf-8")).hexdigest()[:12]
 
-# ---- fable1 prompt set (docs/fable_prompts/judge.md): the same seven reply keys. Changes: typed narration is a
+# ---- fable1 prompt set (docs/FABLE_PROMPTS.md): the same seven reply keys. Changes: typed narration is a
 # false overlay, a panel over a picture is an overlay and not the kind, defect and noticeable follow one rule,
 # cut faces and half built panels are in the fault list. Measures taken with it are not comparable with
 # measures taken with SYSTEM (core.BENCHMARK was measured with SYSTEM).

@@ -60,7 +60,7 @@ MOTION = {
 }
 RULES = ("Keep the composition, the framing and every object exactly where it is. No new people, animals or "
          "objects. Nothing appears or disappears. No morphing. No text, letters or logos. No cut, no zoom, no camera move.")
-# ---- fable1 prompt set (docs/fable_prompts/stills.md): one camera rule for every kind (the old ai_image line
+# ---- fable1 prompt set (docs/FABLE_PROMPTS.md): one camera rule for every kind (the old ai_image line
 # allowed a drift that RULES forbade), and the rules say what stays instead of listing what must not come.
 MOTION_FABLE1 = {**MOTION,  # the map and illustration lines were tuned on probes and stay as they are
                  "ai_image": ("Gentle natural motion of what is already in the picture only: water, smoke, cloth, "

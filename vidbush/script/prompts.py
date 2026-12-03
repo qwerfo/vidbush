@@ -149,7 +149,7 @@ SCRIPT_SYSTEM = (
     "on screen. Tag each beat with the fact ids it uses. " + STYLE_RULES + " Reply with strict JSON only."
 )
 
-# fable1 prompt set (docs/fable_prompts/judge.md): no fixed audience (the request carries it), the writer is told
+# fable1 prompt set (docs/FABLE_PROMPTS.md): no fixed audience (the request carries it), the writer is told
 # that a picture is found for each clause, numbers carry their unit, the opening is the strongest stretch.
 SCRIPT_SYSTEM_FABLE1 = (
     "You write the narration of a long-form documentary video. A narrator reads your text aloud, and a picture "

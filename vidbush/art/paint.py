@@ -48,7 +48,7 @@ PAINT_SYSTEM = (
 # Phrased as a repaint of the given image: models keep the outlines of an image they edit far better than of
 # one they take as loose inspiration (run 3 probe: regional views were redrawn when asked for "a map of").
 PROMPT_VERSION = "p5"  # in variant file names: a changed prompt never reuses paintings of the old one
-# ---- fable1 prompt set (docs/fable_prompts/stills.md): a neutral role, what the words are used for, and two
+# ---- fable1 prompt set (docs/FABLE_PROMPTS.md): a neutral role, what the words are used for, and two
 # labelled examples of a touch from different subjects (the old unlabelled list came from one film).
 PAINT_SYSTEM_FABLE1 = (
     "You art-direct one painted map for a documentary film. The outlines of the map come from the film's own "

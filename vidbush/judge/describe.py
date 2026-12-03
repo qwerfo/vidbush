@@ -73,7 +73,7 @@ OUTPUT = {"shows": "", "people": {"count": 0, "doing": "", "facing_camera": Fals
           "period": "", "look": "unknown", "text_in_frame": "", "quality": [],
           "usable": [{"from": 0.0, "to": 0.0, "note": ""}]}
 
-# ---------------------------------------------------------------- prompt set fable1 (docs/fable_prompts/describer.md)
+# ---------------------------------------------------------------- prompt set fable1 (docs/FABLE_PROMPTS.md)
 # SYSTEM is shared. The reply keeps the original shape; kind, people.face and people.head_at_edge are optional.
 QUALITY_FABLE1 = QUALITY + ("overlaid_text",)
 KINDS = ("real_scene", "map", "chart", "table", "document", "artwork", "screen")

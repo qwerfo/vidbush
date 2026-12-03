@@ -698,7 +698,7 @@ REWRITE_SYSTEM = ("You rewrite one beat of documentary voiceover. Follow the ins
                   "em dashes. Reply with strict JSON only: {\"text\": \"<new beat text>\"}.")
 
 
-# fable1 prompt set (docs/fable_prompts/judge.md): the language of the beat, a length target, same reply shape.
+# fable1 prompt set (docs/FABLE_PROMPTS.md): the language of the beat, a length target, same reply shape.
 REWRITE_SYSTEM_FABLE1 = (
     "You rewrite one beat of a documentary voiceover for the editor of the film. The narrator speaks your text "
     "in place of the old beat and the pictures over it are retimed to its length, so stay close to the old "

@@ -166,7 +166,7 @@ def restate_prompt(scene_purpose: str, clauses: list[dict[str, Any]], pool: list
 
 # ---------------------------------------------------------------- prompt set fable1
 # Chosen at call time by pick_prompt and restate_prompt (and by ladder.py for the restate system prompt).
-# What changed and why is in docs/fable_prompts/picker.md. Order of each text: what the reply is used for,
+# What changed and why is in docs/FABLE_PROMPTS.md. Order of each text: what the reply is used for,
 # the inputs field by field, the rules, the data, and the reply format last, so a request cut from the front
 # still ends with the format and the answer to give when the data is missing.
 

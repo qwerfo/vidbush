@@ -38,7 +38,7 @@ def house_style(ratio: Optional[float] = DEFAULT_LETTERBOX) -> str:
 
 HOUSE_STYLE = house_style()
 
-# ---- fable1 prompt set (docs/fable_prompts/stills.md). The style is added after the safety rewrite, so it
+# ---- fable1 prompt set (docs/FABLE_PROMPTS.md). The style is added after the safety rewrite, so it
 # reaches the image model word for word; it names no object (the old "vehicles and architecture" drew them
 # into empty land) and states the frame for all four edges, the wording that passed on retries.
 _STYLE_FABLE1 = ("{look}, available light, realistic detail, everything in the picture true to its period, 35mm "

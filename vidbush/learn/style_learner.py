@@ -44,7 +44,7 @@ CLASSIFY_PROMPT = ("Labels: footage (live action video), footage_overlay (video 
                    "speaking to camera), unknown. Ignore burned captions and black letterbox bars. Pick one label.")
 
 
-# prompt set fable1 (docs/fable_prompts/describer.md): only "type" is read, so only "type" is asked for
+# prompt set fable1 (docs/FABLE_PROMPTS.md): only "type" is read, so only "type" is asked for
 CLASSIFY_SYSTEM_FABLE1 = (
     "You label one shot of a reference documentary video from two of its frames, taken at one third and two "
     "thirds of the shot. The labels are counted to learn how much of the video is footage, stills, graphics "

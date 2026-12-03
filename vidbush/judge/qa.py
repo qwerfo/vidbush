@@ -372,7 +372,7 @@ QA_SYSTEM = (
     'reason"}, "score": 0-100, "reason": "one line", "rejects": []}'
 )
 
-# ---- fable1 prompt set (docs/fable_prompts/judge.md): same reply keys, chosen with prompt_set at call time.
+# ---- fable1 prompt set (docs/FABLE_PROMPTS.md): same reply keys, chosen with prompt_set at call time.
 # frozen_frame is not offered: frozen footage cannot be told from still frames (a held still looks the same).
 QA_REJECTS_FABLE1 = tuple(r for r in QA_REJECTS if r != "frozen_frame")
 QA_SYSTEM_FABLE1 = (

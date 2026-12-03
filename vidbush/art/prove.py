@@ -47,7 +47,7 @@ MOMENTS_SYSTEM = (
     "start and end second of the narration it serves. Prefer different regions. Reply with strict JSON only: "
     '{"moments": [{"start": s, "end": s, "places": ["..."], "why": "short"}]}'
 )
-# fable1 prompt set (docs/fable_prompts/stills.md): no niche in the role line, and what the pick is used for.
+# fable1 prompt set (docs/FABLE_PROMPTS.md): no niche in the role line, and what the pick is used for.
 MOMENTS_SYSTEM_FABLE1 = (
     "You choose where a documentary film shows a painted map. Each moment you pick becomes one map: code looks "
     "the places up in a gazetteer, draws the view that holds them, and an image model paints its land and water. "

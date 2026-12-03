@@ -56,7 +56,7 @@ JUDGE_SYSTEM = (
     "usable. Be concise: the reason is one short line. Reply with strict JSON only: "
     '{"score": number, "reason": "one line", "rejects": []}'
 )
-# ---- fable1 prompt set: the same judge, rewritten (docs/fable_prompts/judge.md). Chosen with prompt_set at call time.
+# ---- fable1 prompt set: the same judge, rewritten (docs/FABLE_PROMPTS.md). Chosen with prompt_set at call time.
 # One fit rule for the judge and for QA, so a picture that passes selection is not failed after render.
 FIT_RULE_FABLE1 = ("A picture fits by its situation, not by a word it shares with the narration: the same kind of "
                    "subject, in the same kind of place, period, season and conditions the words describe.")

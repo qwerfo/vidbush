@@ -41,7 +41,7 @@ JUDGE_PROMPT = ("Score this frame as a YouTube thumbnail background for a video 
                 "no burned-in text, no logos or watermarks. Return the JSON object.")
 SYSTEM = ("You write YouTube thumbnail text. Two to four punchy words each, uppercase, accurate, no clickbait, "
           "no emojis, no em dashes. Reply with strict JSON only.")
-# prompt set fable1 (docs/fable_prompts/describer.md): the frame is scored for the film, not for its own shot
+# prompt set fable1 (docs/FABLE_PROMPTS.md): the frame is scored for the film, not for its own shot
 JUDGE_PROMPT_FABLE1 = (
     "You are choosing the background picture for the YouTube thumbnail of a documentary titled: {title}. Code "
     "crops this frame to 16:9, may zoom to its most detailed area, and sets two to four large words over one "

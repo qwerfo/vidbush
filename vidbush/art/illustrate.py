@@ -49,7 +49,7 @@ renderer, where every word is checked.
 Answer JSON: {"picks": [{"shot_id": "...", "category": "process|comparison|scale|before_cameras|other",
 "brief": "..."}]} with at most the number of picks asked for, best first."""
 
-# ---- fable1 prompt set (docs/fable_prompts/stills.md): the brief is one frozen moment with no camera, style
+# ---- fable1 prompt set (docs/FABLE_PROMPTS.md): the brief is one frozen moment with no camera, style
 # or "no ..." words, the real place names it needs come back in an optional places list (code strips every
 # other capitalised name), and the frame is stated by what fills it, never by the bars it must not have.
 RULES_FABLE1 = ("Clearly a painted illustration. The picture carries no lettering anywhere: a place named above "

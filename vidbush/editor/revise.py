@@ -56,7 +56,7 @@ SYSTEM = ("You turn a video editor's revision request into edit operations for a
           "request are the 1-based numbers in that list. Keep the order of the requests. Reply with strict JSON "
           "only, no prose: {\"ops\": [{\"op\": \"...\", \"args\": {...}, \"reason\": \"<few words>\"}]}.")
 
-# ---- fable1 prompt set (docs/fable_prompts/judge.md): same operations, argument names and reply shape.
+# ---- fable1 prompt set (docs/FABLE_PROMPTS.md): same operations, argument names and reply shape.
 VOCABULARY_FABLE1 = """Operations (args):
 swap_shot {shot_id, candidate_id or "next"}: use another sourced candidate for a shot
 upload_shot {shot_id, path}: use a local file

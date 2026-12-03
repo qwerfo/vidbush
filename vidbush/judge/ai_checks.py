@@ -36,7 +36,7 @@ SYSTEM = ("You check one AI generated documentary still against its narration an
           "you see. Return strict JSON "
           '{"answers": {' + ", ".join(f'"{q}": {{"ok": true, "reason": "..."}}' for q in QUESTIONS) + "}}.")
 
-# ---- fable1 prompt set (docs/fable_prompts/judge.md): the same seven keys, chosen with prompt_set at call time.
+# ---- fable1 prompt set (docs/FABLE_PROMPTS.md): the same seven keys, chosen with prompt_set at call time.
 QUESTIONS_FABLE1 = {
     "subject": "Does the still show the action or scene the narration describes, with the right kind of actor "
                "(people, animals, machines)? A real person the narration names counts as shown when a figure in "
