@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -278,10 +279,32 @@ def describe_one(seats, c: Candidate, root: Path) -> Optional[dict[str, Any]]:
             path.parent.mkdir(parents=True, exist_ok=True)
             _write_atomic(path, json.dumps(vis, ensure_ascii=False, indent=1))
     rec = dict(vis)
+    rec["visual"] = with_burned_title(rec.get("visual") or {}, c)
     rec["cached"] = cached
     rec["ai"] = is_ai(c)
     rec["source_facts"] = source_facts(c)
     return rec
+
+
+# words of a video's own production title card: a camera, a resolution, a channel call (never a sign or a page)
+_TITLE_CARD = re.compile(r"\b(?:[48]k|uhd|hdr|1080p|2160p|dji|mavic|gopro|drone|cinematic|subscribe|footage)\b|"
+                         r"www\.|\.com\b|@\w", re.I)
+
+
+def with_burned_title(vis: dict[str, Any], c: Candidate) -> dict[str, Any]:
+    """A modern video whose frames carry its own title card (a camera or resolution tag, a channel call, or two
+    words of the clip's own title) has burned-in text: the describer often transcribes it into text_in_frame and
+    leaves quality empty, and a split panel then showed "December in Southeast Alaska 4K DJI MAVIC 4" (night 4)."""
+    text = str(vis.get("text_in_frame") or "")
+    if c.media != "video" or not text.strip() or vis.get("look") not in ("modern_digital", "unknown"):
+        return vis
+    words = {w for w in re.findall(r"[a-z]{4,}", text.lower())}
+    shared = words & {w for w in re.findall(r"[a-z]{4,}", (c.title or "").lower())}
+    if not (_TITLE_CARD.search(text) or len(shared) >= 2):
+        return vis
+    out = dict(vis)
+    out["quality"] = sorted(set(out.get("quality") or []) | {"burned_in_subtitles"})
+    return out
 
 
 def rejected(c: Candidate) -> bool:

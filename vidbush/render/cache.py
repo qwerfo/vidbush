@@ -111,7 +111,7 @@ def _fallback_kenburns(shot: Shot, intensity: float) -> dict[str, float]:
 def still_motion(shot: Shot, profile: StyleProfile, W: int = 1920, H: int = 1080) -> tuple[Optional[dict], str]:
     """(Ken Burns params, reason) of a still's destination move (render/stillmotion.py), or (None, why)."""
     from . import stillmotion as sm
-    from .segment import PORTRAIT_ASPECT, small_still, visible_height
+    from .segment import small_still, visible_height
     c = shot.selected_candidate()
     if c is None or c.media != "image" or shot.kenburns:
         return None, "explicit move" if shot.kenburns else "not a still"
@@ -121,9 +121,10 @@ def still_motion(shot: Shot, profile: StyleProfile, W: int = 1920, H: int = 1080
     crop = c.crop if c.crop and len(c.crop) == 4 else None
     cw, ch = (iw * crop[2], ih * crop[3]) if crop else (iw, ih)
     vis = visible_height(profile, W, H)
-    framed = sm.is_narrow(int(cw), int(ch), W, vis)
-    if not framed and (cw / max(ch, 1) < PORTRAIT_ASPECT or small_still(int(iw), int(ih), W, H)
-                       or sm.cover_box(c.local_path, crop, int(cw), int(ch), W / H) is None):
+    # the same rule as segment._prepare_still: a still that can cover the frame, faces whole, fills it
+    covers = not small_still(int(iw), int(ih), W, H) and sm.cover_box(c.local_path, crop, int(cw), int(ch), W / H) is not None
+    framed = not covers and sm.is_narrow(int(cw), int(ch), W, vis)
+    if not covers and not framed:
         return {"zoom0": 1.0, "zoom1": 1.06, "x0": 0.5, "y0": 0.5, "x1": 0.5, "y1": 0.5},             "whole picture on a soft fill: slow push on the frame"
     return sm.plan(shot, c, W, H, profile.motion.ken_burns_intensity, framed=framed)
 

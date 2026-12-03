@@ -391,11 +391,45 @@ def fill_empty_shots(sl: ShotList, *_: Any, film: Optional[list] = None, **__: A
             notes.append(f"{s.id}: a real picture of the same place and period, {alt.id}")
             out.append(s)
             continue
+        halves = setting_pair(s, film or [], shots + out)
+        if halves:
+            out.extend(halves)
+            notes.append(f"{s.id}: two real pictures of the same place and period, "
+                         f"{halves[0].selected} then {halves[1].selected}")
+            continue
         s.flags.append("filled:nothing")
         notes.append(f"{s.id}: nothing real to hold or show, left empty")
         out.append(s)
     sl.shots = out
     return notes
+
+
+def setting_pair(s: Any, film: list, shots: list) -> list:
+    """An empty shot longer than one picture may hold, covered by two real pictures of its place and period in
+    sequence (each within its own limit, never the same one): a 9.3 s line had one 9.0 s still too few and
+    stayed black (night 4). [] when the pair cannot be made."""
+    from .emit import picture_type
+    if s.duration <= V.HOLD_MAX_S + 1e-6:
+        return []
+    cut = round(s.start + s.duration / 2, 3)
+    a, b = s.model_copy(deep=True), s.model_copy(deep=True)
+    a.end, a.duration = cut, round(cut - s.start, 3)
+    b.start, b.duration = cut, round(s.end - cut, 3)
+    b.id = f"{s.id}b"
+    for part in (a, b):
+        for spec in (part.motion, part.overlay):
+            if spec is not None:
+                spec.duration = part.duration
+    got = []
+    for part in (a, b):
+        alt = setting_match(part, film, shots + got)
+        if alt is None:
+            return []
+        part.candidates.append(alt)
+        part.selected, part.type = alt.id, picture_type(alt)
+        part.flags.append("filled:setting")
+        got.append(part)
+    return got
 
 
 def split_between(s: Any, prev: Any, pc: Any, nxt: Any, nc: Any) -> bool:

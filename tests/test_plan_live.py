@@ -286,3 +286,19 @@ def test_the_setting_fill_never_guesses_without_a_period(tmp_path):
 def test_periods_agree_within_ten_years_or_both_present_day():
     assert L.period_agrees("1958", "1950s") and L.period_agrees("present day", "Contemporary")
     assert not L.period_agrees("1958", "Contemporary") and not L.period_agrees("1958", "1920s")
+
+
+def test_an_empty_shot_too_long_for_one_still_takes_two_pictures_of_its_setting(tmp_path):
+    s = _shot(0, ShotType.footage, dur=9.3)
+    s.flags.append("setting:Anchorage, Alaska|1958|summer")
+    film = [(_cand(tmp_path, "street"), _rec("A street in Anchorage, Alaska", "1950s")),
+            (_cand(tmp_path, "harbour"), _rec("Anchorage harbour, Alaska", "1958"))]
+    sl = ShotList(project_id="p", duration=9.3, shots=[s])
+    L.fill_empty_shots(sl, film=film)
+    a, b = sl.shots
+    assert {a.selected, b.selected} == {"street", "harbour"} and a.end == b.start == 4.65 and b.end == 9.3
+    assert all("filled:setting" in x.flags for x in sl.shots) and _no_words(sl)
+    one = ShotList(project_id="p", duration=9.3, shots=[_shot(0, ShotType.footage, dur=9.3)])
+    one.shots[0].flags.append("setting:Anchorage, Alaska|1958|summer")
+    L.fill_empty_shots(one, film=film[:1])  # one picture never fills both halves
+    assert len(one.shots) == 1 and "filled:nothing" in one.shots[0].flags
