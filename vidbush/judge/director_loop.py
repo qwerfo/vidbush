@@ -20,6 +20,7 @@ After every selection sync_type leaves shot.type consistent with the pick.
 """
 from __future__ import annotations
 
+import copy
 import inspect
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -439,15 +440,75 @@ def _beat_siblings(shots: list[Shot], shot: Shot) -> list[Shot]:
 
 
 def _select_all(shotlist: ShotList, ctx: Any, threshold: float, notes: dict[str, list[str]]) -> None:
-    """Pick one candidate per shot: segment rule first, then reuse penalties anywhere in the video."""
+    """Pick one candidate per shot: segment rule first, then reuse penalties anywhere in the video.
+
+    Selection is serial, each pick depends on the picks before it, and an AI still it asks for (a floor slot
+    whose borrow is refused, a shot whose usable candidates all repeat a segment, an empty shot) takes minutes:
+    made one after another they were three quarters of the stage's wall clock. So the loop runs twice. A
+    rehearsal on a copy starts each still in the background the moment it is asked for and puts a passing
+    stand-in in its place; the real pass is the same serial loop and takes each finished still when it asks.
+    The picks are those of one serial pass: a still the rehearsal did not foresee is made on the spot, one it
+    foresaw wrongly (a still upstream failed, so the picks after it moved) is left unused."""
+    with ThreadPoolExecutor(max_workers=RESOLVE_WORKERS) as pool:
+        ahead = _Ahead(pool, ctx)
+        _select_pass(shotlist.model_copy(deep=True), _quiet(ctx), threshold, {}, ahead)
+        ahead.rehearsal = False
+        _select_pass(shotlist, ctx, threshold, notes, ahead)
+        for unused in ahead.stills.values():
+            unused.cancel()
+
+
+def _select_pass(shotlist: ShotList, ctx: Any, threshold: float, notes: dict[str, list[str]],
+                 ahead: "_Ahead") -> None:
     usage = _Usage()
     for shot in shotlist.shots:
         if shot.type == ShotType.motion_graphic:
             continue
-        _ensure_usable(shot, ctx)
-        pick, accepted, repeat, below = _choose(shot, usage, threshold, ctx, _beat_siblings(shotlist.shots, shot))
+        _ensure_usable(shot, ctx, ahead)
+        pick, accepted, repeat, below = _choose(shot, usage, threshold, ctx, _beat_siblings(shotlist.shots, shot),
+                                                ahead)
         _apply(shot, pick, accepted, notes.get(shot.id, []), repeat, below)
         usage.add(pick, shot.start, shot.scene_id, shot.index)
+
+
+class _Ahead:
+    """What the rehearsal of selection hands to the real pass (_select_all): the AI stills it started and the
+    judged copy of every borrow it had re-judged, so no paid call is made twice."""
+
+    def __init__(self, pool: ThreadPoolExecutor, ctx: Any) -> None:
+        self.pool, self.ctx, self.rehearsal = pool, ctx, True
+        self.stills: dict[str, Any] = {}  # shot id -> future of (best take, every take)
+        self.judged: dict[tuple[str, str], Candidate] = {}  # (shot id, asset) -> the borrowed copy as judged
+
+    def add_ai(self, shot: Shot) -> Optional[Candidate]:
+        """add_ai for selection. Rehearsal: start the still on a twin of the shot, hand back a stand-in that
+        passes. Real pass: the still started for this shot (or what making it raised), else made now."""
+        if self.rehearsal:
+            twin = shot.model_copy(deep=True)
+            had = len(twin.candidates)
+            self.stills[shot.id] = self.pool.submit(lambda: (add_ai(twin, self.ctx), twin.candidates[had:]))
+            stand_in = Candidate(id=f"{shot.id}_ai_image_ahead", source=SourceKind.ai_image, media="image",
+                                 licence="AI generated", score=100.0)
+            shot.candidates.append(stand_in)
+            return stand_in
+        made = self.stills.pop(shot.id, None)
+        if made is None:
+            return add_ai(shot, self.ctx)
+        best, takes = made.result()
+        shot.candidates.extend(takes)
+        return best
+
+
+class _NoLog:
+    def __getattr__(self, name: str) -> Any:
+        return lambda *a, **k: None
+
+
+def _quiet(ctx: Any) -> Any:
+    """ctx with a silent log for the rehearsal, whose notes the real pass writes again."""
+    quiet = copy.copy(ctx)
+    quiet.log = _NoLog()
+    return quiet
 
 
 def enforce_segment_rule(context: ShotList, shot: Shot, ctx: Any) -> bool:
@@ -467,8 +528,8 @@ def enforce_segment_rule(context: ShotList, shot: Shot, ctx: Any) -> bool:
     return True
 
 
-def _choose(shot: Shot, usage: _Usage, threshold: float, ctx: Any,
-            siblings: Sequence[Shot] = ()) -> tuple[Candidate, bool, bool, bool]:
+def _choose(shot: Shot, usage: _Usage, threshold: float, ctx: Any, siblings: Sequence[Shot] = (),
+            ahead: Optional["_Ahead"] = None) -> tuple[Candidate, bool, bool, bool]:
     """(pick, accepted below threshold, repeats a banned segment, below floor), the segment ban and the
     floor applied before the threshold.
 
@@ -479,8 +540,8 @@ def _choose(shot: Shot, usage: _Usage, threshold: float, ctx: Any,
     pinned = shot.selected_candidate()
     if pinned is not None and pinned.source == SourceKind.upload:
         return pinned, False, False, False
-    allowed = _allowed_usable(shot, usage) or _borrow(shot, usage, siblings, ctx)
-    if not allowed and _try_ai(shot, ctx):
+    allowed = _allowed_usable(shot, usage) or _borrow(shot, usage, siblings, ctx, ahead)
+    if not allowed and _try_ai(shot, ctx, ahead):
         allowed = _allowed_usable(shot, usage)
     if allowed:
         if any(is_real(c) and (c.score or 0.0) >= REAL_BAR for c in allowed):
@@ -529,7 +590,8 @@ def _avoids_covered(shot: Shot, donor: Shot) -> bool:
     return norm(shot.must_avoid) <= norm(donor.must_avoid)
 
 
-def _borrow(shot: Shot, usage: _Usage, siblings: Sequence[Shot], ctx: Any) -> list[Candidate]:
+def _borrow(shot: Shot, usage: _Usage, siblings: Sequence[Shot], ctx: Any,
+            ahead: Optional["_Ahead"] = None) -> list[Candidate]:
     """A real candidate of another shot in the same beat (see _beat_pool), not a banned segment here and not
     shown in the last minute, copied into shot, best first. Its score carries over when the donor's brief
     covered this shot's must_avoid; otherwise the copy is judged for this shot (one vision call, cheaper than
@@ -549,23 +611,30 @@ def _borrow(shot: Shot, usage: _Usage, siblings: Sequence[Shot], ctx: Any) -> li
         added = add_candidates(shot, [best.model_copy(deep=True, update=update)])
         if not added:
             continue
-        copy = added[0]
+        got = added[0]
         if rejudge:
-            _prefilter_and_score([(shot, copy)], ctx, workers=1)
-            if not _shippable(copy, shot):
+            seen = ahead.judged.get((shot.id, asset_key(best))) if ahead and not ahead.rehearsal else None
+            if seen is not None:  # the rehearsal asked the judge this question: its answer, not a second call
+                got = seen.model_copy(deep=True, update={"id": got.id})
+                shot.candidates[-1] = got
+            else:
+                _prefilter_and_score([(shot, got)], ctx, workers=1)
+                if ahead and ahead.rehearsal:
+                    ahead.judged[(shot.id, asset_key(best))] = got
+            if not _shippable(got, shot):
                 continue
         ctx.log.info("no own candidate meets the floor, real candidate borrowed from the beat", shot=shot.id,
-                     candidate=copy.id, origin=best.id, score=copy.score, rejudged=rejudge)
-        return [copy]
+                     candidate=got.id, origin=best.id, score=got.score, rejudged=rejudge)
+        return [got]
     return []
 
 
-def _try_ai(shot: Shot, ctx: Any) -> bool:
+def _try_ai(shot: Shot, ctx: Any, ahead: Optional["_Ahead"] = None) -> bool:
     """Generate an AI still (never a segment) unless one was already tried. True when one was added."""
     if _ai_tried(shot) or needs_readable_text(shot):
         return False
     try:
-        if add_ai(shot, ctx) is None:
+        if (ahead.add_ai(shot) if ahead else add_ai(shot, ctx)) is None:
             return False  # no take could be judged: the least bad judged candidate stays the fallback
     except Exception as e:  # noqa: BLE001  generation failure falls back to the least penalised repeat
         ctx.log.warn("AI still for a repeated segment failed", shot=shot.id, error=str(e)[:300])
@@ -574,7 +643,7 @@ def _try_ai(shot: Shot, ctx: Any) -> bool:
     return True
 
 
-def _ensure_usable(shot: Shot, ctx: Any) -> None:
+def _ensure_usable(shot: Shot, ctx: Any, ahead: Optional["_Ahead"] = None) -> None:
     """Never empty: generate an AI still when there is no candidate at all (a failure raises).
 
     Candidates that only fail the floor are handled by _choose, which borrows from the beat first.
@@ -582,7 +651,7 @@ def _ensure_usable(shot: Shot, ctx: Any) -> None:
     if shot.candidates:
         return
     ctx.log.info("no candidate, generating AI image", shot=shot.id)
-    add_ai(shot, ctx)
+    ahead.add_ai(shot) if ahead else add_ai(shot, ctx)
 
 
 def _diverse(pool: list[Candidate], usage: _Usage, shot: Shot, ctx: Any = None) -> Candidate:
