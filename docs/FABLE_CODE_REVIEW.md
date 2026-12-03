@@ -159,7 +159,106 @@ Status: not started.
 
 ## 4. The verdict on the design
 
-Status: not started.
+Status: done. Evidence tables and the scripts behind them are in
+`E:\coding projects\Vidbush\scratch\fable-code\compare` and `scratch\fable-code\reports\verdict-evidence.md`.
+Limits: no frame or sound of any render was looked at by this lane; audit numbers are an AI reviewer's; the only
+audited V2 render is from before the night 2 and night 3 fixes.
+
+### 4.1 Stage by stage
+
+Costs are per run as measured; Alaska is an 11 minute film, Dunkirk 7.3 minutes.
+
+| Stage | Classic | V2 (clause planner) | Evidence that it works |
+|---|---|---|---|
+| Script, narration | Parse, TTS per scene. 1.84 USD, 72 s (0 USD now on Elevate narration) | Same code, always reused | Classic: three finished renders. Shared. |
+| Plan | Director ideas per beat, then slots drawn from a pacing table. 0.20 USD, 11 min | Clauses from word timings, one director call per scene. 0.31 to 1.67 USD, 10 to 25 min | Classic: audited renders, picture on its words 58.6% and 55.0%. V2: replay only (anchor words inside the shot 100% against 68%; 16.1 cuts a minute against 11.3). No audited render. |
+| Sourcing | Per shot, cap 8. 0 USD, 32 to 40 min | One pool per scene, 71 to 139 assets, wider sources, frame-sheet classifier. 2.1 to 3.0 USD, 115 to 182 min | Classic: renders. V2: pools exist; most of the cost is the classifier at a flat 0.01 USD a call on one relay. |
+| Choose pictures | Judge scores each candidate 0 to 100, requery, AI still when nothing passes; every shot always ends with a pick. 0.63 to 1.19 USD, 119 to 171 min (about 81 min after cd9c50e) | Describe each asset once, picker compares per scene, code checks, ladder fills the rest. 2.4 to 4.6 USD, 82 to 125 min for one clean pass; 5 to 17 attempts per project in practice | Classic: renders and audits, though the score is a weak signal. V2: one audited render (dunkirk_v2, before the fixes), worse than classic on every picture number. |
+| AI stills | Made inside the judge. 23% of run 3 screen time | Made by the ladder. 13 to 21% of screen time, audit AI share 25.0% against classic 26.8% | No measured drop in AI share from V2. |
+| Graphics | Callouts, inset maps, lower thirds. Audit: designed 6.9%, overlay tiles noticeable 43% and 28% | Eleven layouts and placed panels. Audit: designed 30.9%, overlay tiles noticeable 62% (before the typed-narration text was deleted) | Classic: weak but audited. V2: more graphics, worse graphics in the only audit; after the deletion only a 90 s opening exists. Three layouts have never rendered. |
+| Sound | One ducked bed until now; the planned mix is on by default for both | Planned mix: music per scene, quiets, ambience, effects | Measured by code on three V2 renders (-14 LUFS, no faults on two). No record that Adam has heard it. |
+| Assembly | Segments, concat, mux. 7 to 37 min | Same code plus the sound gate | Both render. |
+| QA, audit | Frame check; audit by hand | Same; audit inside packaging | Three classic audits; one V2 audit, of a file no longer on disk. |
+| Whole run, without narration | 0.78 to 1.40 USD, 189 to 283 min | 4.87 to 10.05 USD, 227 min on last attempts only | |
+
+Audit, same script (Dunkirk), classic against the pre-fix V2 render: picture on its words 55.0 against 48.2;
+noticeable 27.3 against 38.2; overlay tiles noticeable 28.1 against 62.2; AI 26.8 against 25.0.
+
+### 4.2 Is the V2 design sound?
+
+The planner half is sound. The picking half has a structural problem, not only a list of faults.
+
+**Sound: clause cuts.** Cutting at clause starts is deterministic code, costs nothing, and its replay numbers
+are the one clear V2 win. It fixes the cause the first review ranked third (cuts fixed before content).
+
+**Structural: the plan asks for more specific pictures than the pool can supply, and nothing guarantees a fill.**
+
+- The plan has 170 to 180 shots (median clause 3.0 s) where run 3 had 126. 151 Alaska rows need a picture.
+- Sourcing is per scene, not per clause, and only 40 assets a scene are described. The 40 are chosen before
+  anyone has looked at them, by words shared with the search text. 58 to 61% of what sourcing found is never
+  described or shown. The picker sees 2.2 assets per picture it must place (Alaska) and 1.35 (Dunkirk).
+- The picker answers "nothing fits" for 54% of Alaska rows and 71% of Dunkirk rows (42% and 67% of runtime).
+- Of what it does pick, code removes a further 8 to 22% because the asset's record text does not name the thing.
+  The picker does see the frames (they are on the asset cards in its request), so it is not blind; the identity
+  check is the part that works from text alone, and archive and stock records are thin. It removed 31 of
+  Alaska's 69 picks.
+- A real picked picture is kept for 20 to 24% of the rows that need one. The other three quarters of the film is
+  made by the fallback ladder: related pictures, holds, restated layouts, AI stills, empty shots. Two of those
+  fills (typed words over a picture) were deleted by ruling A, which leaves about 225 s of Alaska and 139 s of
+  Dunkirk with no proven fill.
+- The classic pipeline is cruder and safer: it sources for each shot, and every shot ends with the least bad
+  candidate. Its weakness is known and bounded (a noisy score). V2 moved the hard problem, finding a specific
+  real picture, from sourcing to a stricter picker, without increasing supply per shot.
+
+So the faults are nameable but they are not finite in the useful sense: each night fixed its list and the next
+render showed a new list from the same root. Three sessions, 17 pick attempts on one 90 s opening, no full
+render that can be compared.
+
+**Structural: the cost and the loop.** Describe, pick, ladder and AI stills are one stage. A change to any of
+them reruns the stage, and until today's cache fix every rerun paid again. A V2 film costs 3 to 7 times a
+classic one before narration. That is why the lane ran out of cap before it ran out of faults.
+
+### 4.3 Which V2 parts are proven and cheap to move
+
+| Part | Proven on screen? | Tied to V2 data? | Cost to use in classic |
+|---|---|---|---|
+| Face-aware crops (stills) | 0 cut faces by detector on the night 3 opening | No | Already shared. Gaps: video cover crops, and the letterbox band (section 3). |
+| Sound lane | Measured clean; not heard | No. Reads any shot list; only the quiet labels come from the clause plan | Already on for classic. One fault to fix first: the mix is not rebuilt when shots change after it (section 3). |
+| Placed word-timed panels | Four panel shots in all stored renders, none audited | No | Already wired: `legacy_panel` turns classic map and chart insets into placed panels. `alaska_prod1` will be the first classic render with it; check the conversion fault in section 3 before trusting it. |
+| Wider sourcing | Web image and archive assets were picked and shown | Adapters shared; per-class queries are V2 | Already shared. Web image search needs its cost entry and cap check (section 3). |
+| Layouts for numbers, comparisons, routes | Rendered; the only audit is bad and predates the text deletion | Yes: `Shot.layout` is written only by `plan/emit.py` | One session: the classic planner already writes number, map and chart ideas (38 in the run 3 plan, none reached the screen). Map those to `number_over_footage`, `split_comparison` and `route_map` layouts. |
+| Clause cuts | Replay only | It is the V2 planner | Not cheap, but the best idea in V2. See path C. |
+| Describe once, picker by comparison, ladder | No | Yes | Do not move. |
+
+### 4.4 The three paths
+
+| Path | What it needs | Sessions | Risk |
+|---|---|---|---|
+| A. Finish V2 as designed | A fill for three quarters of the film that is not AI or text; supply per clause (describe more than 40, or source per unfilled clause); a looser identity rule; a cost near classic; then a full render that beats classic on the audit | 4 to 6, and 30 to 50 USD of paid runs | High. No sign of convergence yet, and the result may still lose to classic. |
+| B. Keep classic, move the proven parts in | Crops, sound, panels and sources are already in. Left: Adam's rulings on the classic path (AI stills, on-screen text, repeats: section 3), layouts from the classic plan's own number and map ideas, the judge speed work | 2 to 3. Volume can start now at run 3 quality (22% of tiles noticeable against the benchmark's 19%) | Low. Does not fix cuts landing off their words (16% early or late in run 3). |
+| C. Classic spine, clause cuts | The clause planner makes the shots; the classic per-shot sourcing, judge and guaranteed pick fill them. Keeps V2's proven half and drops its unproven half | 2 to 3, after B | Medium. Shorter shots mean more shots to source and judge (about 40% more calls and time), and 3 s shots need the judge speed work first. |
+
+### 4.5 Recommendation
+
+**Path B now, then C as one measured experiment. Stop paying for full V2 pick runs.**
+
+- Publish from the classic pipeline. It is the only one with finished, audited films, it costs 1 to 2 USD a film
+  and, with cd9c50e, about 3 hours.
+- Next two sessions on classic: the rulings that are coded for V2 only (section 3), then layouts fed from the
+  classic plan. Both are audited by the same tile audit, so progress is visible without Adam watching.
+- Then try clause cuts on the classic spine (path C) on one film and audit it. Target from the first review:
+  early plus late tiles at 8% or less, with noticeable no worse than classic.
+- The V2 lane keeps value only where it is free: with the cache fix in, replays of the stored picker replies
+  cost nothing and can test fill rules on stored pools. No more capped full runs.
+
+What would change this:
+
+- A full-length V2 render on current code, same script as a classic render, whose audit beats classic on picture
+  on its words and on noticeable tiles, with AI share no higher, at under about 3 USD before narration. One such
+  render and path A is alive again. The V2 lane is trying for it now.
+- `alaska_prod1` (classic on current code, in sourcing as this is written) auditing clearly worse than run 3.
+  Then the shared changes since run 3 have hurt classic and that is the first thing to fix.
+- Adam watching a classic film and judging it not publishable for a reason only V2 addresses.
 
 ## 5. Commits for the other lanes
 
