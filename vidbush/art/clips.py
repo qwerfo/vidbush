@@ -67,7 +67,8 @@ MOTION_FABLE1 = {**MOTION,  # the map and illustration lines were tuned on probe
                               "grass or light move softly.")}
 RULES_FABLE1 = ("The camera is locked off: the framing, the horizon and every object stay exactly where they are "
                 "from the first frame to the last. The picture holds the same people, animals and objects "
-                "throughout, each keeping its shape, and every surface stays plain.")
+                "throughout, each keeping its shape, and every surface stays as it is in the first frame, free of "
+                "lettering.")
 
 
 # ---------------------------------------------------------------- planning
@@ -135,9 +136,11 @@ def generate(shot: Shot, still: Path, kind: str, ctx: Any, out_dir: Path, window
     if out.exists() and out.stat().st_size > 2048:
         return out
     if prompt_set.active() == "fable1":
-        # the still's own brief describes the picture; the shot intent is what was wanted, not what was drawn
+        # the still's own brief describes the picture; the shot intent is what was wanted, not what was drawn.
+        # Only the brief of this very still counts: a map or illustration clip has another picture selected.
         sel = shot.selected_candidate()
-        subject = subject or (sel.brief.get("moment", "") if sel is not None else "")
+        own = sel is not None and bool(sel.local_path) and Path(sel.local_path) == Path(still)
+        subject = subject or (sel.brief.get("moment", "") if own else "")
     else:
         subject = subject or shot.intent
     try:

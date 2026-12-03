@@ -52,11 +52,11 @@ Answer JSON: {"picks": [{"shot_id": "...", "category": "process|comparison|scale
 # ---- fable1 prompt set (docs/fable_prompts/stills.md): the brief is one frozen moment with no camera, style
 # or "no ..." words, the real place names it needs come back in an optional places list (code strips every
 # other capitalised name), and the frame is stated by what fills it, never by the bars it must not have.
-RULES_FABLE1 = ("Clearly a painted illustration. Every surface in the picture is plain, with no lettering: a "
-                "place named above is shown by how it looks, never by a written name. People are anonymous "
-                "figures. One single scene from one viewpoint that fills the whole 16:9 landscape picture, the "
-                "paint running out to all four edges. The subject sits in the middle of the picture height with "
-                "open space above and below it, and every head is wholly inside the picture.")
+RULES_FABLE1 = ("Clearly a painted illustration. The picture carries no lettering anywhere: a place named above "
+                "is shown by how it looks, never by a written name. Any person in it is an anonymous figure. One "
+                "single scene from one viewpoint that fills the whole 16:9 landscape picture, the paint running "
+                "out to all four edges. The subject sits in the middle of the picture height with open space "
+                "above and below it, and the head of any figure is wholly inside the picture.")
 ILLUSTRATE_SYSTEM_FABLE1 = """You choose which moments of a documentary film are shown as a painted illustration, and you write what the painter paints.
 An illustration is used only for what no camera could record: a process (how something works or happens), a comparison, a sense of scale, or a scene from before cameras existed. Everything else is shown with real footage and photographs, so pick only moments where the narration needs such a picture. Fewer picks than the limit is fine.
 Each brief goes to an image model that paints one still picture from it. Code adds the film's style line and the framing rules. The model paints every thing it reads, including a thing you say is absent.
@@ -161,8 +161,10 @@ def choose(shotlist: ShotList, ctx: Any, budget: int) -> list[dict]:
                      "intent": s.intent, "narration": common.shot_text(narr, s)})
     user = f"Pick at most {budget} illustrations.\nShots:\n" + json.dumps(rows, ensure_ascii=False)
     stage = ctx.stage or "visuals"
-    raw = ctx.seats.llm_json("director", "art_illustrations",
-                             prompt_set.choose(ILLUSTRATE_SYSTEM, fable1=ILLUSTRATE_SYSTEM_FABLE1), user, stage)
+    # fable1 offers eligible shots only: with none there is nothing to ask (and nothing to pay for)
+    raw = None if fable and not rows else ctx.seats.llm_json(
+        "director", "art_illustrations", prompt_set.choose(ILLUSTRATE_SYSTEM, fable1=ILLUSTRATE_SYSTEM_FABLE1),
+        user, stage)
     picks = _validate(raw, by_id) if raw is not None else []
     if not picks:
         picks = _heuristic(shotlist.shots, narr, budget)

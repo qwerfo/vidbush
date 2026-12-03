@@ -177,8 +177,8 @@ def test_fable1_classic_director_request_carries_the_new_text():
     assert brief["rules"] == S.DIRECTOR_RULES_FABLE1 and brief["motion_spec_schema"] == S.MOTION_SCHEMA_FABLE1
     assert brief["output"] == S.OUTPUT_EXAMPLE_FABLE1
     assert set(S.MOTION_SCHEMA_FABLE1["kinds"]) == set(S.MOTION_SCHEMA["kinds"])
-    for kind, shape in S.MOTION_SCHEMA["kinds"].items():  # same payload keys, the map loses centre and zoom
-        assert set(S.MOTION_SCHEMA_FABLE1["kinds"][kind]) == set(shape) - {"center", "zoom"}, kind
+    for kind, shape in S.MOTION_SCHEMA["kinds"].items():  # same payload keys, the map's view included
+        assert set(S.MOTION_SCHEMA_FABLE1["kinds"][kind]) == set(shape), kind
     assert set(S.OUTPUT_EXAMPLE_FABLE1["ideas"][0]) == {"beat_id", "family", "intent", "must_show", "must_avoid",
                                                         "queries", "anchor", "overlay", "motion", "priority",
                                                         "opening_safe"}
@@ -258,7 +258,7 @@ def test_fable1_text_has_no_em_dash_and_names_no_test_film(pool, recs):  # noqa:
     texts = fable1_texts(pool, recs)
     assert len(texts) > 60
     for t in texts:
-        assert "—" not in t, t
+        assert chr(0x2014) not in t, t
         for word in ("alaska", "dunkirk", "panama", "colon", "musher", "sled"):
             assert word not in t.lower().replace("colons", ""), (word, t[:80])
 
@@ -376,6 +376,9 @@ def test_merge_retry_keeps_unchanged_clauses_and_reads_a_whole_reply_too():
     assert D.merge_retry("not json", whole, ids) == whole and D.merge_retry(prev, None, ids) is None
     extra = {"clauses": [{"id": "c009", "treatment": "picture"}]}
     assert [c["id"] for c in D.merge_retry(prev, extra, ids)["clauses"]] == ids
+    timed = reply()  # an element time from the earlier validate pass is not carried into the merged reply
+    by_id(timed, "c001")["layout"] = {"elements": [{"role": "place", "text": "Seattle", "anchor": "Seattle", "at": 2.5}]}
+    assert "at" not in by_id(D.merge_retry(timed, fix, ids), "c001")["layout"]["elements"][0]
 
 
 def test_fable1_retry_asks_for_the_changed_clauses_and_the_scene_is_merged():
@@ -415,3 +418,27 @@ def test_classic_parser_reads_a_map_without_centre_or_zoom_and_a_plain_idea():
                              {beat.id}, None, {beat.id: 6.0}, {})
     assert mapped is not None and len(mapped.motion.payload["markers"]) == 2  # the code frames the map itself
     assert -90 <= mapped.motion.payload["center"][0] <= 90
+    # the schema's view placeholders, copied as they stand, read as no view and never lose the idea
+    copied_view = dict(payload, center=S.MOTION_SCHEMA_FABLE1["kinds"]["map"]["center"],
+                       zoom=S.MOTION_SCHEMA_FABLE1["kinds"]["map"]["zoom"])
+    assert S.validate_idea(dict(plain, family="motion", motion={"kind": "map", "payload": copied_view}),
+                           {beat.id}, None, {beat.id: 6.0}, {}) is not None
+
+
+def test_the_map_view_is_asked_for_because_it_tells_towns_of_one_name_apart():
+    """Why the fable1 schema keeps center and zoom: without the view the best known homonym is drawn."""
+    script, spans = classic_inputs()
+    beat = script.scenes[0].beats[0]
+
+    def wellington(**view):
+        payload = {"markers": [{"place": "Wellington", "label": "Wellington"},
+                               {"place": "Wichita", "label": "Wichita"}], "routes": [], "shaded_regions": [], **view}
+        idea = S.validate_idea({"beat_id": beat.id, "family": "motion", "intent": "a map of the plains",
+                                "must_show": [], "must_avoid": [], "queries": [], "anchor": "", "overlay": None,
+                                "motion": {"kind": "map", "payload": payload}, "priority": 1.0, "opening_safe": False},
+                               {beat.id}, None, {beat.id: 6.0}, {})
+        return next(m["lat"] for m in idea.motion.payload["markers"] if m["label"] == "Wellington")
+
+    assert wellington(center=[37.5, -97.3], zoom=7) > 30  # the Kansas town beside Wichita
+    assert wellington() < 0  # no view: the capital of New Zealand
+    assert "center" in S.MOTION_SCHEMA_FABLE1["kinds"]["map"] and "same name" in " ".join(S.DIRECTOR_RULES_FABLE1)

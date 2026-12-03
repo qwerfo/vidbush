@@ -386,7 +386,7 @@ QA_SYSTEM_FABLE1 = (
     "picture is judged against these words.\n"
     "- Just before, just after: the neighbouring words, only so you can recognise a picture that belongs to "
     "another line.\n"
-    "- Video topic: the place and period the film is about.\n"
+    "- Video topic: the title of the film, a clue to the place and period it is about.\n"
     "- Picture: the kind of picture the edit used.\n"
     "- Director intent: what the planner imagined, secondary to the words.\n"
     "- On-screen text the edit adds: every label, title, number or panel text drawn over the picture, with the "
@@ -429,8 +429,8 @@ QA_SYSTEM_FABLE1 = (
     "Then score 0 to 100 how well the shot serves the viewer at this moment, on the scale the picture selection "
     "uses: 85 and up shows the very thing the words name, 70 to 84 fits the situation, 40 to 69 is loose or "
     "flawed, under 40 misleads the viewer or is broken. Only a score under 40 fails a shot by itself; the checks "
-    "carry everything else. rejects names what failed clean, using only these labels: "
-    + ", ".join(QA_REJECTS_FABLE1) + "; it is [] when none applies.\n"
+    "carry everything else. rejects names what failed clean when one of these labels fits it: "
+    + ", ".join(QA_REJECTS_FABLE1) + "; it is [] when clean passes or no label fits.\n"
     "Reply with one JSON object and nothing else: "
     '{"seen": "what the frames show", "checks": {"matches_words": true, "text_true": true, "clean": true, '
     '"one_image": true, "no_fake_face": true, "quality": true}, "fails": {"<check that is false>": "short '

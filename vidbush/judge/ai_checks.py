@@ -157,7 +157,8 @@ def check_still(shot: Shot, cand: Candidate, ctx: Any) -> dict[str, Any]:
     failed = [q for q, a in answers.items() if not a["ok"]]
     cand.checks = {"answers": answers, "failed": failed, "unanswered": unanswered}
     # only the fable1 prompt asks for it: the brief wants what no generated still may show, a retake cannot pass
-    unfixable = " ".join(str(raw.get("unfixable") or "").split())[:200] if isinstance(raw.get("unfixable"), str) else ""
+    asked = prompt_set.active() == "fable1" and isinstance(raw.get("unfixable"), str)  # the default parse is unchanged
+    unfixable = " ".join(raw["unfixable"].split())[:200] if asked else ""
     if unfixable:
         cand.checks["unfixable"] = unfixable
     if failed:

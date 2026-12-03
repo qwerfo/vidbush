@@ -169,6 +169,22 @@ def test_fable1_period_examples_are_readable_by_the_period_check(fable1):
     assert period_agrees("summer 1928", old) and not period_agrees("summer 1958", old)
     assert period_agrees("present day", now) and not period_agrees("1928", now)
     assert not period_agrees("1928", "undated: bare rock and surf")
+    # only the years written are compared, which is why the rule asks for every decade of a wide span
+    assert "every decade" in rule and not period_agrees("1920", "1900s to 1940s: x")
+    assert period_agrees("1920", "1900s, 1910s, 1920s, 1930s, 1940s: x")
+
+
+def test_thumbnail_judge_reads_the_project_only_under_fable1(monkeypatch):
+    monkeypatch.setattr(T, "_frame_for", lambda shot, c, ctx, grab_dir: Path("frame.png"))
+    cand = NS(id="c1", score=None, source=SourceKind.youtube)
+    shot = NS(id="s1", intent="a lone lighthouse", judge_score=None, selected_candidate=lambda: cand)
+    seats = Seats({"score": 50})
+    T.best_frames(NS(shots=[shot]), NS(seats=seats, work=Path(".")), 1)  # no ctx.project: the original read none
+    assert seats.sent == [T.JUDGE_SYSTEM + "\n" + T.JUDGE_PROMPT.format(intent="a lone lighthouse")]
+    prompt_set.use("fable1")
+    T.best_frames(NS(shots=[shot]), ctx_with(seats), 1)
+    assert f"titled: {TITLE}." in seats.sent[-1] and "a lone lighthouse" not in seats.sent[-1]
+    assert "screen is a computer or phone screen" in next(r for r in D.RULES_FABLE1 if r.startswith("kind:"))
 
 
 # ---------------------------------------------------------------- the parsers read both reply shapes

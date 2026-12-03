@@ -138,7 +138,8 @@ DIRECTOR_RULES_FABLE1 = [
     "'word=3.4': 3.4 s remain when that word is said). sources, treatments, presentations and "
     "element_roles define the names you may use. earlier_scenes_showed lists the layouts, hero moments and "
     "named things of earlier scenes, so that you can return to one (callback, timeline_id) and not draw the "
-    "same graphic twice; plain pictures are not listed.",
+    "same graphic twice; plain pictures are not listed. hero_moments_used_so_far counts the hero labels already "
+    "given and timeline_ids_so_far are the timelines a clause can return to.",
     "When the picture you ask for is not found, the clause is filled in this order: a real picture that fits "
     "the situation; your layout, when it is complete; a neighbouring picture held on, up to "
     f"{V.HOLD_FILL_MAX_S:g} s in all; an AI still; a loosely related real picture; a plain picture of the "
@@ -186,7 +187,8 @@ DIRECTOR_RULES_FABLE1 = [
     "usually means anchoring the first element on the opening words of the clause and adding a hold; a clause "
     "that cannot give that time takes a picture. A full screen layout replaces the picture from its cut, so "
     "its first element is anchored within the first second of its clause.",
-    "Text on screen (element text and titles) is at most 6 words and only what a picture cannot show: a "
+    "Text on screen (element text and titles) is at most 6 words (only a marked document passage and a route "
+    "line, which code reads and does not show, may be longer) and only what a picture cannot show: a "
     "number with its unit, a name, a date, a short label on a graphic, or (document_focus) a passage marked "
     "on its real page. Never a stretch of the narration typed out, because the viewer is already hearing it. "
     "Every number, name and date on screen is one the narration gives: you have no research, so never add a "
@@ -306,7 +308,8 @@ ELEMENT_ROLES_FABLE1["formats"] = [
     "number_over_footage number: the figure and what it counts in one element, '<value> <UNIT>' (example, "
     "invented: '4,200 WORKERS'; example, invented: '12 TONNES'); label is a short caption without the figure",
     "route_map place: 'Town, State or Country' (example, invented: 'Riverton, Wyoming'; example, invented: "
-    "'Porto, Portugal'), so the map finds the right one; a map with a place it cannot find is not drawn",
+    "'Porto, Portugal'), so the map finds the right one: add the state or country even when the narration does "
+    "not say it, only the town name is drawn; a map with a place it cannot find is not drawn",
     "route_map route: '<from place> to <to place>', optionally ' by <road|rail|river|sea|air|trail>', each "
     "place written as in its place element; code reads this text to draw the line, so the 6 word limit does "
     "not apply to it",

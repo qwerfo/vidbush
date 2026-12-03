@@ -94,10 +94,12 @@ RULES_FABLE1 = [
     "Length: the parser cuts longer text in mid sentence, so keep to the word limits given and put the most "
     "identifying fact first. Say what is there. When something is absent leave the field empty instead of "
     "saying so (not 'no people are visible', not 'no sign names the place').",
-    "kind: what fills the frame, one of " + ", ".join(KINDS) + ". real_scene is a photograph or film of the "
+    "kind: what fills the frame (for a video, in most of its frames), one of " + ", ".join(KINDS) + ". "
+    "real_scene is a photograph or film of the "
     "real world. document is a page, letter, newspaper, card or form. artwork is a painting, drawing, cartoon "
-    "or computer render. A map or page photographed on a wall or desk is still a map or a document; a street "
-    "with a poster in it is a real_scene.",
+    "or computer render. screen is a computer or phone screen, a browser or an app window (list "
+    "screen_recording under quality as well). A map or page photographed on a wall or desk is still a map or "
+    "a document; a street with a poster in it is a real_scene.",
     "shows: one plain sentence, at most 40 words, the main subject first. For anything but a real_scene start "
     "with what it is ('A map of ...', 'A bar chart of ...') and say 'part of' when the frame cuts it off, "
     "because a graphic is only ever shown whole.",
@@ -114,7 +116,8 @@ RULES_FABLE1 = [
     "period: the time the picture shows, at most 20 words. Start with exactly one of: a decade or span of "
     "decades in digits, as narrow as the visible evidence supports and no narrower ('1930s', '1900s to 1920s'; "
     "never a century in words, which code cannot read); 'present day'; or 'undated' when neither the subject "
-    "nor the picture itself gives a clue. Then the season and day or night when the frames show them (snow "
+    "nor the picture itself gives a clue. Code compares only the years you write, so for a span wider than "
+    "three decades write every decade in it. Then the season and day or night when the frames show them (snow "
     "cover, bare or leafed trees, summer dress), because a picture fits a line by its situation. Then the clue "
     "you dated it by. Example (invented): '1920s to 1930s, summer, daylight: open-top cars, cloche hats'. "
     "Example (invented): 'present day, winter, night: LED street lights, recent cars'.",

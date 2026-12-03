@@ -47,20 +47,24 @@ _STYLE_FABLE1 = ("{look}, available light, realistic detail, everything in the p
 _BAND_FABLE1 = ("Composed for a wide cinematic {ratio}:1 frame that shows only the middle of the picture height: "
                 "every head and the main subject from top to bottom sit inside the middle half of the picture "
                 "height, with open space above the highest point. Every figure is wholly inside the picture with "
-                "clear margin at the left and right edges; a crowd is seen from far enough back that the picture "
-                "edges hold only ground, sky or water. A tall subject is complete, with sky above its top.")
+                "clear margin at the left and right edges; a crowd is seen from far enough back that every figure "
+                "in it is whole. A tall subject is complete, with open space above its top.")
 _FULL_FABLE1 = ("Wide 16:9 composition: every head and the main subject from top to bottom are inside the picture "
                 "with open space above the highest point. Every figure is wholly inside the picture with clear "
-                "margin at the left and right edges; a crowd is seen from far enough back that the picture edges "
-                "hold only ground, sky or water. A tall subject is complete, with sky above its top.")
+                "margin at the left and right edges; a crowd is seen from far enough back that every figure in it "
+                "is whole. A tall subject is complete, with open space above its top.")
 _PEOPLE_FABLE1 = "Every person is small in the picture, far off or seen from behind."
 
 
 def _look(era: str) -> str:
     """The photographic look of the period, the rule of shots.assembler.ai_prompt (which never reached the
-    image model): black and white before 1935, period colour before 1975."""
+    image model): black and white before 1935, period colour before 1975. An era given only as a century
+    ("early 19th century") counts when it is the 19th or earlier."""
     m = re.search(r"\b(?:1[5-9]|20)\d\d", era or "")
     year = int(m.group(0)) if m else 0
+    c = re.search(r"\b(\d{1,2})(?:st|nd|rd|th)[- ]century", era or "", re.I)
+    if not year and c and int(c.group(1)) <= 19:
+        year = max(1, (int(c.group(1)) - 1) * 100)
     if year and year < 1935:
         return "Black and white documentary photograph"
     if year and year < 1975:
@@ -73,7 +77,7 @@ def house_style_fable1(ratio: Optional[float] = DEFAULT_LETTERBOX, era: str = ""
                                 frame=_BAND_FABLE1.format(ratio=f"{ratio:g}") if ratio else _FULL_FABLE1)
 
 
-BASE_NEGATIVE =["text", "captions", "watermark", "logos", "letters", "signature", "newspaper headlines",
+BASE_NEGATIVE = ["text", "captions", "watermark", "logos", "letters", "signature", "newspaper headlines",
                  "news chyrons or TV station branding", "the likeness of a named real person", "split panels",
                  "collage", "diptych", "grid", "multiple frames", "border"]
 _LEADING = re.compile(r"^(archival footage|footage|stock footage|historical photograph|photograph|photo|image|"
@@ -158,7 +162,7 @@ SAFE_SYSTEM_FABLE1 = (
     "1. A named real person becomes an anonymous person of the same role, age and dress, because the model "
     "would invent a face for the name.\n"
     "2. A brand, company, channel or station name becomes the plain thing it is on.\n"
-    "3. Anything to be read (a headline, sign, caption, label, number, chart, screen, lettered map) becomes the "
+    "3. Anything to be read (a headline, sign, caption, label, written number, chart, screen, lettered map) becomes the "
     "plain object or is left out, because the model garbles lettering.\n"
     "Keep everything else: every subject with its count, every action and who does what to what (who pulls, "
     "rides, carries or holds what), the place and its name, the period, season, light and mood. When nothing "
@@ -543,20 +547,22 @@ BRIEF_SYSTEM_FABLE1 = (
     "7. Named real people: the model must not draw their face. Brief the place, the object, the event, or a "
     "figure in that role seen from behind or far off, and list the name in people. people holds names of real "
     "individuals only; a role or a nationality is not a name.\n"
-    "Example (a film about a canal), narration \"Twenty thousand workers died digging it\": "
+    "Example (a film about a canal), narration \"Twenty thousand workers died digging it\", setting from the "
+    "film plan \"period 1880s\": "
     '{"agent": "a crowd of labourers", "action": "digging with picks and shovels", "object": "a deep earth '
     'cutting", "place": "a jungle cutting, red mud, heavy rain", "era": "1880s", "people": [], "moment": '
     '"A crowd of labourers with picks and shovels digs at the bottom of a deep muddy cutting in heavy rain."}\n'
-    "Example (a film about a chess champion), narration \"She studied the board for forty minutes\", planned "
-    'picture "her scoresheet": {"agent": "one woman", "action": "leaning over", "object": "a chessboard", '
-    '"place": "a tournament hall, rows of tables", "era": "", "people": ["<her name>"], "moment": "A woman '
+    "Example (a film about a chess champion), narration \"Vera Menchik studied the board for forty minutes\", "
+    'planned picture "her scoresheet": {"agent": "one woman", "action": "leaning over", "object": "a chessboard", '
+    '"place": "a tournament hall, rows of tables", "era": "", "people": ["Vera Menchik"], "moment": "A woman '
     'seen from behind leans over a chessboard in a quiet tournament hall.", "not_a_still": "a scoresheet is a '
     'document"}\n'
     'Return JSON {"agent": "<who or what acts>", "action": "...", "object": "...", "place": "...", '
     '"era": "...", "people": ["<name>"], "moment": "<one sentence>", "not_a_still": "<only when rule 6 '
     'applied: which document was asked for>"}.')
 _UNKNOWN = {"", "unspecified", "unknown", "none", "n/a", "not specified", "undated"}
-_ABSENT = re.compile(r",?\s*\b(?:with |and )?(?:no|without)\b[^,.;:]*", re.I)  # "..., no trees or buildings"
+# "..., no trees or buildings" goes; "no man's land" is a place and stays
+_ABSENT = re.compile(r",?\s*\b(?:with |and )?(?:no(?![- ]man)|without)\b[^,.;:]*", re.I)
 _DOCUMENT = re.compile(r"\b(?:maps?|atlas|charts?|graphs?|diagrams?|posters?|documents?|newspapers?|headlines?|"
                        r"folders?|leaflets?|certificates?|title cards?)\b", re.I)
 _ERA_LABEL = re.compile(r",\s*((?:1[5-9]|20)\d0s)\.")  # the era label shots.assembler.ai_prompt writes

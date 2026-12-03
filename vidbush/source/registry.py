@@ -196,7 +196,8 @@ def intent_queries_fable1(shot: Shot) -> list[str]:
     def words_of(text: str) -> str:
         seen: list[str] = []
         for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9'\-]*", base.YEAR_RE.sub(" ", text or "")):
-            keep = (len(w) >= 3 or any(c.isdigit() for c in w)) and w.lower() not in base.SKIP_WORDS | SHOT_SIZE_WORDS
+            keep = ((len(w) >= 3 or any(c.isdigit() for c in w) or (len(w) == 2 and w[0].isupper() and seen))
+                    and w.lower() not in base.SKIP_WORDS | SHOT_SIZE_WORDS)  # "No" inside a headline stays
             if keep and w.lower() not in (s.lower() for s in seen):
                 seen.append(w)
         if len(seen) < 2:

@@ -56,8 +56,8 @@ SYSTEM = ("You help a documentary editor find the right part of a long video. Yo
 SYSTEM_FABLE1 = (
     "You help the picture researcher of a documentary find the right part of a long video. You see one "
     "contact sheet of numbered frames sampled in time order. A stretch of the video around the frame you "
-    "choose is cut out and offered to the editor for one shot. When you choose none, a default stretch near "
-    "the start is cut instead, without anyone looking at it. Reply with JSON only.")
+    "choose is cut out and offered to the editor for one shot. When you choose none, a stretch is cut by a "
+    "fixed rule instead, without anyone looking at it. Reply with JSON only.")
 _OVERLAY_CLAUSE = re.compile(r"\b(on[- ]screen|over it|over the (picture|footage|image|frame)|overlay\w*|overlaid|"
                              r"caption\w*|lower third|label\w*|panel|title card|big number|text reads)\b", re.I)
 _PURPOSE_CLAUSE = re.compile(r"\b(hint\w*|suggest\w*|impl(y|ies|ying)|foreshadow\w*|evok\w+|symboli[sz]\w+|"
@@ -104,7 +104,8 @@ def visible_intent(intent: str) -> str:
 
 def _cache_path(settings: Settings, key: str, subject: str) -> Path:
     from .base import cache_dir
-    h = hashlib.sha1(f"{key}|{' '.join(subject.lower().split())}".encode("utf-8")).hexdigest()[:24]
+    name = prompt_set.active()  # another prompt set asks another question: its answers are stored apart
+    h = hashlib.sha1(f"{name + '|' if name else ''}{key}|{' '.join(subject.lower().split())}".encode("utf-8")).hexdigest()[:24]
     return cache_dir(settings) / "segments" / f"{h}.json"
 
 
@@ -139,8 +140,9 @@ def ask_prompt_fable1(frames: list[Frame], subject: str, title: str = "", clip_s
             "one frame. When no frame shows the subject itself, choose the frame that shows its setting in the "
             "right period (the same place and season without the exact action): that is better than the blind "
             "default. Answer 0 only when no frame is from the right setting at all.\n"
-            "Reply {\"frames\": [up to 5 frame numbers that count, best first], "
-            "\"best\": the best frame number, or 0 when none counts}.")
+            "Reply {\"frames\": [up to 5 frame numbers that count, best first; empty when none counts], "
+            "\"best\": the best frame number (the setting frame when none counts), or 0 when no frame is from "
+            "the right setting}.")
 
 
 def ask(frames: list[Frame], subject: str, title: str = "", clip_s: float = 0.0) -> Optional[dict[str, Any]]:

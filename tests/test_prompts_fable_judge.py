@@ -228,6 +228,16 @@ def test_ai_check_call_site_and_reply_shapes(make_ctx, monkeypatch, tmp_path):
     _s, _u, cand = _ai_call(make_ctx, monkeypatch, tmp_path, {"answers": short["answers"]}, fable=True)
     assert cand.checks["failed"] == ["subject"] and "unfixable" not in cand.checks
     assert list(ai_checks.QUESTIONS_FABLE1) == list(ai_checks.QUESTIONS)  # check_still iterates the original keys
+    # the original prompt never asks for unfixable: with the setting empty the field is not read
+    _s, _u, cand = _ai_call(make_ctx, monkeypatch, tmp_path, short, fable=False)
+    assert "unfixable" not in cand.checks and cand.reject_reason == "ai_check: subject: soldiers on a beach, not a poster"
+
+
+def test_fable1_judge_gives_one_rule_for_a_wrong_period():
+    """A later period is a matter of fit; the anachronism label needs the not to show list (as in the original)."""
+    j = judge.JUDGE_SYSTEM_FABLE1
+    assert "anachronism: only when the not to show list rules out" in j
+    assert "something visibly from a later time than the line is about" not in j  # contradicted the noun_only example
 
 
 def _audit_call() -> tuple[str, dict[str, Any]]:

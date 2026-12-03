@@ -29,7 +29,7 @@ from typing import Any, Optional, Sequence
 
 from .. import prompt_set
 from ..providers.base import ProviderError
-from ..models import OVERLAY_TYPES, Candidate, Script, Shot, ShotList, ShotType, SourceKind
+from ..models import GENERATED_SOURCES, OVERLAY_TYPES, Candidate, Script, Shot, ShotList, ShotType, SourceKind
 from ..visuals.ai_images import needs_readable_text
 from .judge import (AI_PHOTO, DESIGNED, GRAPHIC, JUDGE_MOCK_FLAG, JUDGE_WORKERS, candidate_branding, is_real,
                     picture_kind, score_many, source_value)
@@ -75,14 +75,16 @@ REQUERY_SYSTEM_FABLE1 = (
     "encyclopedias, which match titles and catalogue words, and to web video and stock libraries, which match "
     "descriptions. Only the first three are sent, so put the best first.\n\n"
     "What you get:\n"
-    "- Film: the title. It tells you the subject, place and period of the whole film.\n"
-    "- Scene: the chapter this shot is in.\n"
+    "- Film: the title. It usually names the subject, place and period of the whole film; when it is only a "
+    "line of narration, take it as one more line of context.\n"
+    "- Scene: the chapter title, a rough hint only. When it names something the narration does not, follow "
+    "the narration.\n"
     "- Narration: the words spoken over this shot. The picture must fit this moment.\n"
     "- Shot: what the director wanted to see. Wanted as: film or still.\n"
     "- Real thing: the named person, place, document, object or event the shot is about, when there is one.\n"
     "- Must show, Must avoid: the judge's checklist.\n"
     "- Queries tried: already sent. Do not repeat one or only reorder its words.\n"
-    "- Found and rejected: titles the tried queries returned, each with the judge's reason.\n\n"
+    "- Found and rejected: titles the tried queries returned, each with its source and the judge's reason.\n\n"
     "How to write the queries:\n"
     "1. Queries 1 and 2 ask for the same moment by its situation: who or what, doing what, where, and when "
     "(the year or decade, and the season or time of day when the input gives one). A picture fits by its "
@@ -94,19 +96,19 @@ REQUERY_SYSTEM_FABLE1 = (
     "guess a period and do not move the shot to a better known event.\n"
     "4. Read the rejection reasons. A reason about the picture (wrong subject, wrong period, wrong place) "
     "means the tried words attracted it: change those words. A reason about the copy (watermark, logo, "
-    "captions, low resolution) means the subject words were right: keep them and ask for another holding of "
-    "the same thing, by its formal name, its collection or a different catalogue word.\n"
+    "captions, low resolution) means the subject words were right: keep them and change the other words (the "
+    "medium word, the word for the action), so that another copy of the same thing is found.\n"
     "5. Each query is 3 to 7 plain search words, no quotes, not a sentence. No styling words such as "
     "cinematic or dramatic. Use a medium word (newsreel, photograph, front page) only when it narrows the "
     "search to what the shot wants.\n\n"
     "Example (film: the 1906 San Francisco earthquake; narration: By noon the fire had reached Market "
     "Street; tried: fire, San Francisco earthquake; rejected: a modern wildfire, wrong subject):\n"
-    '{"queries": ["Market Street San Francisco fire April 1906", "San Francisco 1906 crowd watching '
+    '{"queries": ["Market Street San Francisco fire 1906", "San Francisco 1906 crowd watching '
     'buildings burn", "San Francisco 1906 refugees ruins street"]}\n'
     "Example (film: deep sea fishing today; narration: The crew haul the nets before dawn; tried: fishing "
     "boat; rejected: a harbour postcard, wrong subject):\n"
     '{"queries": ["trawler crew hauling nets on deck night", "fishermen pulling net trawler deck dawn", '
-    '"trawler at sea rough weather deck"]}\n\n'
+    '"trawler at sea crew working on deck"]}\n\n'
     'Reply with strict JSON only: {"queries": ["query", ...]} with 3 or 4 queries, best first.'
 )
 REJECTED_TITLES = 4  # distinct rejected titles shown to the fable1 requery seat
@@ -322,7 +324,7 @@ def requery_user_fable1(shot: Shot, ctx: Any) -> str:
     rejected: dict[str, str] = {}
     for c in _ranked(shot):
         reason = c.reject_reason or c.judge_reason
-        if reason and len(rejected) < REJECTED_TITLES:
+        if reason and len(rejected) < REJECTED_TITLES and c.source not in GENERATED_SOURCES:
             rejected.setdefault((c.title or "untitled")[:80], f"{source_value(c)}: {reason[:160]}")
     lines = [f"Film: {title}" if title else "", f"Scene: {scene}" if scene else "",
              f"Narration: {narration}" if narration else "", f"Shot: {shot.intent}",
@@ -359,9 +361,11 @@ def heuristic_queries_fable1(shot: Shot) -> list[str]:
     era = next((t for q in [*shot.queries, shot.intent] for t in re.findall(r"[A-Za-z0-9']+", q) if year.fullmatch(t)), "")
 
     def build(text: str, limit: int = 7) -> str:
-        words = [t for t in re.findall(r"[A-Za-z0-9'&\-]+", text) if t.lower() not in _STOP]
-        if sum(1 for t in words if not year.fullmatch(t)) < 2:
-            return ""
+        words = [t for t in re.findall(r"[A-Za-z0-9'&\-]+", text)
+                 if t.lower() not in _STOP and (len(t) >= 3 or not t.islower())]  # "No" of a headline stays
+        from ..source.base import GENERIC_WORDS
+        if sum(1 for t in words if not year.fullmatch(t) and t.lower() not in GENERIC_WORDS) < 2:
+            return ""  # a noun and a medium word ("people film") is still a bare noun
         dated = any(year.fullmatch(t) for t in words[:limit])
         return " ".join(words[:limit] + ([era] if era and not dated else []))
 

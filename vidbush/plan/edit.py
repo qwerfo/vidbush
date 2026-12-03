@@ -422,10 +422,11 @@ def check(raw: Any, shots: list[dict], pool: list[Candidate], recs: dict[str, di
                 f"subject), unless every asset would show the viewer something false.",
                 # fable1: the old text claimed no AI still may fill, false for most clauses, and put loose
                 # before AI; loose is the last resort (Adam's fill order)
-                fable1=f"{cid}: nothing is named for this clause. A held neighbour or an AI still is tried "
-                       f"first, but neither is certain, so name in loose the real asset that best keeps the "
-                       f"viewer in the story (its place, its people, its subject) as the last resort. Leave "
-                       f"it empty only if every asset would show the viewer something false."))
+                fable1=f"{cid}: no pick, fitting or loose is named for this clause. If a real asset fits its "
+                       f"situation, name it in fitting. If none does, name in loose the real asset that best "
+                       f"keeps the viewer in the story (its place, its people, its subject): it is shown only "
+                       f"as the last resort, after a held neighbour and an AI still, and neither of those is "
+                       f"certain. Leave both empty only if every asset would show the viewer something false."))
         if ai_here:
             run += 1
             if run > V.AI_RUN_MAX:

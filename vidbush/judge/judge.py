@@ -70,7 +70,8 @@ JUDGE_SYSTEM_FABLE1 = (
     "fit, score and rejects; a person reads the reason.\n"
     "\n"
     "What you get\n"
-    "- Film topic: the title. It tells you the place and period the film is about.\n"
+    "- Film topic: the title of the film, a clue to the place and period it is about. It can be only the opening "
+    "words of the script; the beat tells you more.\n"
     "- Words spoken over this shot: what the viewer hears while the picture shows. The picture is judged against "
     "these.\n"
     "- Beat they belong to: the surrounding sentences, context for who, where and when.\n"
@@ -81,7 +82,7 @@ JUDGE_SYSTEM_FABLE1 = (
     "- Candidate: the kind of picture, where it came from, its title and how long it is on screen. A title is a "
     "clue to what the frames show, never proof.\n"
     "- Keyframes: frames of this candidate in order. The finished film is shown in a wide band, so a strip along "
-    "the top and the bottom of each frame is cropped away.\n"
+    "the top and the bottom of each frame, about an eighth of its height each, is cropped away.\n"
     "\n"
     "How to judge\n"
     "1. Decide what the frames really show: who or what, where, in which period and season, doing what.\n"
@@ -93,7 +94,7 @@ JUDGE_SYSTEM_FABLE1 = (
     "visibly off.\n"
     "- noun_only: it shares a word or the broad topic of the film with the line and nothing else: another "
     "period, another place, or scenery that could sit under any line of the film.\n"
-    "- none: unrelated to the line, or misleading.\n"
+    "- none: nothing in the picture connects it to the line.\n"
     "Example (a film about a 1930s drought): the words are \"by August the wells had failed\". A dated photograph "
     "of a farm family at a dry well is situation. A modern irrigated wheat field is noun_only: it shares the "
     "farm, and the period and the conditions are against the words.\n"
@@ -113,7 +114,7 @@ JUDGE_SYSTEM_FABLE1 = (
     "A cropped figure in the background does not count.\n"
     "5. Hard rejects. A rejected picture is never used, not even as a last fill, so a label is for a picture that "
     "must not be on screen whatever it shows. A weak or wrong period picture that is otherwise clean gets a low "
-    "score and no label.\n"
+    "score and no label; the one exception is stated under anachronism.\n"
     "- burned_in_captions: subtitles or caption lines burned into any keyframe. Lettering that belongs to the "
     "scene (a sign, a headline, an archive slate) is not a caption.\n"
     "- watermark: a stock agency or owner mark that is readable at normal size or lies over the subject. A tiny "
@@ -124,8 +125,10 @@ JUDGE_SYSTEM_FABLE1 = (
     "are about, speaking at the event itself, is not one.\n"
     "- dramatisation: a scene from a feature film, a TV drama, a staged re-enactment or a video game offered as "
     "the real event.\n"
-    "- anachronism: something visibly from a later time than the line is about (vehicles, clothing, buildings, "
-    "equipment). A timeless view with nothing datable in it (sea, sky, bare land) is not one: score it by fit.\n"
+    "- anachronism: only when the not to show list rules out modern or later things and the frames visibly show "
+    "one (vehicles, clothing, buildings, equipment). Without such a line, a later period is a matter of fit: "
+    "loose or noun_only, a low score and no label. A timeless view with nothing datable in it (sea, sky, bare "
+    "land) is never one.\n"
     "- wrong_subject: a different specific person, place or thing shown as if it were the one named (another "
     "city's landmark, another person's portrait), or a picture with no link to the film at all.\n"
     "When a label applies, give it and score 0 to 19.\n"
@@ -420,7 +423,7 @@ def score_candidate(shot: Shot, cand: Candidate, ctx: Any, narration: str = "", 
         return None, UNUSABLE_REASON, None
     score, reason, rejects = verdict
     fit = str(raw.get("fit") or "").strip().lower() if isinstance(raw, dict) else ""
-    if fit in FITS_FABLE1:  # only the fable1 prompt asks for it: kept in the reason so the shot list shows it
+    if prompt_set.active() == "fable1" and fit in FITS_FABLE1:  # only the fable1 prompt asks for it: kept in the reason so the shot list shows it
         reason = f"{fit}: {reason}"
     _flag_from_rejects(cand, rejects)
     score, reason = _short_clip_penalty(shot, cand, score, reason)

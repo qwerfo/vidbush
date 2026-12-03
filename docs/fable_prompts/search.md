@@ -1,6 +1,6 @@
 ### Search query builders
 
-Review only, no source file changed. Scope: every place in `vidbush/source/*.py`, `vidbush/shots/ideas.py` (query building), `vidbush/plan/emit.py`, `vidbush/judge/director_loop.py` and `vidbush/review/fixes.py` that builds text for a search engine or a model. Two of the sites are model prompts (S1 requery, S13 segment chooser); the rest are plain code. A rewrite of a code builder is a second code path taken only when `prompt_set.active() == "fable1"`.
+Review first (inventory and faults below), then the rewrites (from "Old and new, side by side" on). Scope: every place in `vidbush/source/*.py`, `vidbush/shots/ideas.py` (query building), `vidbush/plan/emit.py`, `vidbush/judge/director_loop.py` and `vidbush/review/fixes.py` that builds text for a search engine or a model. Two of the sites are model prompts (S1 requery, S13 segment chooser); the rest are plain code. A rewrite of a code builder is a second code path taken only when `prompt_set.active() == "fable1"`.
 
 Evidence sources used: `E:\coding projects\Vidbush\output\<run>\work\{plan_v2.json,shotlist.json}`, the search cache `E:\coding projects\Vidbush\vidbush_tmp\data\source_cache\search\<adapter>\<key>.json` (each file holds the query as sent and the raw results), the segment records `...\source_cache\segments\<key>.json` (subject sent, frame times, reply), the run logs `C:\projects\vidbush_tmp\data\logs\{alaska,alaska_run2,alaska_run3}.jsonl` (message `requery`), and the reply cache role `cheap_classifier`. The analysis scripts are in `E:\coding projects\Vidbush\scratch\fable_prompts_search\` (`sent_queries.py`, `more_evidence.py`, `requery_logs.py`, `seg_sample.py`, `cache_roles.py`) with their outputs beside them (`*.out`).
 
@@ -124,3 +124,277 @@ No stored requery reply exists in any reply cache (`cache_roles.py` read 242 dir
 - **S12 `entity_names`:** resolves the named thing first with kind, date and place as tie breaks; its text search fallback inherits the S3 faults and gains from the S3 path.
 - **S14 pass through adapters:** the planned query reaches the engine whole.
 - **`thing_query` in S6:** name plus year, the form archives index a named thing under.
+
+#### Old and new, side by side
+
+Every new path is taken only when `prompt_set.active() == "fable1"` (or through `prompt_set.choose` at call time). With the setting empty the output is what `origin/v2/fix` gives: `tests/test_prompts_fable_search.py` compares against values produced by running the same cases on that tree. Site ids are the inventory's.
+
+**S1. `vidbush/judge/director_loop.py`: `REQUERY_SYSTEM` and `REQUERY_SYSTEM_FABLE1`; user text in `requery_queries` and `requery_user_fable1`.**
+
+Old system:
+
+```
+You are the director of a long-form documentary. Stock and archive searches for one shot found nothing usable. Using the judge's reasons, write new search queries that will find usable footage or stills. Prefer broader, concrete nouns: the place, the subject, the action. Drop styling words. Be concise. Reply with strict JSON only: {"queries": ["query", ...]} with 3 to 6 short queries.
+```
+
+Old user text:
+
+```
+Shot intent: <intent>
+Must show: <must_show>
+Must avoid: <must_avoid>
+Queries tried: <queries>
+Judge reasons: <up to 4 reasons>
+```
+
+New system:
+
+```
+You write search queries for the picture researcher of a long-form documentary. The first searches for one shot found nothing the judge could accept. Yours is the last search before the shot falls back to a generated still, so a real picture that fits is the aim. Your queries go unchanged to film archives and encyclopedias, which match titles and catalogue words, and to web video and stock libraries, which match descriptions. Only the first three are sent, so put the best first.
+
+What you get:
+- Film: the title. It tells you the subject, place and period of the whole film.
+- Scene: the chapter this shot is in.
+- Narration: the words spoken over this shot. The picture must fit this moment.
+- Shot: what the director wanted to see. Wanted as: film or still.
+- Real thing: the named person, place, document, object or event the shot is about, when there is one.
+- Must show, Must avoid: the judge's checklist.
+- Queries tried: already sent. Do not repeat one or only reorder its words.
+- Found and rejected: titles the tried queries returned, each with the judge's reason.
+
+How to write the queries:
+1. Queries 1 and 2 ask for the same moment by its situation: who or what, doing what, where, and when (the year or decade, and the season or time of day when the input gives one). A picture fits by its situation, not by a noun it shares with the narration. A query of one or two bare nouns returns any picture of that noun from any place and year, which is what failed.
+2. Query 3 asks for the same place and period at another moment: the people, street, ship, building or landscape around this event, in that year. A real picture that fits loosely is the second best result.
+3. Take every year, place and name from the input. When the input gives no year, write none. Do not guess a period and do not move the shot to a better known event.
+4. Read the rejection reasons. A reason about the picture (wrong subject, wrong period, wrong place) means the tried words attracted it: change those words. A reason about the copy (watermark, logo, captions, low resolution) means the subject words were right: keep them and ask for another holding of the same thing, by its formal name, its collection or a different catalogue word.
+5. Each query is 3 to 7 plain search words, no quotes, not a sentence. No styling words such as cinematic or dramatic. Use a medium word (newsreel, photograph, front page) only when it narrows the search to what the shot wants.
+
+Example (film: the 1906 San Francisco earthquake; narration: By noon the fire had reached Market Street; tried: fire, San Francisco earthquake; rejected: a modern wildfire, wrong subject):
+{"queries": ["Market Street San Francisco fire April 1906", "San Francisco 1906 crowd watching buildings burn", "San Francisco 1906 refugees ruins street"]}
+Example (film: deep sea fishing today; narration: The crew haul the nets before dawn; tried: fishing boat; rejected: a harbour postcard, wrong subject):
+{"queries": ["trawler crew hauling nets on deck night", "fishermen pulling net trawler deck dawn", "trawler at sea rough weather deck"]}
+
+Reply with strict JSON only: {"queries": ["query", ...]} with 3 or 4 queries, best first.
+```
+
+New user text (a line is left out when its value is missing):
+
+```
+Film: <script title>
+Scene: <scene title>
+Narration: <the beat's words>
+Shot: <intent>
+Wanted as: film | still
+Real thing: <name (kind, date, place)>
+Must show: <must_show>
+Must avoid: <must_avoid>
+Queries tried: <queries>
+Found and rejected:
+- <title> (<source>: <reject reason or judge reason>)   up to 4 distinct titles, no generated picture
+```
+
+What changed and why: the old text asked for "broader, concrete nouns" and gave no film, narration or found titles, so the seat wrote noun queries and invented the period. The new one states the purpose (last real search before a generated still, ruling B), who reads the queries, that three are sent, asks for the situation (ruling C) and then for the same place and period at another moment, and forbids any year, place or name the input lacks. The reply shape `{"queries": [...]}` and the parser are unchanged. A generated picture is not listed as a search result.
+
+**S2. `director_loop.py`: `heuristic_queries` and `heuristic_queries_fable1` (code, the requery fallback).**
+
+```
+old   each tried query without styling and era words; its first two words; each must_show term alone;
+      the first four words of the intent and of the scene title
+      shot with queries "Texas No Longer Largest headline 1959", ... gives
+      "Texas No Longer Largest headline", "Texas No", "newspaper Alaska", "Alaska statehood", ...
+new   each tried query without styling words; the must_show terms together; the intent's subject; each with
+      the year the shot names; a query under two specific words (medium words not counted) is not written
+      same shot gives "Alaska statehood headline Texas loses title 1959",
+      "headline text Texas No Longer Largest newsprint 1959", "newspaper headline reading Texas No Longer Largest 1959"
+```
+
+What changed and why: the old fallback removed the period on purpose and wrote one and two word queries. The new one keeps the year, writes no bare noun and leaves the scene title out (a chapter name is often not what the shot shows). A shot that has only a bare noun gets no fallback query; the search then repeats the tried ones from the cache and the shot goes on to its next step.
+
+**S3. `vidbush/source/base.py`: `archive_query`, `archive_queries` and `archive_query_fable1` (code; Internet Archive, Commons text search, NARA, NASA, LoC). `wikimedia.py` lets its text search try all the forms (3 under fable1, 2 before).**
+
+```
+old   capitalised words first, then other specific words, 3 in all, plus the first year; then the same without the year
+      "empty New York City streets Manhattan deserted"   sends  "New York City"
+      "German infantry advance France May 1940"          sends  "German France May 1940", then "German France May"
+      "49-star American flag archival photo"             sends  "star American flag"
+new   a name is kept whole (joined by of, the, No and short numbers); a month beside a year or a lone capitalised
+      common word is not a name; a token with a digit stays; words until 4 are kept and at least one that is not
+      a name; then the year. The two old forms follow, each sent only when the form before it finds nothing.
+      "empty New York City streets Manhattan deserted"   sends  "empty New York City", then "New York City"
+      "German infantry advance France May 1940"          sends  "German infantry advance France 1940", then the old two
+      "49-star American flag archival photo"             sends  "49-star American flag", then "star American flag"
+```
+
+What changed and why: the old form sent the name and dropped the situation, so four planned situations at one place became one search (ruling C). The new form leads with name, one action or setting word and the year; because the old forms stay as the fallback, nothing found today is lost and the cost is one more request when the first form is empty. `registry.sent_query` and `replay.py` call the same function, so the search cache key follows.
+
+**S5. `vidbush/source/registry.py`: `shot_queries` and `intent_queries_fable1` (code; a shot with no queries).**
+
+```
+old   the first 8 raw words of the intent:  "Medium shot of hands unrolling and smoothing a"
+new   the specific words of the intent's first clause without shot-size words, and of must_show, each with the
+      intent's year:  "hands unrolling smoothing large paper atlas", "hands handling large atlas map finger"
+      (under two specific words: the old form, so a shot with an intent always searches)
+```
+
+What changed and why: the shot size led the query and the cut removed the subject.
+
+**S7. `vidbush/shots/ideas.py`: `_queries` lists in `footage_ideas` and `still_ideas`, and `situation_queries_fable1` with `_beat_name` (code; ideas built when the director seat gives none).**
+
+```
+old   [place, nouns, view, decade, medium], [nouns, view, decade, medium], [place, noun], [noun, "film"],
+      [nouns, "historical"]; detail still: [noun, medium], [noun, decade], [noun, "close up"]
+      beat "...Past the truck stop at Coldfoot..."  gives  "truck photograph", "truck 2020s", "truck close up"
+new   [name, nouns, action, season, year], [name, nouns, another noun of the beat, season, year],
+      [name, noun, year, medium]
+      name: the town or landmark; else the proper name beside the noun in its sentence, with the wider area
+      year: the year the beat gives, else the era's decade for a beat before 1990, else nothing
+      same beat  gives  "Coldfoot Alaska truck close up", "Coldfoot Alaska truck close up photograph"
+```
+
+What changed and why: the old lists paired the noun with a medium word, which the archive form strips, so one bare noun was sent. The new lists never hold a noun alone or a noun with only a medium word, put no decade label on a present-day beat, and never use the topic sentence as the subject (its name is the context only when the beat gives no name, setting, action or season). When the beat gives nothing at all the old list is kept, so an idea always has queries.
+
+**S13. `vidbush/source/segment.py`: `SYSTEM` and `SYSTEM_FABLE1`; user prompt in `ask` and `ask_prompt_fable1`; `subject_of` and `visible_intent`.**
+
+Old system:
+
+```
+You help a documentary editor find the right part of a long video. You see numbered frames sampled in time order. Reply with JSON only.
+```
+
+Old user text:
+
+```
+20 numbered frames sampled in time order from one video titled "<title>". The shot needs: <subject>.
+Which frames show it: the thing itself on screen, not a title card, a presenter talking, a map or an unrelated scene? Reply {"frames": [the frame numbers that show it, best first], "best": the best frame number, or 0 when none shows it}.
+```
+
+New system:
+
+```
+You help the picture researcher of a documentary find the right part of a long video. You see one contact sheet of numbered frames sampled in time order. A stretch of the video around the frame you choose is cut out and offered to the editor for one shot. When you choose none, a default stretch near the start is cut instead, without anyone looking at it. Reply with JSON only.
+```
+
+New user text (frame spacing and shot length are filled in by code):
+
+```
+20 numbered frames from one video titled "<title>", in time order, about 12 seconds apart. The shot is 4 seconds long. The shot needs: <subject>.
+A frame counts when it shows that subject itself, in the period, season and setting those words give. These do not count: a title card or a screen of text, a presenter or an interview, a map or diagram (unless the subject is one), a re-enactment or feature film scene when a real past event is wanted, and the right place in the wrong season or era.
+Prefer a frame whose neighbours show the subject too, because the stretch cut out is longer than one frame. When no frame shows the subject itself, choose the frame that shows its setting in the right period (the same place and season without the exact action): that is better than the blind default. Answer 0 only when no frame is from the right setting at all.
+Reply {"frames": [up to 5 frame numbers that count, best first], "best": the best frame number, or 0 when none counts}.
+```
+
+Subject text:
+
+```
+old   must_show; the whole intent:  "A frozen Bering Sea shoreline in January, the date on screen."
+new   must_show; the first picture of the intent without overlay and purpose clauses:
+      "A frozen Bering Sea shoreline in January"       (the real thing form "name (kind, date, place)" is unchanged)
+```
+
+What changed and why: the seat was asked for "the thing itself" while the subject carried things no frame can show, and 461 of 744 stored replies chose no frame. It now knows what the answer does (a stretch around the frame is cut, 0 means a blind default), is asked for the subject in its period, season and setting (ruling C) with the wrong kinds named, and for the right setting when the exact moment is not there (ruling B: a loose real picture before a blind one). Reply shape and `pick` are unchanged; `frames` is capped at 5 in the wording.
+
+Decisions moved out of a prompt: none of the new texts asks for a judgement the inputs cannot support. The old requery asked the seat to choose a period with no film or narration in front of it; that is now forbidden in words and the facts are supplied. Ruling F (no face cut by a crop) is not carried by S13: the seat picks a time, not a crop.
+
+#### Offline checks
+
+No provider or network call was made. Code builders were run on the stored inputs under both sets (`E:\coding projects\Vidbush\scratch\fable_prompts_search\offline_check.py`, output `offline_check.out`). For the two model prompts the stored input was rebuilt and the expected reply reasoned through; no requery reply is stored and the contact sheets are not stored, so every claim about a model reply below needs an A/B.
+
+**S3 (computed).**
+
+| stored input | old sent forms | fable1 sent forms |
+|---|---|---|
+| alaska_v3 c004 "National Atlas of the United States map" | "National Atlas United" (stored answer: "Gerhard Richter") | the whole title with "map", then the old form |
+| alaska_v3 c017 "Texas No Longer Largest headline 1958 Alaska statehood" | "Texas Longer Largest 1958" (stored answer: "MAJESTIC 12 Files") | "Texas No Longer Largest headline 1958", then the old two |
+| alaska_v3 c027 "empty New York City streets Manhattan deserted" | "New York City" (stored answer: "Duck and Cover") | "empty New York City", then "New York City" |
+| dunkirk_v3 c001 "British soldiers queue Dunkirk beach 1940" | "British soldiers Dunkirk 1940" | "British soldiers queue Dunkirk 1940", then the old two |
+| dunkirk_v3 c003 "German infantry advance France May 1940" | "German France May 1940" (stored answer: Pink Floyd) | "German infantry advance France 1940", then the old two |
+| alaska_run3 shot_006 "49-star American flag archival photo" | "star American flag" | "49-star American flag", then the old form |
+| alaska_run3 shot_001 "Interstate 10 traffic aerial" | "Interstate traffic" | "Interstate 10 traffic", then the old form |
+
+The four "British soldiers ... Dunkirk 1940" situations now send four different first forms (digging, queue, resting). Unchanged where the old form was already a situation ("Dunkirk evacuation beach 1940"). Known limit: c027 keeps "empty" and drops "streets" and "deserted" (one situation word beside a three word name). Needs an A/B: what the engines return for a four or five word form; when it is empty the old form runs, so the worst case is one wasted request per query.
+
+**S7 (computed from the same run's `script.json`).**
+
+| stored input | old queries (sent form in brackets) | fable1 queries |
+|---|---|---|
+| alaska_run3 shot_043, beat b021 (truck stop at Coldfoot) | "truck photograph", "truck close up" ("truck": "Norm Macdonald Live") | "Coldfoot Alaska truck", "Coldfoot Alaska truck close up" |
+| alaska_run3 shot_027, beat b011 (count began in Toksook Bay, frozen ground) | "bay 2020s footage", "bay footage" ("bay": "About Bananas") | "Toksook Bay frozen", "Toksook Bay workers frozen", "Toksook Bay footage" |
+| alaska_run3 shot_024, beat b010 (counting the people in the villages) | "people film", "people historical" ("people") | "people counting 1950s", "people 1950s" |
+| alaska_run3 shot_003, beat b001 | "map photograph", "map historical" | "Hawaii map 1950s" |
+| alaska_run3 shot_019, beat b007 | "lakes film", "lakes historical" | "Alaska lakes 1950s" |
+| dunkirk_base shot_010, beat b004 | "Dunkirk film", "Dunkirk historical" | "Dunkirk 1940s", "Dunkirk boats 1940s" |
+| dunkirk_base shot_050, beat b026 | "boats film", "boats ships historical" | "Royal Navy boats ships steering 1940s", "Royal Navy boats ships crews 1940s" |
+
+The judge's stored reasons for shot_027 and shot_043 name exactly the missing words ("instead of Toksook Bay, Alaska", "do not depict the Dalton Highway"); the new queries carry the place. Still weak: shot_024 has no name in its beat, so "people counting 1950s" is only a little better than "people", and its decade comes from the era carried forward from an earlier beat (the beat itself is present day). That era rule is `beat_contexts`, not a query builder, and is unchanged.
+
+**S1 (user text rebuilt; reply reasoned, needs an A/B).** For "Queries tried" only the first three stored queries were used.
+
+- alaska_run3 shot_004 (hands unrolling an atlas map). Old reply (log): "finger pointing at map", "unfolding map", "man studying old world map". New input adds the narration ("The government's own atlas drew Hawaii at full size...") and the found titles. Rule 1 asks for who, doing what, where and when, and says a one or two noun query is what failed, so "unfolding map" should not come back; rule 3 forbids a year the input lacks. Expected: queries about a printed United States atlas with inset maps, on a table.
+- alaska_run3 shot_015 (headline Texas No Longer Largest, 1959 front page). The found list shows "Alaska Becomes 49th State - 1959 (youtube: channel_logo)". Rule 4 (a reason about the copy means the subject words were right) should keep the subject and ask for another holding, for example a front page by its date, instead of drifting to "vintage newspaper front page close up" as the old reply did.
+- alaska_run3 shot_024 (people, 1950s). Old reply: "1950s family picnic home movie", "1950s shoppers department store". The new input gives the film title and the narration about counting people in the villages, and rule 3 forbids moving the shot to a better known scene. Expected: village and census queries. The "1950s" in the intent is itself wrong (see S7) and the seat may keep it: the narration gives no year, so the prompt cannot correct it.
+- dunkirk_base shot_029 (a war, 1940s). Old reply: "1944 troops advancing across field newsreel", "ruined city after bombardment 1945". The narration names a Royal Navy vice-admiral and the harbour; rule 3 forbids 1944 and 1945, which are not in the input. Expected: Royal Navy headquarters or harbour queries in 1940 or the 1940s.
+- dunkirk_base shot_050 (boats and ships, 1940s). Old reply: "World War II naval convoy Atlantic newsreel", "landing craft Normandy 1944 beach". The narration (civilians steering their own boats, the Royal Navy requisitioned the little ships) gives the situation; "Atlantic" and "Normandy 1944" are forbidden by rule 3. Query 3 (same place and period, another moment) gives the loose real picture ruling B wants before an AI still.
+
+Risk to watch in the A/B: the film title of both test scripts is a narration sentence, not a topic ("In the summer of nineteen forty, a third of a"), so "Film:" gives less than the prompt promises on these two projects.
+
+**S2 and S5 (computed, same five shots).**
+
+| shot | S2 old | S2 fable1 | S5 old | S5 fable1 |
+|---|---|---|---|---|
+| alaska_run3 shot_004 | "hands unfolding", "finger tracing", "atlas pages" | "atlas pages turning", "hands handling large atlas map finger tracing", "hands unrolling smoothing large paper atlas map" | "Medium shot of hands unrolling and smoothing a" | "hands unrolling smoothing large paper atlas" |
+| alaska_run3 shot_015 | "Texas No", "newspaper Alaska", "Alaska statehood" | three queries, each with the headline or statehood and 1959 | "Close detail of a newspaper headline reading Texas" | "headline text Texas No Longer Largest 1959" |
+| alaska_run3 shot_024 | "people" | none | "Archival footage of people 1950s" | the same (under two specific words) |
+| dunkirk_base shot_029 | "war", "war film" | none | "Wide establishing archival footage of a war 1940s" | the same |
+| dunkirk_base shot_050 | "boats ships", "boats", "ships" | "boats ships 1940s" | "Archival footage of boats and ships 1940s" | "boats ships 1940s" |
+
+Neither path ran in the stored runs (no "requery seat failed" line, no shot without queries), so the gain is by reading only.
+
+**S13 (subject text computed; reply reasoned, needs an A/B).**
+
+| stored record | old subject, stored reply | fable1 subject |
+|---|---|---|
+| 05412b8e2fd4e799c6819fb1 | "A frozen Bering Sea shoreline in January, the date on screen." reply: no frame | "A frozen Bering Sea shoreline in January" |
+| 0623fe2e12b8f3abf9377103 | "...an empty Manhattan street with only a few tiny figures, a big number over it." reply: no frame | "The same island nearly deserted, an empty Manhattan street with only a few tiny figures" |
+| 0476222bf91a156fb07193c0 | "A small cargo plane flying low over a huge roadless valley, hinting that distance decides how goods travel." reply: no frame | "A small cargo plane flying low over a huge roadless valley" |
+| 0449b180ead5496d80541045 | "...at dusk on a snowfield, framing leading toward the next scene's story of Nome" reply: frame 11 | "...Wide shot of a dog team and sled with a musher silhouetted at dusk on a snowfield" |
+| 00a6294a79e024d2462cb619 | real thing form, reply: frame 12 | unchanged |
+
+In the first three the old text asked for something a frame cannot hold (a date on screen, a number, a hint) under "the thing itself", and the seat answered none. The new subject is a picture, and the prompt adds a second aim (the right setting in the right period) with 0 kept for a sheet from the wrong setting. Two of the three sheets sample every 119 and 133 seconds, so a frame of the exact subject may not be on the sheet at all; the setting rule covers that case. Risk: more chosen frames can mean more wrong ones. Known limit: "The same island" is a back reference the code cannot resolve.
+
+#### A/B checks
+
+Run each on a copy of the project so the stored run is kept. `<py>` is `PYTHONPATH=. /c/projects/vidbush_tmp/.venv/Scripts/python.exe -m vidbush`. The search cache is keyed by the sent form, so the fable1 run pays the archive searches again (free engines; the paid part is the judge after it).
+
+| site | command | what to compare | expected gain |
+|---|---|---|---|
+| S3 | `VIDBUSH_PROMPT_SET=fable1 <py> resume <copy of dunkirk_v3> --force sourcing --cost-cap 3`, and the same on a copy of `alaska_v3` | In `data/source_cache/search/{archive,nara,nasa,wikimedia}`: share of empty answers for the first form (old sent forms: 42 of 74 and 137 of 221 empty), number of distinct sent queries (now 259 of 339 planned in dunkirk_v3), titles returned for c003, c004, c017, c027; in the log, count of "off-topic results demoted to fillers"; in `shotlist.json`, candidates per shot from archive class sources | high |
+| S1 | `VIDBUSH_PROMPT_SET=fable1 <py> resume <copy of dunkirk_base> --force judge --cost-cap 6`, and the same on a copy of `alaska_run3` | Log lines `requery`: queries with a year or place not in the script (now "1944", "Normandy", "Atlantic"), share of queries of one or two words, `new_candidates`; in `shotlist.json`: shots converted to an AI still after a requery (flags `no_match_accepted`, `below_floor`), and the judge score of the picture chosen on shot_004, shot_015, shot_024 (run 3) and shot_029, shot_050 (dunkirk_base) | high |
+| S7 | `VIDBUSH_PROMPT_SET=fable1 <py> resume <copy of alaska_run3> --force shotlist --cost-cap 6`; the code-built ideas are used only for beats where the director seat gives none, so count those shots first (not checked: how to force that path without a mock seat) | `shotlist.json` queries of shots whose intent starts "Archival footage of" or "Close detail photograph of": none is a noun plus a medium word; judge `wrong_subject` share on those shots (11 such shots in run 3) | medium |
+| S13 | same run as S3 (the chooser runs while sourcing long videos) | New records in `data/source_cache/segments`: share with `t` null (now 78 of 125 sampled); for 20 records with a frame chosen, look at the cut clip: does it show the subject or its setting, or a title card or presenter | medium |
+| S2, S5 | no run needed: the paths did not fire in any stored run. Unit tests cover them | | low |
+
+#### Left alone, and why
+
+- **S4 `keyword_query`, S11 `chronam.search_params`:** exact phrase and a year range already ask by the headline and its date; loc.gov cannot be checked from this connection.
+- **S6 `adapter_queries`, `thing_query`:** routing and the name plus year form; the fault there (every archive query also goes to NASA) is not wording.
+- **S8 `plan/emit.py` `flat_queries`:** order and cap only.
+- **S9 `review/fixes.py` `comment_query`:** the operator's own words.
+- **S10 `webimage.newspaper_query`, S14 pass through adapters (youtube, pexels, pixabay, openverse, webimage):** the planned query reaches the engine whole.
+- **S12 `wikimedia.entity_names`:** entity first; only its text search loop changed, to let the three fable1 forms run.
+- **S15 `base.relevance`, `registry.relevant`:** still scores results against the planned query, not the sent form, so the longer first form does not change which results become fillers.
+- **Person portrait queries in `still_ideas`:** a named person with "portrait" is already a specific ask.
+- **Not owned by this group, fault stands:** the planner's queries rule (`vidbush/plan/prompts.py`), the picker's `search_again` queries (`vidbush/judge/pick_prompts.py`), the director's queries rule (`vidbush/shots/seat.py`). Ruling C has to reach those to change what is planned; this group only stops the builders from throwing the situation away.
+
+#### Token count
+
+Characters divided by 4. Code builders send no model tokens.
+
+| prompt | old | new |
+|---|---|---|
+| S1 system (`REQUERY_SYSTEM`) | 96 | 796 |
+| S1 user text | 120 to 220 | 200 to 320 |
+| S13 system (`SYSTEM`) | 33 | 94 |
+| S13 user text, without the subject | 84 | 244 (plus one image, unchanged) |
+| group total per call pair | about 385 | about 1395 |
+
+The new texts are longer, not shorter: the old ones were short because they left out the purpose, the inputs and the rule that mattered. Cost effect: the requery ran 35 to 98 times per film, so about 700 more input tokens each on the director seat (under 70,000 tokens per film); the frame chooser adds about 220 text tokens beside an image on the cheapest seat.

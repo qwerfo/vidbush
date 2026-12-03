@@ -111,16 +111,19 @@ DIRECTOR_RULES_FABLE1 = [
     "For every beat give exactly 1 footage idea, 1 still idea and at most 1 motion idea.",
     "footage and still ideas: intent (what is on screen, no purpose clauses), must_show, must_avoid, 2 to 4 "
     "search queries and anchor. Queries go most specific first and carry the period, season and setting the "
-    "narration gives, because a picture fits by its situation, not by a shared noun (a summer harbour does "
-    "not illustrate a winter storm); the last query is broad enough that a real picture of that situation "
-    "surely exists. anchor is the exact narration words the picture illustrates, because the picture is "
+    "narration gives, because a picture fits by its situation, not by a shared noun. Example (invented): a "
+    "summer harbour does not illustrate a winter storm. Example (invented): a modern motorway does not "
+    "illustrate a road journey of the 1930s. The last query is broad enough that a real picture of that "
+    "situation surely exists. anchor is the exact narration words the picture illustrates, because the picture is "
     "placed on those words; the two ideas of one beat anchor different words.",
     "Optional overlay: a MotionSpec of an overlay kind, with anchor set to the exact narration words it "
     "belongs to: it appears the moment the narrator says them.",
     "Text on screen is only one of these: a number with its unit, a date, a short place or role label, a "
     "unit conversion, a source. Never a sentence, and never the narration's point in its own or in other "
-    "words, because the viewer is already hearing it. With nothing of that kind to add, give no overlay: the "
-    "shot stays plain footage.",
+    "words, because the viewer is already hearing it. Code deletes a callout or text overlay that copies two "
+    "or more narration words in a row, so a figure the narrator speaks is not typed again in those words: "
+    "show it as a number_card, or add what is not spoken (the figure in another unit, the date, the source). "
+    "With nothing of that kind to add, give no overlay: the shot stays plain footage.",
     "A lower third or label that names a person or place is true only when the chosen picture shows that "
     "person or place. So give one only when must_show holds that same name and the queries ask for that "
     "named thing itself; when must_show is an object, a crowd or a general scene, give none. A date label "
@@ -154,11 +157,13 @@ DIRECTOR_RULES_FABLE1 = [
     "mode as via, because the viewer follows geography on a map (a route with no line data still shows both "
     "endpoints); a beat that only names one place gets no map. The code writes the map title from what is "
     "drawn.",
-    "A map names places, never coordinates: markers by place, routes by from_place, to_place and via. The "
-    "code looks up every place, frames the map itself, draws a route only along real rail, road or river "
+    "A map names places: markers by place, routes by from_place, to_place and via, never a coordinate for a "
+    "marker or a route. The code looks up every place, draws a route only along real rail, road or river "
     "lines (sea and air as a dashed arc, line tries rail then road), checks distances and drops anything it "
-    "cannot find, so name real towns, countries, states or provinces, never descriptions like 'Westernmost "
-    "point'.",
+    "cannot find, so name real towns, countries, states or provinces, never a description. Example "
+    "(invented): 'the westernmost point' is not a place name. Example (invented): 'a village near the border' "
+    "is not one either. center and zoom are the rough middle of the area and how close the map is: code uses "
+    "them to choose between towns that share a name and reframes the map when the places do not fit.",
     "Use a chart only when two or more comparable numbers appear in the beat or its facts, and only with "
     "numbers from the facts with a source_note: a single number is a number card or a callout, not a chart.",
     "next_beat is the narration that follows this chunk: plan the last beat's visuals so the cut into it is "
@@ -216,17 +221,21 @@ MOTION_SCHEMA: dict[str, Any] = {
     "_overlay_note": "a map or chart overlay is drawn as an inset panel over the footage or still",
 }
 
-# fable1: placeholders in place of one filled subject (every value was the same canal), no map centre or
-# zoom (rule: a map names places, never coordinates; verify_map frames the map from what resolves).
+# fable1: placeholders in place of one filled subject (every value was the same canal). The map keeps center
+# and zoom, as placeholders with their purpose stated: verify_map picks between towns of one name by that
+# view (in_own_view), so a map without it draws the best known homonym wherever it lies.
 MOTION_SCHEMA_FABLE1: dict[str, Any] = {
     "spec": MOTION_SCHEMA["spec"],
     "kinds": {
-        "map": {"markers": [{"place": "<real town or city>", "label": "<its name or a short label>"}],
+        "map": {"center": ["<latitude of the middle of the area, a number>", "<longitude, a number>"],
+                "zoom": "<a number: 1 the world, 4 a country, 6 a region; +1 doubles the scale>",
+                "markers": [{"place": "<real town or city>", "label": "<its name or a short label>"}],
                 "routes": [{"from_place": "<town>", "to_place": "<town>",
                             "via": "road|rail|river|sea|trail|air|line", "label": "<route name, or empty>"}],
                 "shaded_regions": ["<country, state or province>"],
-                "_note": "place names only: the code adds coordinates and frames the map, so give no center "
-                         "or zoom; a distance label is checked against the drawn line"},
+                "_note": "markers and routes by place name only, the code adds their coordinates; center and "
+                         "zoom tell towns of the same name apart; a distance label is checked against the "
+                         "drawn line"},
         "bar_chart": {"title": "<what is compared>", "labels": ["<item>", "<item>"],
                       "series": [{"name": "<unit>", "values": [0, 0]}], "units": "<unit>",
                       "_note": "values are numbers, only ones that appear in the facts"},

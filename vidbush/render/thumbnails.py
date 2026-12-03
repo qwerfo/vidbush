@@ -114,8 +114,10 @@ def best_frames(shotlist: ShotList, ctx: Any, k: int, title: str = "") -> list[P
         if score is None:
             asked += 1
             try:
-                ask = prompt_set.choose(JUDGE_PROMPT, fable1=JUDGE_PROMPT_FABLE1).format(
-                    intent=shot.intent or "documentary", title=title or ctx.project.title or "a documentary")
+                if prompt_set.active() == "fable1":  # ctx.project is read under fable1 only
+                    ask = JUDGE_PROMPT_FABLE1.format(title=title or ctx.project.title or "a documentary")
+                else:
+                    ask = JUDGE_PROMPT.format(intent=shot.intent or "documentary")
                 res = ctx.seats.vision_json("judge", "thumbnail_score", JUDGE_SYSTEM, ask, [str(img)],
                                             stage="packaging", intent=shot.intent)
                 score = float(res.get("score", 0) or 0)

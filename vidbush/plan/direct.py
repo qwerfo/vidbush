@@ -276,6 +276,11 @@ def merge_retry(previous: Any, new: Any, ids: list[str]) -> Any:
             and isinstance(new, dict) and isinstance(new.get("clauses"), list)):
         return new
     merged = {str(c["id"]): c for c in previous["clauses"] + new["clauses"] if isinstance(c, dict) and c.get("id")}
+    for c in merged.values():  # validate times every element again: a time from the earlier pass must not survive
+        lay = c.get("layout")
+        for e in (lay.get("elements") or []) if isinstance(lay, dict) else []:
+            if isinstance(e, dict):
+                e.pop("at", None)
     return {**previous, **new, "clauses": [merged[i] for i in ids if i in merged]}
 
 

@@ -217,11 +217,14 @@ _TOKEN_RE = re.compile(r"[A-Za-z0-9]+(?:['\-][A-Za-z0-9]+)*")
 MONTHS = {"january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
           "november", "december"}
 NAME_JOINERS = {"of", "the", "de", "la", "del", "du", "von", "van", "and", "for", "in", "on", "to", "no"}
+LINK_WORDS = {"across", "along", "around", "behind", "beside", "between", "near", "toward", "towards", "onto",
+              "against", "among", "back", "away", "seen", "showing", "shown", "next"}  # never the situation word
 
 
 def archive_query_fable1(query: str, words: int) -> str:
-    """Names whole (the first always, later ones while they fit in `words`), then the next specific words
-    in the query's order until `words` + 1 are kept, never fewer than one of them, then the first year."""
+    """Names (the first whole, always; later ones while the names fit in `words` + 1, a longer one cut to its
+    head), then the next specific words in the query's order until `words` + 1 are kept, never fewer than one
+    of them, then the first year."""
     year = YEAR_RE.search(query or "")
     toks = _TOKEN_RE.findall(query or "")
 
@@ -272,13 +275,16 @@ def archive_query_fable1(query: str, words: int) -> str:
             plain.append((i, [toks[i]]))
         i += 1
     kept = names[:1]
-    for item in names[1:]:
-        if sum(len(r) for _, r in kept) + len(item[1]) <= words:
-            kept.append(item)
+    for at, run in names[1:]:
+        left = words + 1 - sum(len(r) for _, r in kept)
+        if len(run) > left:  # too long to keep whole: its first two words, unless that cuts at a joiner
+            run = [] if any(w.lower() in NAME_JOINERS for w in run[:2]) else run[:2]
+        if run and len(run) <= left:  # the second name is often the place ("Churchill ... House of Commons")
+            kept.append((at, run))
     room = max(1, words + 1 - sum(len(r) for _, r in kept))
     seen = {w.lower() for _, r in kept for w in r}
     for item in plain:
-        if room > 0 and item[1][0].lower() not in seen:
+        if room > 0 and item[1][0].lower() not in seen and item[1][0].lower() not in LINK_WORDS:
             seen.add(item[1][0].lower())
             kept.append(item)
             room -= 1

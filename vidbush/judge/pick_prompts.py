@@ -184,7 +184,10 @@ PICK_BRIEF_FABLE1 = (
     "its picture is on screen), subject (what the director hoped to see), setting (the period, season, place "
     "and circumstance of what is said), real_thing (a named real person, place, object, event or document the "
     "picture must truly be), treatment and presentation (picture, or a layout: see Layout clauses), needs_pick "
-    "(false: a layout fills the screen and pick stays null).\n"
+    "(false: a layout fills the screen and pick stays null), medium (what the director prefers: moving, still "
+    "or either), grammar (the director's labels: sequence asks for one asset on this clause and the next, "
+    "callback for a return to an earlier picture). Layout clauses only: element_pictures, needs_document_pick, "
+    "document_purpose and passages.\n"
     "assets, one row each; n is the asset's number and the number on its image.\n"
     "- shows, people, place, period, look, text_in_frame, quality, usable: what a describer saw in this asset's "
     "frames. ocr_text: text a reader found in them. Trust these and the image for what is on screen.\n"
@@ -232,12 +235,13 @@ PICK_RULES_FABLE1 = [
     "landscape or a street of the story's region serves almost any line about it.",
     "fitting and loose are a photograph or film of the real world. Never an AI still, and never a page, map, "
     "drawing or graphic (look document or illustration), because a viewer reads a page as the very document "
-    "the line names. Never a picture the viewer would take for a different named person or place, or one with "
-    "modern objects under a historical line.",
+    "the line names. Never a picture the viewer would take for a different named person or place, one with "
+    "modern objects under a historical line, or one whose quality lists low_resolution (code refuses it).",
     "Every clause that needs a picture names a pick, a fitting or a loose asset: code sends the reply back "
     "otherwise. Leave all three null only when every asset would show the viewer something false.",
     f"An asset fills one clause in the whole film. The one exception is a pick on two clauses in a row (a "
-    f"whole view, then a closer one): never three, and at most {V.HOLD_MAX_S:g} s on screen together. When "
+    f"whole view, then a closer one): never three, and at most {V.HOLD_MAX_S:g} s on screen together. Code "
+    f"refuses any pick on a clause longer than {V.HOLD_MAX_S:g} s: give that asset as fitting instead. When "
     f"several clauses name one asset as fitting or loose, only the earliest gets it and the rest go to an AI "
     f"still or stay empty. So decide which clause each asset serves best, and give different assets to "
     f"different clauses for as long as the pool allows; repeat one as loose only when nothing else suitable "
@@ -247,14 +251,15 @@ PICK_RULES_FABLE1 = [
     f"(code refuses a return within {V.REPEAT_GAP_S:g} s).",
     "The first 60 seconds decide whether the viewer stays. Clauses with at_s under 60 get first call on the "
     "strongest real assets (sharp, plainly the subject, moving where there is a choice), ahead of later "
-    "clauses, and none of them is left without a fitting or loose asset.",
+    "clauses, and each of them names a pick, a fitting or a loose asset wherever any asset can be shown "
+    "without telling the viewer something false.",
     f"hold: 'previous' when the picture of the clause before also fits this clause and can stay on screen "
     f"across it, 'next' when the picture of the clause after can start early. Only when that neighbour has a "
-    f"pick and the two clauses together last at most {V.HOLD_FILL_MAX_S:g} s; else empty. A hold can fail, so "
-    f"name loose as well.",
-    f"AI stills (ai true): never for a clause whose real_thing is a person or a document, never where at_s is "
-    f"under {V.AI_OPENING_S:g}, only for a clause of at most {V.AI_HOLD_MAX_S:g} s, and at most "
-    f"{V.AI_RUN_MAX} in a row.",
+    f"real pick, the two clauses together last at most {V.HOLD_FILL_MAX_S:g} s and, for 'next', the clause "
+    f"after is a plain picture clause; else empty. A hold can fail, so name loose as well.",
+    f"An AI still (ai true) can only be a pick, and only when no real asset is a pick for the clause: never "
+    f"for a clause whose real_thing is a person or a document, never where at_s is under {V.AI_OPENING_S:g}, "
+    f"only for a clause of at most {V.AI_HOLD_MAX_S:g} s, and at most {V.AI_RUN_MAX} in a row.",
     "Never use, as pick, fitting or loose: a clip from a feature film or television drama (recognisable "
     "actors, staged scenes); a picture whose main content is a small sign, plaque or page the viewer cannot "
     "read full screen; a picture with a burned-in title, channel name, caption, watermark or subtitles "
@@ -305,8 +310,9 @@ PICK_OUTPUT_FABLE1 = {
 
 
 def _rows(items) -> str:
-    """One compact JSON row a line: the same data as the original prompt's lists in fewer characters."""
-    return "\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in items)
+    """One compact JSON row a line: the same data as the original prompt's lists in fewer characters.
+    An empty list is said in words, so it does not read as data lost on the way."""
+    return "\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in items) or "(none)"
 
 
 def _numbered(rules: list[str]) -> str:
@@ -325,16 +331,20 @@ def _lean(record: dict[str, Any]) -> dict[str, Any]:
 def pick_prompt_fable1(scene_purpose: str, clauses: list[dict[str, Any]], records: list[dict[str, Any]],
                        previous: list[dict[str, Any]], image_note: str) -> str:
     with_pick, without = (json.dumps(r, ensure_ascii=False) for r in PICK_OUTPUT_FABLE1["picks"])
+    # an empty pool is a real case (nothing was found for the scene): the rows are still wanted, for their
+    # reason and search_again, so it must not be taken for a request that lost its data
+    assets = _rows(_lean(r) for r in records) if records else (
+        "(none: no asset was found for this scene. Give every clause its row with pick, fitting and loose "
+        "null, a reason and search_again.)")
     return (f"{PICK_BRIEF_FABLE1}\n\nHow to decide.\n{_numbered(PICK_RULES_FABLE1)}\n\n"
             f"scene_purpose: {scene_purpose}\n\nclauses:\n{_rows(clauses)}\n\n"
-            f"assets:\n{_rows(_lean(r) for r in records)}\n\n"
+            f"assets:\n{assets}\n\n"
             f"previous_scene_last_picks:\n{_rows(previous)}\n\nimages: {image_note}\n\n"
             'Reply format. One JSON object, {"picks": [...]}, with one row for every clause, in order, and '
             "every field in every row.\n"
             f"Example row with a pick (invented): {with_pick}\n"
             f"Example row without a pick (invented, another film): {without}\n"
-            'If this request reached you without its clauses or its assets, reply {"picks": []} and nothing '
-            "else.")
+            'If this request reached you without its clauses, reply {"picks": []} and nothing else.')
 
 
 RESTATE_SYSTEM_FABLE1 = (
@@ -352,7 +362,8 @@ RESTATE_BRIEF_FABLE1 = (
     "should read. A layout that cannot be drawn whole is dropped.\n\n"
     "Inputs.\n"
     "clauses_with_nothing, one row each: words (what is said), seconds (how long the layout would be on "
-    "screen), subject and setting (what the director hoped to see: its period, season, place and "
+    "screen), treatment (what the director first planned), subject and setting (what the director hoped to "
+    "see: its period, season, place and "
     "circumstance), real_thing (a named real thing the picture must truly be), names_it (the pool assets "
     "whose record names that real_thing), why_nothing (the picture editor's note on what the pool lacks).\n"
     "pool, one row for each real asset not yet shown in the film: n (its number), media, shows, place, period "
