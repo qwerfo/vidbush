@@ -110,8 +110,8 @@ class StageContext:
         if not snap.exists():
             return work_copy
         if self.edited_outside_stages():
-            if self.stage not in self.extra.get("forced", ()):
-                return work_copy
+            if self.stage not in self.extra.get("forced", ()) or self.extra.get("edit_render"):
+                return work_copy  # an editor's render forces stages because of this very edit: it is the input
             self._keep_edit(work_copy)
         return snap
 

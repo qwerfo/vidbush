@@ -949,5 +949,5 @@ def apply_and_render(settings: Settings, project_id: str, ops: list[EditOp], ech
         else:
             result = apply_ops(settings, project_id, ops, job_id=job_id)
         if result.force:
-            run_project(settings, project_id, force=result.force, echo=echo)
+            run_project(settings, project_id, force=result.force, echo=echo, edit_render=True)
     return result
