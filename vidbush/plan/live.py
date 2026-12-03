@@ -246,10 +246,11 @@ def enforce_repeats(sl: ShotList) -> list[str]:
             _merge(prev, s)
             notes.append(f"{s.id}: {why}; {prev.id} holds over it as one shot")
             continue
-        if s.layout is None:
-            s.selected = None
-            s.flags.append("repeat:removed")
-            notes.append(f"{s.id}: {c.id} {why}; picture removed for the fill")
+        # a number or panel over the picture loses it too (the fill then treats the layout as pictureless): a
+        # number over footage kept a picture shown 8 s before (dunkirk_v3, 4 Dec)
+        s.selected = None
+        s.flags.append("repeat:removed")
+        notes.append(f"{s.id}: {c.id} {why}; picture removed for the fill")
         out.append(s)
     sl.shots = out
     return notes
@@ -347,7 +348,7 @@ _NATURE = re.compile(r"\b(mountain|mountains|peak|peaks|ridge|glacier|ice ?field
                      r"shore|bay|inlet|fjord|sea|ocean|tundra|forest|spruce|sky|clouds|aurora|snowfield|range)\b")
 _MADE = re.compile(r"\b(car|cars|truck|road|street|highway|building|buildings|house|houses|town|city|village|"
                    r"skyline|bridge|plane|aircraft|boat|ship|vessel|people|person|man|woman|sign|text|tower|"
-                   r"pipeline|dock|harbor|harbour|port)\b")
+                   r"pipeline|dock|harbor|harbour|port|satellite|map)\b")
 
 
 def timeless(vis: dict) -> bool:

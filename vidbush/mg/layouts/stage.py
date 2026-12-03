@@ -23,7 +23,7 @@ from typing import Any, Optional
 import numpy as np
 
 from ...models import (GENERATED_SOURCES, PANEL_LAYOUT_KINDS, Candidate, LayoutKind, Narration, Shot, ShotList,
-                       SourceKind, StyleProfile)
+                       ShotType, SourceKind, StyleProfile)
 from ...util import stable_hash
 from ..house import house_style
 from . import comp_class, render_full, render_panel
@@ -309,12 +309,15 @@ def render_shot_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
                 _drop(shot, spec, "a panel needs the shot's own picture beneath it", ctx)
                 continue
             plan, why = _plan_panel(shot, job, pres, previous, ctx)
-            if plan is None:
-                _drop(shot, spec, f"panel not placed ({why})", ctx)
-                continue
-            previous = plan.position
-            shot.layout_notes.append(f"panel {pres} at {why}")
-        else:
+            if plan is None:  # no room over the picture: the graphic carries the words full screen, never dropped
+                spec.presentation = "full"
+                shot.layout_notes.append(f"panel had no room ({why[:120]}); shown full screen")
+                pres = "full"
+                shot.type = ShotType.motion_graphic
+            else:
+                previous = plan.position
+                shot.layout_notes.append(f"panel {pres} at {why}")
+        if pres == "full":
             if shot.duration - first < FULL_MIN_S:
                 _drop(shot, spec, f"{shot.duration - first:.1f} s from its first words to the cut, under "
                                   f"{FULL_MIN_S:g} s", ctx)

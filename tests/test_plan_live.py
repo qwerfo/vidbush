@@ -200,6 +200,16 @@ def test_an_asset_again_within_a_minute_is_refused(tmp_path):
     assert late.selected == "A" and len(notes) == 1
 
 
+
+def test_a_repeat_under_a_number_over_footage_is_removed_too(tmp_path):
+    a = _showing(_shot(0, ShotType.image), _cand(tmp_path, "A"))
+    m = _showing(_shot(1, ShotType.image), _cand(tmp_path, "M"))
+    b = _showing(_shot(3, ShotType.image), _cand(tmp_path, "A"))
+    b.layout = LayoutSpec(kind=LayoutKind.number_over_footage, elements=[LayoutElement(role="number", text="40,000")])
+    sl = ShotList(project_id="p", duration=12.0, shots=[a, m, b])
+    L.enforce_repeats(sl)
+    assert b.selected is None and "repeat:removed" in b.flags
+
 def test_pick_clause_drops_repeats_fills_and_renumbers(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from vidbush.judge import pick_stage
