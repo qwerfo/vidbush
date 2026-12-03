@@ -188,11 +188,12 @@ def project_id_for(path: Path, prefix: str, taken: set[str]) -> str:
     return pid
 
 
-def plan_items(source: Path, id_prefix: str = "") -> list[BatchItem]:
-    """BatchItems for every discovered input, with the input mode read now (cli.detect_input)."""
+def plan_items(source: Path, id_prefix: str = "", taken: Optional[set[str]] = None) -> list[BatchItem]:
+    """BatchItems for every discovered input, with the input mode read now (cli.detect_input).
+    taken: project ids already in use, which a new item never gets (create_project would wipe that project)."""
     from ..cli import detect_input
     items: list[BatchItem] = []
-    taken: set[str] = set()
+    taken = set(taken or ())
     for i, (path, note) in enumerate(discover(source)):
         item = BatchItem(index=i, input=str(path), project_id=project_id_for(path, id_prefix, taken))
         if note:
@@ -217,8 +218,10 @@ def create_batch(settings: Settings, source: str | Path, brand: str = "default",
     bid = batch_id or f"{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:4]}"
     if (batch_dir(settings, bid) / "state.json").exists():
         raise FileExistsError(f"batch {bid} already exists")
+    out = settings.path(settings.output_folder)
+    existing = {p.name for p in out.iterdir() if p.is_dir()} if out.is_dir() else set()
     state = BatchState(id=bid, source=str(src), brand=brand, profile=profile, format=fmt, minutes=minutes,
-                       cost_cap_usd=cap if cap and cap > 0 else None, items=plan_items(src, id_prefix))
+                       cost_cap_usd=cap if cap and cap > 0 else None, items=plan_items(src, id_prefix, existing))
     with _STATE_GUARD:
         save_batch(settings, state)
     return state

@@ -1,0 +1,164 @@
+# Production runbook: turning scripts into finished videos
+
+This page is for running Vidbush day to day. You do not need to know any code. You copy and paste the
+commands exactly as they are written here.
+
+## What it does
+
+You put finished scripts (text files) in one folder. One command renders them one after another. Each
+finished video is checked automatically. Videos that pass go to one place, videos that need a look from
+you are marked clearly. A report lists every video with its numbers.
+
+## Time and cost per video
+
+- Time: about {{TIME_PER_VIDEO}} per video of 10 to 12 minutes (the target is under 3 hours). Ten scripts
+  can therefore run all night and into the next day. The computer must stay on and awake.
+- Cost: about {{COST_PER_VIDEO}} per video. Each video is stopped once it has spent 4 USD (the cost cap),
+  so no single video can run away with your credit.
+
+## Before a batch: check what is left on each provider
+
+1. Open PowerShell: press the Windows key, type `PowerShell`, press Enter.
+2. Go to the Vidbush folder. Paste this line and press Enter:
+
+   ```
+   cd C:\projects\vidbush_tmp
+   ```
+
+3. Paste this line and press Enter:
+
+   ```
+   .venv\Scripts\python.exe -m vidbush balances
+   ```
+
+   It prints one block per provider. Your keys are never shown.
+
+   - `wellflow`: the money left, in USD.
+   - `closerouter`: "has credit", or a line starting with `EMPTY` when it needs topping up. (This check
+     sends one tiny request that costs a tiny fraction of a cent.)
+   - `elevate`: the usage of your Elevate plan this period.
+   - `algrow`: the credits left.
+   - `"ok": null` means that key is not set in `.env.local`; `"ok": false` means the check failed (the text
+     says why).
+
+   Top up any provider that is empty or low before you start.
+
+## Optional: your channel and its voice
+
+If you want the videos made for a particular channel with a particular voice, create the text file
+`E:\coding projects\Vidbush\inputs\channel.txt` with these two lines:
+
+```
+channel: Cold War Files
+voice: JBFqnCBsd6RMkjVDRZzb
+```
+
+- `channel:` is the channel name, any words you like.
+- `voice:` is the ElevenLabs voice ID (20 letters and digits). In ElevenLabs open Voices, click the voice,
+  then "Copy voice ID". A voice name such as "George" is not accepted; it must be the ID.
+
+The first time, Vidbush creates the channel settings file `config\brands\cold_war_files.yaml` (the name
+follows your channel name). Open it in Notepad and replace the line `niche_notes: TODO ...` with one or two
+sentences on who watches the channel and how the narration should sound. After that the file is yours:
+Vidbush only ever changes its voice line, from `channel.txt`.
+
+Without `channel.txt` the default settings and voice are used.
+
+## Running a batch
+
+1. Put your scripts in this folder, one script per file, saved as `.txt` or `.md`:
+
+   ```
+   E:\coding projects\Vidbush\inputs\queue
+   ```
+
+   The file name becomes the video's name (`hoover dam.txt` becomes `hoover_dam`). If a video of that name
+   already exists, the new one gets `_2`, `_3` and so on, so nothing earlier is ever overwritten.
+
+2. In PowerShell (still in `C:\projects\vidbush_tmp`), paste this line and press Enter:
+
+   ```
+   .venv\Scripts\python.exe -m vidbush produce
+   ```
+
+3. Leave the window open. It prints progress, and one line per video as each one finishes. Closing the
+   window stops the batch (see "If the window was closed" below).
+
+## Where things land
+
+- Each finished video: `E:\coding projects\Vidbush\output\<video name>\final.mp4`, with its thumbnails in
+  the `thumbnails` folder next to it and the YouTube description in `description.md`.
+- Each script is moved out of the queue when its video ends:
+  - `queue\done`: the video passed every check.
+  - `queue\needs_review`: the video needs you (see below).
+  - A script still in `queue` itself has not been rendered yet.
+- The report: `E:\coding projects\Vidbush\inputs\queue\reports\produce_<date>_<time>.md`. Open it in
+  Notepad, VS Code or any Markdown viewer.
+
+## The report
+
+One line per video, with these columns:
+
+| column | meaning |
+|---|---|
+| video | the video name (its folder under `output`) |
+| verdict | `passed` or `needs_review` |
+| why | why it needs review (empty when passed) |
+| real %, AI %, designed % | share of frames that are real footage, AI images, designed graphics |
+| on words % | share of frames that show what the narration is saying |
+| noticeable % | share of frames with a fault a viewer would notice (must be 30 or less) |
+| overlay noticeable % | the same, for on-screen text |
+| cuts/min | picture changes per minute |
+| cost | what this video cost |
+| wall clock | how long it took to make |
+| length | length of the video |
+| final.mp4, thumbnails, description | where the files are |
+
+Example:
+
+```
+| hoover_dam | passed | - | 55 | 2 | 43 | 70 | 12.5 | 8 | 15 | $3.10 | 2h41m | 11:24 | E:\coding projects\Vidbush\output\hoover_dam\final.mp4 | E:\coding projects\Vidbush\output\hoover_dam\thumbnails\thumb_1.jpg | E:\coding projects\Vidbush\output\hoover_dam\description.md |
+```
+
+## What needs_review means and what to do
+
+A video is never marked passed unless it was checked. It goes to `needs_review` when any of these is true:
+
+- More than 30 percent of its frames have a noticeable fault.
+- The sound check failed: the narration could not be heard in the final video.
+- The automatic frame check (the audit) did not run, so nobody checked it.
+- The video stopped at the 4 USD cost cap (`capped`).
+- The video failed with an error (`failed`); the `why` column gives the error.
+
+What to do:
+
+1. Watch the video if there is one (`final.mp4` path in the report). If it looks and sounds fine to you,
+   it is fine to use.
+2. If it stopped part way (capped or failed), continue that one video where it stopped. Use the video name
+   from the report:
+
+   ```
+   .venv\Scripts\python.exe -m vidbush resume hoover_dam
+   ```
+
+   Add `--cost-cap 6` at the end to allow it 6 USD this time instead of no limit.
+3. Or render it again from the start: move its script from `queue\needs_review` back into `queue` and run
+   the produce command again. The new video gets a new name (`hoover_dam_2`); the old one stays.
+
+## If the window was closed or the computer restarted
+
+The script being rendered at that moment stays in `queue`. The first line the batch printed says
+`batch produce_<date>_<time>: N scripts queued`. Continue that batch with its name:
+
+```
+.venv\Scripts\python.exe -m vidbush produce --resume produce_20261203_210000
+```
+
+If you do not have the name, look in `C:\projects\vidbush_tmp\data\batches`: the newest folder starting
+with `produce_` is it. Or simply run the produce command again: every script still in `queue` is rendered
+from the start.
+
+## Changing the defaults
+
+- Another folder of scripts: add `--queue "D:\my scripts"` to the produce command.
+- Another cost cap per video: add `--cost-cap 6` (6 USD). `--cost-cap 0` means no cap.
