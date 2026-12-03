@@ -169,10 +169,26 @@ def _shown_near(shots: list, s: Any, c: Any) -> bool:
     """Another shot shows this asset within a minute of s."""
     k = key_of(c)
     for t in shots:
-        o = t.selected_candidate() if t is not s else None
-        if o is not None and key_of(o) == k and t.start < s.end + V.REPEAT_GAP_S and t.end > s.start - V.REPEAT_GAP_S:
+        if t is s or not (t.start < s.end + V.REPEAT_GAP_S and t.end > s.start - V.REPEAT_GAP_S):
+            continue
+        if k in shown_keys(t):
             return True
     return False
+
+
+def shown_keys(t: Any) -> set:
+    """Every asset a shot puts on screen: its selected picture and the pictures inside its layout's panels (a
+    satellite crop shown in a split comparison came back 28 s later as a fill, night 4 pass 8)."""
+    out = set()
+    o = t.selected_candidate()
+    if o is not None:
+        out.add(key_of(o))
+    by_id = {x.id: x for x in t.candidates}
+    for el in (t.layout.elements if t.layout is not None else []):
+        if el.picture:
+            ref = by_id.get(el.picture)
+            out.add(key_of(ref) if ref is not None else el.picture.lower())
+    return out
 
 
 def _merge(prev: Any, s: Any) -> None:
@@ -281,8 +297,14 @@ def period_agrees(want: str, got: str) -> bool:
 
 
 def place_names(place: str) -> list[str]:
-    """Proper names in the clause's place ('Anchorage, Alaska' -> Anchorage, Alaska)."""
-    return [w for w in re.findall(r"[A-Z][a-zA-Z'\-]{3,}", place or "")]
+    """Proper names of the clause's most specific place, all of which a picture's record must name
+    ('Anchorage, Alaska' -> Anchorage; 'Fort Worth, Texas' -> Fort, Worth; 'remote village, western Alaska' ->
+    Alaska). The state alone let a North Slope satellite crop stand for Anchorage (night 4 pass 8)."""
+    for part in (place or "").split(","):
+        names = re.findall(r"[A-Z][a-zA-Z'\-]{2,}", part)
+        if names:
+            return names
+    return []
 
 
 def setting_match(s: Any, film: list, shots: list) -> Optional[Any]:
@@ -336,7 +358,7 @@ def _setting_pick(s: Any, film: list, shots: list, names: list, period: str, tim
                                                                      "screen_recording"})):
             continue
         where = " ".join([vis.get("place", ""), vis.get("shows", ""), c.title or ""])
-        if not any(n.lower() in where.lower() for n in names):
+        if not all(re.search(r"\b" + re.escape(n.lower()) + r"\b", where.lower()) for n in names):
             continue
         if not (timeless(vis) if timeless_only else period_agrees(period, vis.get("period", ""))):
             continue

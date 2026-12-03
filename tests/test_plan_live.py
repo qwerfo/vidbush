@@ -316,6 +316,31 @@ def test_without_a_picture_of_the_period_the_place_unchanged_by_time_fills(tmp_p
     assert s.selected == "peaks" and "filled:setting" in s.flags  # ruling C: a landscape, never the modern street
 
 
+def test_the_setting_fill_needs_the_town_not_only_its_state(tmp_path):
+    s = _shot(0, ShotType.footage)
+    s.flags.append("setting:Anchorage, Alaska|1958|summer")
+    film = [(_cand(tmp_path, "slope"), _rec("North Slope, Alaska", "Contemporary", look="modern_digital",
+                                           shows="Satellite view of a lake on the tundra"))]
+    sl = ShotList(project_id="p", duration=3.0, shots=[s])
+    L.fill_empty_shots(sl, film=film)
+    assert s.selected is None and "filled:nothing" in s.flags
+    assert L.place_names("Fort Worth, Texas") == ["Fort", "Worth"]
+    assert L.place_names("remote village, western Alaska") == ["Alaska"]
+
+
+def test_a_picture_inside_a_layout_panel_counts_as_shown(tmp_path):
+    lay = _shot(0, ShotType.motion_graphic)
+    pic = _cand(tmp_path, "crop")
+    lay.candidates.append(pic)
+    lay.layout = LayoutSpec(kind=LayoutKind.split_comparison,
+                            elements=[LayoutElement(role="right", text="x", picture="crop")])
+    s = _shot(1, ShotType.footage)
+    s.flags.append("setting:Anchorage, Alaska|1958|summer")
+    sl = ShotList(project_id="p", duration=6.0, shots=[lay, s])
+    L.fill_empty_shots(sl, film=[(pic, _rec("Anchorage, Alaska", "1958"))])
+    assert s.selected != "crop"
+
+
 def test_an_empty_shot_after_a_real_still_shows_it_again_closer(tmp_path):
     a = Shot(id="a", beat_id="b", scene_id="c", start=0.0, end=8.0, duration=8.0, type=ShotType.image, intent="x")
     b = Shot(id="b", beat_id="b", scene_id="c", start=8.0, end=13.0, duration=5.0, type=ShotType.image, intent="x")
