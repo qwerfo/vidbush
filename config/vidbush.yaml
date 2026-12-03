@@ -52,7 +52,7 @@ render:
   renderer: python      # python (built in) or remotion (needs node + chromium, see renderer/README.md)
   preset: veryfast
   crf: 20
-  workers: 3
+  workers: 6            # segment encodes and motion graphics at once (each encode uses 2 x264 threads; 20 cores)
   width: 1920
   height: 1080
   fps: 30
