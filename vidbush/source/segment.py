@@ -42,6 +42,7 @@ LOCAL_FRAMES = 16
 EDGE = 0.04  # skip the first and last 4 percent (titles, end cards)
 SEEK_TIMEOUT_S = 20.0
 MAX_FAILED_SEEKS = 2
+SEEK_WORKERS = 6  # remote seeks of one file at once; the frames are the same as one by one
 SEAT, TASK, STAGE = "cheap_classifier", "segment", "sourcing"
 SYSTEM = ("You help a documentary editor find the right part of a long video. You see numbered frames "
           "sampled in time order. Reply with JSON only.")
@@ -243,22 +244,26 @@ def sampled_frames(src: str, duration: float, n: int = REMOTE_FRAMES) -> list[Fr
     from . import base
     if duration <= 0:
         return []
-    frames: list[Frame] = []
     proxy = ["-http_proxy", base.HTTP_PROXY] if base.HTTP_PROXY and "://" in src else []
     ua = ["-user_agent", base.USER_AGENT] if "://" in src else []
-    with tempfile.TemporaryDirectory(prefix="vidbush_frames_") as tmp:
-        failed = 0
-        for i, t in enumerate(even_times(duration, n)):
-            out = Path(tmp) / f"f{i}.jpg"
-            try:
-                run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t:.2f}", *ua, *proxy, "-i", src,
-                     "-frames:v", "1", "-vf", f"scale={TILE_W}:-2", "-q:v", "5", str(out)], timeout=SEEK_TIMEOUT_S)
-                with Image.open(out) as im:
-                    frames.append((t, im.convert("RGB").copy()))
-            except Exception:  # noqa: BLE001 - one unreadable position loses one frame
-                failed += 1
-                if failed >= MAX_FAILED_SEEKS and not frames:
-                    break  # the file does not answer seeks: stop before n timeouts add up
+    def seek(i: int, t: float, tmp: str) -> Optional[Frame]:
+        out = Path(tmp) / f"f{i}.jpg"
+        try:
+            run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t:.2f}", *ua, *proxy, "-i", src,
+                 "-frames:v", "1", "-vf", f"scale={TILE_W}:-2", "-q:v", "5", str(out)], timeout=SEEK_TIMEOUT_S)
+            with Image.open(out) as im:
+                return (t, im.convert("RGB").copy())
+        except Exception:  # noqa: BLE001 - one unreadable position loses one frame
+            return None
+
+    from concurrent.futures import ThreadPoolExecutor
+    times = list(enumerate(even_times(duration, n)))
+    with tempfile.TemporaryDirectory(prefix="vidbush_frames_") as tmp, ThreadPoolExecutor(SEEK_WORKERS) as pool:
+        # the first MAX_FAILED_SEEKS positions first: a file that answers none of them is given up, as one by one
+        head = list(pool.map(lambda x: seek(x[0], x[1], tmp), times[:MAX_FAILED_SEEKS]))
+        if any(head):
+            head += list(pool.map(lambda x: seek(x[0], x[1], tmp), times[MAX_FAILED_SEEKS:]))
+        frames = [f for f in head if f is not None]
     return frames
 
 

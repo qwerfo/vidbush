@@ -599,10 +599,8 @@ def _fetch_raws(shot: Shot, plan: list[RawResult], adapters: dict[str, SourceAda
     first clip of every asset before any asset's second (run 3: a clip cap let a few videos fill the 8
     slots, a median of 4 distinct assets per shot reached the judge)."""
     out_dir = Path(ctx.project.paths.sources) / shot.id
-    per_asset: list[list[Candidate]] = []
-    for raw in plan:
-        if len(per_asset) >= cap:
-            break
+
+    def one(raw: RawResult) -> Optional[list[Candidate]]:
         t0 = time.monotonic()
         try:
             got = adapters[raw.source].fetch(raw, out_dir, shot, ctx.settings)
@@ -611,16 +609,26 @@ def _fetch_raws(shot: Shot, plan: list[RawResult], adapters: dict[str, SourceAda
         except base.Rejected as e:  # every dropped result is in the run log, with its reason
             ctx.log.info("source result dropped", source=raw.source, shot=shot.id, url=raw.page_url or raw.url,
                          reason=str(e)[:200])
-            continue
+            return None
         except Exception as e:  # noqa: BLE001 - downloads fail all the time on the open web
             ctx.log.warn("source fetch failed", source=raw.source, shot=shot.id, url=raw.page_url or raw.url,
                          error=str(e)[:200])
-            continue
+            return None
         if media == "image":
             got = [_still_from_video(c, out_dir) if c.media == "video" else c for c in got]
         ctx.log.info("source asset fetched", source=raw.source, shot=shot.id, clips=len(got),
                      seconds=round(time.monotonic() - t0, 1))
-        per_asset.append(got)
+        return got
+
+    # Windows of exactly the assets still missing, fetched at once: the same plan entries are fetched and kept
+    # as the one by one walk (it too stops at the cap-th asset that gave a file), in about the slowest fetch's time.
+    per_asset: list[list[Candidate]] = []
+    i = 0
+    with ThreadPoolExecutor(SHOT_FETCH_WORKERS) as pool:
+        while len(per_asset) < cap and i < len(plan):
+            window = plan[i:i + cap - len(per_asset)]
+            i += len(window)
+            per_asset += [g for g in pool.map(one, window) if g is not None]
     return spread_clips(per_asset, cap)
 
 
@@ -783,6 +791,9 @@ def _source_with_plan(shot: Shot, plan: list[RawResult], adapters: list[SourceAd
 
 def _blocklist(ctx: "StageContext") -> Blocklist:
     return Blocklist.from_settings(ctx.settings.sources.blocklist, ctx.brand.blocklist)
+
+
+SHOT_FETCH_WORKERS = 4  # downloads of one shot at once; with _workers() shots, at most 32 in flight
 
 
 def _workers() -> int:
