@@ -106,7 +106,8 @@ JUDGE_SYSTEM_FABLE1 = (
     "before anything under 55, and keeps the rest as a last fill, so do not lift a loose picture to 70 because "
     "nothing better may exist. A real picture loses nothing for a detail no viewer would look for (an exact "
     "angle, prop or camera move). An AI generated picture is held to its brief: a missing must show item, a wrong "
-    "count or a wrong relationship between its subjects makes it loose or lower.\n"
+    "count or a wrong relationship between its subjects makes it loose or lower. A picture that shows something "
+    "on the not to show list scores under 40.\n"
     "4. Check faces. When the face or head of the main person is cut by the frame edge, score no higher than 54. "
     "When it sits in the strip the wide band crops away, score no higher than 69. Say \"face cut\" in the reason. "
     "A cropped figure in the background does not count.\n"
@@ -124,8 +125,7 @@ JUDGE_SYSTEM_FABLE1 = (
     "- dramatisation: a scene from a feature film, a TV drama, a staged re-enactment or a video game offered as "
     "the real event.\n"
     "- anachronism: something visibly from a later time than the line is about (vehicles, clothing, buildings, "
-    "equipment), or anything on the not to show list. A timeless view with nothing datable in it (sea, sky, bare "
-    "land) is not one: score it by fit.\n"
+    "equipment). A timeless view with nothing datable in it (sea, sky, bare land) is not one: score it by fit.\n"
     "- wrong_subject: a different specific person, place or thing shown as if it were the one named (another "
     "city's landmark, another person's portrait), or a picture with no link to the film at all.\n"
     "When a label applies, give it and score 0 to 19.\n"
@@ -486,12 +486,13 @@ def score_many(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: int = JUD
         return
     beats = narration_by_beat(ctx)
     words = narration_words(ctx)
-    topic = film_topic(ctx) if prompt_set.active() == "fable1" else ""
+    # only the fable1 set sends the film topic; no keyword otherwise, so the default call is unchanged
+    extra = {"topic": film_topic(ctx)} if prompt_set.active() == "fable1" else {}
 
     def one(pair: tuple[Shot, Candidate]) -> Optional[Result]:
         try:
             return score_candidate(pair[0], pair[1], ctx, beats.get(pair[0].beat_id, ""),
-                                   spoken_in(words, pair[0].start, pair[0].end), topic)
+                                   spoken_in(words, pair[0].start, pair[0].end), **extra)
         except ProviderError as e:
             if "all providers failed" not in str(e):
                 ctx.log.warn("judge failed for candidate", shot=pair[0].id, candidate=pair[1].id, error=str(e)[:300])

@@ -26,6 +26,7 @@ from typing import Any, Optional
 import cv2
 import numpy as np
 
+from .. import prompt_set
 from ..models import Candidate, Shot, ShotList, ShotType, SourceKind
 from ..util import media_duration
 from .common import strip_names
@@ -59,6 +60,14 @@ MOTION = {
 }
 RULES = ("Keep the composition, the framing and every object exactly where it is. No new people, animals or "
          "objects. Nothing appears or disappears. No morphing. No text, letters or logos. No cut, no zoom, no camera move.")
+# ---- fable1 prompt set (docs/fable_prompts/stills.md): one camera rule for every kind (the old ai_image line
+# allowed a drift that RULES forbade), and the rules say what stays instead of listing what must not come.
+MOTION_FABLE1 = {**MOTION,  # the map and illustration lines were tuned on probes and stay as they are
+                 "ai_image": ("Gentle natural motion of what is already in the picture only: water, smoke, cloth, "
+                              "grass or light move softly.")}
+RULES_FABLE1 = ("The camera is locked off: the framing, the horizon and every object stay exactly where they are "
+                "from the first frame to the last. The picture holds the same people, animals and objects "
+                "throughout, each keeping its shape, and every surface stays plain.")
 
 
 # ---------------------------------------------------------------- planning
@@ -100,14 +109,18 @@ def plan_clips(shotlist: ShotList, profile_art: Any, eligible: dict[str, str]) -
 def motion_prompt(kind: str, subject: str, window: str = "") -> str:
     """Deterministic image to video prompt: motion of this kind, the subject without names, fixed rules."""
     from ..visuals.ai_images import guess_names
-    text = subject or window
+    fable = prompt_set.active() == "fable1"
+    # fable1: only a description of the still itself (its brief) is sent; narration words name things that
+    # are not in the picture, and the video model then adds them
+    text = subject if fable else subject or window
     clean = strip_names(text, guess_names(text))
     words = clean.split()
     clean = " ".join(words[:30]).rstrip(",;:") if words else ""
-    parts = ["Animate this exact picture with subtle natural motion.", MOTION.get(kind, MOTION["ai_image"])]
+    motion, rules = (MOTION_FABLE1, RULES_FABLE1) if fable else (MOTION, RULES)
+    parts = ["Animate this exact picture with subtle natural motion.", motion.get(kind, motion["ai_image"])]
     if clean:
         parts.append(f"The picture shows: {clean.rstrip('.')}.")
-    parts.append(RULES)
+    parts.append(rules)
     return " ".join(parts)
 
 
@@ -121,8 +134,14 @@ def generate(shot: Shot, still: Path, kind: str, ctx: Any, out_dir: Path, window
     out = Path(out_dir) / f"{shot.id}_{tag}_clip_raw.mp4"
     if out.exists() and out.stat().st_size > 2048:
         return out
+    if prompt_set.active() == "fable1":
+        # the still's own brief describes the picture; the shot intent is what was wanted, not what was drawn
+        sel = shot.selected_candidate()
+        subject = subject or (sel.brief.get("moment", "") if sel is not None else "")
+    else:
+        subject = subject or shot.intent
     try:
-        path = ctx.seats.video(motion_prompt(kind, subject or shot.intent, window), Path(still), out, shot.duration,
+        path = ctx.seats.video(motion_prompt(kind, subject, window), Path(still), out, shot.duration,
                                ctx.stage or "visuals")
     except Exception as e:  # noqa: BLE001  any provider failure keeps the still
         ctx.log.warn("art clip failed, keeping still", shot=shot.id, error=str(e)[:300])

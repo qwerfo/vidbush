@@ -124,7 +124,9 @@ RULES_FABLE1 = [
     "text_in_frame: the readable text, at most 60 words, most identifying first: headline, caption, names, "
     "dates, sign wording; for a page its heading and first lines. The editor is shown only the start, and a "
     "local text reader stores the full page of a still separately. Copy the wording as written, with a hyphen "
-    "in place of any long dash. Empty when there is none. Do not copy a watermark here; list it under quality.",
+    "in place of any long dash. After text that sits on a border, mount or strip outside the picture itself, "
+    "add where it sits in brackets, so the editor knows the frame carries it. Empty when there is none. Do not "
+    "copy a watermark here; list it under quality.",
     "quality: the problems you see, from this list only: " + ", ".join(QUALITY_FABLE1) + ". "
     "burned_in_subtitles is dialogue or narration text burned into the picture. overlaid_text is any other "
     "text that an editor or broadcaster laid over the picture itself: a title, a programme or episode name, a "

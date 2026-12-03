@@ -134,8 +134,8 @@ DIRECTOR_RULES_FABLE1 = [
     "elements, each element appearing on its anchor words. They read only your fields, never your reasoning.",
     "Your inputs: full_script is the whole narration and the only source of facts you have. clauses are this "
     "scene's cuts: start is seconds from the start of the film, seconds is the clause's length, and timing "
-    "gives after each spoken word the seconds left from that word to the end of the clause (example, "
-    "invented: 'bridge=3.4' means 3.4 s remain when 'bridge' is said). sources, treatments, presentations and "
+    "gives after each spoken word the seconds left from that word to the end of the clause (written "
+    "'word=3.4': 3.4 s remain when that word is said). sources, treatments, presentations and "
     "element_roles define the names you may use. earlier_scenes_showed lists the layouts, hero moments and "
     "named things of earlier scenes, so that you can return to one (callback, timeline_id) and not draw the "
     "same graphic twice; plain pictures are not listed.",

@@ -445,8 +445,8 @@ def check(raw: Any, shots: list[dict], pool: list[Candidate], recs: dict[str, di
                 if prompt_set.active() == "fable1":
                     if isinstance(ep, dict) and ep.get("pick") is None:
                         continue  # 'no asset for this element' is an answer, not a problem to send back
-                    errors.append(f"{cid}: an element pick names no element of this layout (0 to {n_els - 1}) "
-                                  f"or no asset number; leave the entry out when no asset fits the element.")
+                    errors.append(f"{cid}: an element pick names no element of this layout or no asset "
+                                  f"number; leave the entry out when no asset fits the element.")
                     continue
                 errors.append(f"{cid}: element pick {ep} names no element of this layout or no asset.")
                 continue

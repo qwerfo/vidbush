@@ -203,10 +203,13 @@ def validate(raw: Any, clauses: list[Clause], narration: Narration) -> tuple[lis
                 first_on = on if first_on is None else min(first_on, on)
             # fable1: the 3 s rule is checked here, where the director can still fix it; without the check
             # the layout passes and emit.keep_layouts_whole drops it later with no picture planned beneath
-            if fable and first_on is not None and c1.end - first_on < V.LAYOUT_MIN_S - 1e-6:
-                errors.append(f"{c0.id}: the {t} is on screen {c1.end - first_on:.1f} s from its first anchored "
-                              f"word to the cut, under the {V.LAYOUT_MIN_S:g} s a layout needs; anchor its first "
-                              f"element on earlier words, add a hold, or make the clause a picture.")
+            if fable and first_on is not None:
+                from .emit import LAYOUT_LEAD_S  # the same sum as emit.keep_layouts_whole
+                shown = c1.end - max(c0.start, first_on - LAYOUT_LEAD_S)
+                if shown < V.LAYOUT_MIN_S - 1e-6:
+                    errors.append(f"{c0.id}: the {t} is on screen {shown:.1f} s from its first anchored word to "
+                                  f"the cut, under the {V.LAYOUT_MIN_S:g} s a layout needs; anchor its first "
+                                  f"element on earlier words, add a hold, or make the clause a picture.")
     return plans, errors
 
 

@@ -21,6 +21,7 @@ from typing import Any, Callable, Optional
 
 from pydantic import ValidationError
 
+from .. import prompt_set
 from ..config import Settings
 from ..models import CaptionStyle, EditOp, EditOpName, Script, ShotList, ShotType
 from ..util import no_em_dash, read_json, read_model
@@ -54,6 +55,48 @@ SYSTEM = ("You turn a video editor's revision request into edit operations for a
           "the listed operations and argument names. Shot ids come from the shot list; shot numbers in the "
           "request are the 1-based numbers in that list. Keep the order of the requests. Reply with strict JSON "
           "only, no prose: {\"ops\": [{\"op\": \"...\", \"args\": {...}, \"reason\": \"<few words>\"}]}.")
+
+# ---- fable1 prompt set (docs/fable_prompts/judge.md): same operations, argument names and reply shape.
+VOCABULARY_FABLE1 = """Operations (args):
+swap_shot {shot_id, candidate_id or "next"}: use another sourced candidate for a shot
+upload_shot {shot_id, path}: use a local file
+regenerate_ai {shot_id, prompt_delta}: new AI image; prompt_delta is extra direction for the picture. It may not
+  ask for the face of a named real person, a document or readable text: a generated still never shows those
+set_duration {shot_id, seconds}: set one shot length, the neighbour absorbs the change
+split_shot {shot_id, at}: split at seconds into the shot
+merge_shots {a, b}: merge two adjacent shots
+change_type {shot_id, type, kind?, intent?}: type is one of footage, footage_overlay, image, image_overlay,
+  ai_image, ai_video, motion_graphic. motion_graphic replaces the picture with a full screen graphic, so use it
+  only when the request asks for a graphic in place of the picture; kind may be map, number_card or text_overlay
+  and intent says what it shows
+set_overlay {shot_id, motion_spec}: text over the picture. motion_spec is {kind, payload}, kinds lower_third,
+  callout, text_overlay, payload {title, subtitle}. The title is a name of what the picture shows,
+  a number with its unit, a date or a label of a few words. It is never a sentence of the narration: the
+  captions already show the narration, and the editor code refuses an overlay that repeats it
+remove_overlay {shot_id}
+reorder {shot_id, new_index}: new_index is 0-based
+retime_section {range: [start_s, end_s] or scene_id, factor}: factor below 1 cuts faster (0.7 typical),
+  above 1 slower (1.4 typical)
+change_music {track}: a file name from the music list
+set_caption_style {delta}: delta keys from CaptionStyle: size (px at 1080p), color, highlight_color,
+  outline_color, outline, weight, uppercase, enabled, band_height
+rewrite_beat {beat_id, instruction}: rewrite and re-narrate one beat; beat_id comes from the beat list"""
+
+SYSTEM_FABLE1 = (
+    "You are the edit assistant on a long-form documentary. The operator who reviews the film writes a revision "
+    "request in plain words, and you turn it into edit operations that the editor code runs in the order you "
+    "give. Nobody reads your reply before it runs, and an operation with an unknown name, a missing argument or "
+    "an id that is not in the lists is dropped without notice, so use only the listed operations and argument "
+    "names and copy every id from the lists.\n"
+    "You get the request, the operations, the shot list (number, id, type, start and end in seconds, beat, what "
+    "the shot shows, overlay), the beats with the words spoken in each (use them to find a shot the request "
+    "describes by what is said), the scenes and the music tracks. A shot number in the request is the number in "
+    "the first column of the shot list.\n"
+    "Do what the request asks and nothing more: one operation per change, in the order of the request. When the "
+    "operator gives the exact words for on-screen text, use them as given; when you choose the words, follow the "
+    "rule under set_overlay. Leave out a part of the request that no listed operation can do.\n"
+    "Reply with strict JSON only, no prose: "
+    "{\"ops\": [{\"op\": \"...\", \"args\": {...}, \"reason\": \"<few words>\"}]}.")
 
 REQUIRED: dict[EditOpName, tuple[str, ...]] = {
     EditOpName.swap_shot: ("shot_id",), EditOpName.upload_shot: ("shot_id", "path"),
@@ -95,16 +138,32 @@ def map_message(settings: Settings, project_id: str, message: str) -> list[EditO
     ctx.stage = "revise"
     rc = RuleContext(shotlist=shotlist, script=script, caption_size=ctx.profile.captions.size,
                      tracks=_tracks(settings, ctx.brand), current_track=_override(work))
-    user = (f"Request: {message}\n\n{VOCABULARY}\n\nShots (number | id | type | start-end s | intent | overlay):\n"
-            f"{shot_summary(shotlist)}\n\nScenes:\n{scene_summary(script, shotlist)}\n\n"
-            f"Music tracks: {', '.join(rc.tracks) or 'none'}\nReturn concise JSON.")
-    raw = ctx.seats.llm_json("editor", "revise", SYSTEM, user, stage="revise", temperature=0.1)
+    raw = ctx.seats.llm_json("editor", "revise", prompt_set.choose(SYSTEM, fable1=SYSTEM_FABLE1),
+                             revise_user(message, rc), stage="revise", temperature=0.1)
     ops = validate_ops(raw, rc)
     source = "seat"
     if not ops:
         ops, source = rule_ops(message, rc), "rules"
     ctx.log.info("revision mapped", source=source, ops=[o.op.value for o in ops], message=message[:300])
     return ops
+
+
+def revise_user(message: str, rc: RuleContext) -> str:
+    """User text for the seat: the request, the vocabulary, the shots, the scenes and the music tracks.
+    The fable1 set adds the beat of each shot and the words of each beat, so a shot can be found by what is said."""
+    shotlist, script = rc.shotlist, rc.script
+    if prompt_set.active() == "fable1":
+        shots = "\n".join(f"{i} | {s.id} | {s.type.value} | {s.start:.1f}-{s.end:.1f} | {s.beat_id} | {s.intent[:70]}"
+                          f" | {s.overlay.kind.value if s.overlay else '-'}" for i, s in enumerate(shotlist.shots, 1))
+        beats = "\n".join(f"{b.id} | {' '.join(b.text.split())[:160]}" for b in (script.beats() if script else []))
+        return (f"Request: {message}\n\n{VOCABULARY_FABLE1}\n\n"
+                f"Shots (number | id | type | start-end s | beat | shows | overlay):\n{shots}\n\n"
+                f"Beats (id | words spoken):\n{beats or '(no script)'}\n\n"
+                f"Scenes (number | id | title | start-end s | beats):\n{scene_summary(script, shotlist)}\n\n"
+                f"Music tracks: {', '.join(rc.tracks) or 'none'}")
+    return (f"Request: {message}\n\n{VOCABULARY}\n\nShots (number | id | type | start-end s | intent | overlay):\n"
+            f"{shot_summary(shotlist)}\n\nScenes:\n{scene_summary(script, shotlist)}\n\n"
+            f"Music tracks: {', '.join(rc.tracks) or 'none'}\nReturn concise JSON.")
 
 
 def _tracks(settings: Settings, brand: Any) -> dict[str, dict[str, Any]]:
