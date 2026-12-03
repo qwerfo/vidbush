@@ -5,9 +5,16 @@ Status of each section is given under its heading. Sections are filled in as the
 
 ## 1. The cache fault (V2 pick stage misses stored replies on rerun)
 
-Status: cause found and proven. The V2 lane found the same two key faults on the same day and holds the fix
-uncommitted in its own worktree (v2-fix: `vidbush/providers/reply_cache.py`, `seats.py`, `tests/test_v2_replay.py`),
-so this lane did not write a second, competing fix. This lane adds a guard test and the points below.
+Status: cause found and proven. The V2 lane found the same two key faults on the same day and has since
+committed the fix in its own worktree as 81eeee1 ("A rerun with unchanged inputs makes no paid call", on local
+branch `v2/fix`, not yet pushed when this was written). This lane did not write a second, competing fix. It adds
+a guard test (6b37770) and the points below.
+
+- V2 lane: nothing to take for the fault itself. Push 81eeee1 (`git push origin v2/fix`), and take the guard
+  test with `git fetch origin fable/code && git cherry-pick 6b37770`.
+- Production lane: the fault is in shared code and the classic judge is its largest victim. In the prod
+  worktree: `git cherry-pick 81eeee1`. That commit also edits `tests/test_seat_policy.py`, which prod changed
+  too, so expect a conflict there and keep prod's side of that file.
 
 ### How it was checked
 
@@ -155,7 +162,59 @@ largest is the editor: two calls of 90 to 150 s for every take.
 
 ## 3. Fault review
 
-Status: not started.
+Status: done, with one limit. Five readers each took one area and reported 42 findings (full text with the
+traced code paths: `E:\coding projects\Vidbush\scratch\fable-code\reports\review_*.json`). The planned second
+pass, one skeptic per area to refute each finding, did not run (the helpers ran out of usage). So:
+
+- "checked" below means this lane traced the code path itself. All five fixes are of that kind, each with a
+  test that fails without the fix.
+- "one reader" means one helper traced it and nobody tried to refute it. Treat "certain" there as "likely".
+
+### Fixed in this lane
+
+| Damage | Fault | Where | Commit |
+|---|---|---|---|
+| High, both pipelines | Editor edits are thrown away by the render that follows them. The editor forces stages; a forced stage read the snapshot from before the edit; `final.mp4` came out unchanged and the edit was overwritten. Every swap, split, merge, retime and overlay edit. | `jobs/context.py` `shotlist_source`, `editor/ops.py` `apply_and_render` | 4ffb645 |
+| High on the clock, classic | AI stills that selection asks for were made one after another: 76% of the judge stage. | `judge/director_loop.py` `_select_all` | cd9c50e |
+| Medium, both | The length and drift check ran after the new file had replaced `final.mp4`, so a bad mux destroyed the last good file. | `render/assemble.py` | 7cabd3d |
+| Medium on the bill, V2 and prod | The tile audit at the end of a run (about 0.5 USD) started even when the cost cap was reached. | `jobs/stages.py` `audit_at_end` | e645d8f |
+| Low, both | Sound QA listed a "fast ramp" fault on every mix with no crossfade or no ambience bed. | `audio/sound_qa.py` | fc842a4 |
+
+### Open, ranked by damage
+
+On screen:
+
+| # | Damage | Fault | Where | Pipeline | Sure? | Fix |
+|---|---|---|---|---|---|---|
+| 1 | High | Adam's AI still rulings (none in the first 15 s, at most two in a row, at most 4 s, never a named person) are coded for V2 only. Stored classic films: run 3 has 26 of 31 AI stills over 4 s and a run of 4; dunkirk_base 23 of 24 over 4 s. | `judge/director_loop.py` `_resolve`, `_try_ai`, `_choose` | classic | one reader, counts from stored shot lists | Medium. One shared predicate from `plan/vocab.py`; when it fails keep the best real candidate. |
+| 2 | High | Ruling A (text only for a number, name, date or label) is not on the classic path: paraphrase callouts and lower thirds ship ("No road reaches Nome"). 13 callouts in run 3. | `shots/seat.py:62`, `shots/rules.py` `screen_guard` | classic | one reader | Medium. V2 wording in the prompt, and drop a callout with no digit that is not a held name. |
+| 3 | High | Video cover crop is a blind centre crop, then the letterbox takes 12.8% more top and bottom: cut heads on 4:3 archive film. Ruling F gap in both pipelines. | `render/segment.py:260` | both | one reader; the night 3 report saw it | Medium. Port the still path: faces from 3 frames, `placement.cover_window`. |
+| 4 | High | Face-safe still crops ignore the letterbox bars, so a face kept "whole" is cut by the top bar. | `render/segment.py:332` | both | one reader, with a probe | Small. Test faces against the visible band. |
+| 5 | High | The mix is not rebuilt when the shot list changes after it (judge, visuals, motion reruns, edits): effects play where a graphic used to be, new graphics are silent. | `jobs/pipeline.py:39` `STAGE_INPUTS["mix"]` | both | one reader; the table is as described | Small: add `motion` to the mix inputs. It reorders nothing but reruns mix more often, so left for the lanes to take knowingly. |
+| 6 | High | The V2 pick stage swallows the cost cap and a down describer, ends "done" with thinned pools, and resume never redoes it. A film can finish from a fraction of its pool. | `judge/describe.py:329`, `judge/pick_stage.py` | V2 | one reader; matches night 3 logs | Small. Serve stored records, then re-raise after the loop. Reverses a night 3 choice (9249837), so the V2 lane decides. |
+| 7 | High | The AI brief with the clause's setting is built but not sent: place and circumstance never reach the still. This is the "snow against summer" fault of night 3; its recorded fix is not effective. | `judge/pick_stage.py:98` `_generate_ai` | V2 | one reader. The V2 lane changed this function today (81eeee1); recheck there. | Small. |
+| 8 | High | An editor re-source on a V2 project runs the whole pick on a one-shot list, pays a picker call per scene, and installs the film's first shot in the edited slot. | `editor/ops.py:350` | V2 | one reader | Small: refuse the op for clause projects until a single-shot re-pick exists. |
+| 9 | Medium | Ruling G (no asset again within 60 s, at most two in a row) is only a score penalty on the classic path; and on V2 it is not enforced on shots that carry a layout, nor on the alternate the fill gives a number or date shot. | `judge/director_loop.py:401`; `plan/live.py:233`, `:353` | both | one reader (two readers for the V2 half) | Small each. |
+| 10 | Medium | A name card portrait, comparison side or list picture has no identity check: the one place a wrong face is labelled on screen. Also a named person passes the identity check on the year alone. | `plan/edit.py:427`, `:171` | V2 | checked in code for the year rule; an existing test accepts a date as identity for a place, so the rule needs a ruling: date alone only for events | Small. |
+| 11 | Medium | Classic map and chart insets are rewritten into word-timed panels that lose shaded regions, arrows, labels and extra series, and vanish when a marker name is not spoken. `alaska_prod1` is the first classic render through this path. | `mg/layouts/stage.py:195` `legacy_panel` | classic | one reader, "likely" | Small: keep the old inset when the payload has what the panel cannot draw. |
+| 12 | Medium | A panel with no clear position is dropped, though the docs say it goes full frame (6 s of the night 3 opening). An anchor also spoken just before the cut drops the layout or shows it early. | `mg/layouts/stage.py:298`, `timing.py:67` | V2 | one reader | Small each. |
+| 13 | Medium | A layout's picture start comes from another shot's copy of the same asset; the fill tries only the first alternate; the fill's alternate under a number or date is never drawn; ruling A text is reported to the director but never removed on the third repeat; chart text cut with an ellipsis still shows. | `plan/emit.py:225`, `plan/live.py:344`, `:346`, `plan/direct.py:200`, `mg/layouts/data.py:227` | V2 | one reader each | Small each. |
+| 14 | Medium | Describe records store absolute frame paths: a moved describe cache empties every pool without a word, and the film is filled by the ladder. | `judge/describe.py:274` | V2 | one reader; consistent with `edit.seeable` | Small: rebuild frames on a cache hit and log the drop. |
+| 15 | Low | A still move falls back silently to the old random pan with no face check. Every second effect of a kind plays an unreviewed take although an approved one exists. Quiet spans are not moved after a beat is re-narrated. | `render/cache.py:137`, `audio/mixer.py:378`, `audio/sound_plan.py:144` | both, both, V2 | one reader | Small each. |
+
+On the bill:
+
+| # | Damage | Fault | Where | Pipeline | Sure? | Fix |
+|---|---|---|---|---|---|---|
+| 16 | Medium | Web image search is a paid call that never passes the seats: no cap check, no cost entry. 71 searches an Alaska run, none in any cost report. | `source/webimage.py:149` | both | one reader, with counts | Small. |
+| 17 | Medium | The audit's spend is not in the project total, so the report and the batch table understate a run by about 0.5 USD. (The cap half is fixed, e645d8f.) | `jobs/stages.py`, `audit/cli.py` | both | checked | Small. |
+| 18 | Low | Sound effect and bed generation is paid, uncapped and unrecorded (about 0.40 USD for the whole library so far). | `audio/library.py:249` | both | two readers | Small. |
+| 19 | Low | The ladder orders a paid AI still for a number or date clause that cannot show it; the picker's label rule costs a paid retry though no renderer draws the label; the restate prompt's example names the deleted kind `text_over_footage`, inviting a rejected reply and a second call. | `judge/ladder.py:382`, `plan/edit.py:393`, `judge/pick_prompts.py:152` | V2 | one reader; the example line was checked | Small each. All three change prompts or picks, so they are the V2 lane's to take. |
+| 20 | Low | A text call whose stream carries no usage is recorded at 0 USD; the describe step can fall back to the `vision` role, outside the cheapest-provider rule. | `providers/seats.py:333`, `judge/describe.py:245` | both, V2 | one reader, "possible" | Small. |
+| 21 | Clock only | The segment hash carries absolute frame numbers and the film-wide grade, so one changed early shot re-renders every later segment. | `render/cache.py:183` | both | one reader | Small: hash lengths, not positions. |
+
+Rulings coded for one pipeline only are items 1, 2, 9 (classic lacks them) and 3 (neither has it). They matter
+most for the recommendation in section 4: the classic pipeline is the one that publishes.
 
 ## 4. The verdict on the design
 
@@ -262,4 +321,21 @@ What would change this:
 
 ## 5. Commits for the other lanes
 
-Status: none yet.
+All on `origin/fable/code`. Each is one fault with its test and applies on its own
+(`git fetch origin fable/code && git cherry-pick <id>`).
+
+| Commit | What | For |
+|---|---|---|
+| 6b37770 | Guard test: a rerun of the pick stage builds byte-identical picker requests | V2 |
+| cd9c50e | Judge selection makes the AI stills it asks for side by side | production |
+| 7cabd3d | The length and drift check reads the new file before it takes the name final.mp4 | both |
+| fc842a4 | Sound QA reports no fast ramp where nothing ramps | both |
+| 4ffb645 | The render of an editor edit reads the edited shot list | both |
+| e645d8f | The tile audit at the end of a run does not start once the cost cap is reached | both |
+
+4ffb645 adds a keyword argument to `run_project` and touches `jobs/pipeline.py`, `jobs/context.py` and
+`editor/ops.py`; its test imports helpers from `tests/test_v2_replay.py`, which the V2 lane also edited (no
+overlap in lines).
+
+Test suite: see the last line of this section for the run on the final code commit.
+SUITE_LINE
