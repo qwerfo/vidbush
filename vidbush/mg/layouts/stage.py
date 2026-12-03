@@ -236,6 +236,20 @@ def _pool(shotlist: ShotList) -> dict[str, Candidate]:
     return {c.id: c for s in shotlist.shots for c in s.candidates}
 
 
+COMPLETE_MIN_S = 3.0  # ruling E: every layout is on screen whole for at least this long before its cut
+
+
+def complete_early(job: LayoutJob) -> None:
+    """No element enters later than leaves the whole layout COMPLETE_MIN_S on screen: a chart's second bar
+    arrived 2 s before the cut and the viewer saw the comparison for an instant (night 4). Elements keep their
+    words when there is time; only late ones come forward."""
+    from ..house import SETTLE_S
+    latest = max(0.0, job.duration - COMPLETE_MIN_S - SETTLE_S)
+    for c in job.cues:
+        if c.appear > latest:
+            c.appear = latest
+
+
 def _key(job: LayoutJob, plan: Optional[PanelPlan]) -> str:
     return stable_hash(LAYOUT_RENDER_VERSION, job.spec, [(c.appear, c.word, c.word_end, c.stage) for c in job.cues],
                        {k: (v.path, v.in_point) for k, v in job.pictures.items()}, job.duration, job.width,
@@ -317,9 +331,15 @@ def render_shot_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
                 overlay = True
                 shot.layout_notes.append(f"full layout enters on its first words, {start:.1f} s after the cut, "
                                          "over the shot's picture")
+            else:  # words within FULL_LATE_S of the cut: the first element is on screen from the cut, never bare ground
+                lead = min((c.appear for c in job.cues if c.found), default=0.0)
+                for c in job.cues:
+                    if c.found and c.appear <= lead + 1e-6:
+                        c.appear = 0.0
             top = DOC_MAX_S if spec.kind == LayoutKind.document_focus else FULL_MAX_S
             if shot.duration > top:
                 shot.layout_notes.append(f"full layout held {shot.duration:.1f} s, over {top:g} s")
+        complete_early(job)
         key = _key(job, plan)
         out = out_dir / f"layout_{key}.{'mov' if plan or overlay else 'mp4'}"
         if not out.exists():
