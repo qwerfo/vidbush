@@ -35,32 +35,31 @@ roles:
   # relay's spelling is not. Prices (options.price_per_mtok, USD per million tokens) sit on the role entry
   # because one relay serves models at different prices; an entry without one is priced from the
   # provider's own GET /models price list, else the generic estimate.
-  # Anthropic roles (Adam, 2026-12-03): CloseRouter when it answers, then the Wellflow normal key (streamed),
-  # then openlux. The Wellflow cheap key no longer serves Anthropic models and is out of every chain. The direct
-  # Anthropic key is out: at list price it is 4 to 6 times Wellflow's measured price (rule: within 3 times only).
-  # Wellflow prices measured 2026-12-03 from /v1/balance deltas: Sonnet about 0.5 USD per million input
-  # tokens, at most 1.6 per million output (2.5 used, the upper bound).
+  # Anthropic roles (Adam, 2026-12-03): CloseRouter when it answers, then openlux. The Wellflow normal key is
+  # out of every Sonnet, Opus and Grok chain: measured 2026-12-04 it drops the system prompt for those models
+  # (a codeword in the system prompt is unknown to the model) and the model sees a long user message only
+  # from its middle, so director and picker replies said "no clause text came with the request". Gemini 3.8
+  # Flash on Wellflow keeps its system prompt (checked to 24k tokens) and stays. The cheap Wellflow key no
+  # longer serves Anthropic models; the direct Anthropic key is over three times the relay price (out).
+  # openlux prices measured 2026-12-04 from /dashboard/billing/usage deltas (cents): Sonnet 1.36 per million
+  # input, 4.85 output; Grok 1.49 input; Opus scaled from Sonnet by list price.
   writer:
     - {provider: closerouter, model: "anthropic/claude-opus-5.5",
        options: {price_per_mtok: {prompt: 0.205866, completion: 1.029332}}}
-    - {provider: wellflow, model: "claude-opus-5-5", options: {price_per_mtok: {prompt: 1.0, completion: 5.0}}}
-    - {provider: openlux, model: "claude-opus-5-5"}
+    - {provider: openlux, model: "claude-opus-5-5", options: {price_per_mtok: {prompt: 2.72, completion: 9.7}}}
   # Director and researcher, Sonnet 5.5: CloseRouter (its Sonnet 5.5 id is unverified, so model_match),
   # openlux, Adam's Anthropic key. Not wellflow_cheap: it answers 403 model_not_in_channel for Sonnet.
   researcher:
     - {provider: closerouter, model_env: LLM_RESEARCHER_MODEL, model_match: {family: sonnet, version: "5.5"}}
-    - {provider: wellflow, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.5, completion: 2.5}}}
-    - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.1765, completion: 0.8824}}}
+    - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 1.36, completion: 4.85}}}
   director:
     - {provider: closerouter, model_env: LLM_DIRECTOR_MODEL, model_match: {family: sonnet, version: "5.5"}}
-    - {provider: wellflow, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.5, completion: 2.5}}}
-    - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.1765, completion: 0.8824}}}
+    - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 1.36, completion: 4.85}}}
   # Editor, Grok 4.7: a text only role (revise, rewrite_beat and the AI image prompt safety rewrite), the
   # role that must not refuse or water down a prompt. openlux and Wellflow grok ids are unverified.
   editor:
     - {provider: closerouter, model: "x-ai/grok-4.7"}
-    - {provider: wellflow, model: "grok-4.7", options: {price_per_mtok: {prompt: 0.5, completion: 1.5}}}
-    - {provider: openlux, model_match: {family: grok, version: "4.7", prefix: ""}}
+    - {provider: openlux, model: "grok-4.7", options: {price_per_mtok: {prompt: 1.49, completion: 4.5}}}
   # Judge, vision and cheap_classifier, Gemini 3.8 Flash: they send images and run in volume.
   # CloseRouter and Wellflow ids verified live on 2026-11-04; the openlux id is unverified.
   judge:
@@ -87,19 +86,15 @@ roles:
   # Low reasoning effort on openlux: one scene's pick spent 193k tokens at the default and 157k at medium (2026-11-18).
   picker:
     - {provider: closerouter, model_env: LLM_DIRECTOR_MODEL, model_match: {family: sonnet, version: "5.5"}}
-    - {provider: wellflow, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.5, completion: 2.5},
-                                                              extra_body: {reasoning_effort: low}}}
-    - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.1765, completion: 0.8824},
+    - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 1.36, completion: 4.85},
                                                              extra_body: {reasoning_effort: low}}}
   # Auditor (python -m vidbush audit): one vision call per 2 s tile of a finished video. Sonnet 5.5 agreed
   # best with the reference tile rows on probe slices (2026-11-17); Gemini 3.8 Flash and Opus 5.5 were
   # further off, and wellflow_cheap answers images with server_error. Same order as director.
   auditor:
     - {provider: closerouter, model_match: {family: sonnet, version: "5.5"}, options: {usd_per_call: 0.0009}}
-    - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.1765, completion: 0.8824},
-                                                             usd_per_call: 0.0006}}
-    - {provider: wellflow, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.5, completion: 2.5},
-                                                              usd_per_call: 0.0015}}
+    - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 1.36, completion: 4.85},
+                                                             usd_per_call: 0.005}}
   # Images: Elevate then Algrow, unchanged.
   image:
     - {provider: image_primary, model_env: IMAGE_MODEL, model: "your-image-model"}

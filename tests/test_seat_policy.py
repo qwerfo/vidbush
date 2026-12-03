@@ -94,10 +94,10 @@ def test_writer_exact_ids_in_policy_order_with_prices(live) -> None:
     s = seats_mod.Seats(settings, CostTracker("p"), Log())
     writer = s.providers_for("writer")
     # 2026-12-03: CloseRouter, then the normal Wellflow key, then openlux; never the cheap key or the direct key
-    assert _rows(s, "writer") == [("closerouter", "anthropic/claude-opus-5.5"), ("wellflow", "claude-opus-5-5"),
-                                  ("openlux", "claude-opus-5-5")]
+    # Wellflow drops Anthropic system prompts (2026-12-04): it is in no Sonnet, Opus or Grok chain
+    assert _rows(s, "writer") == [("closerouter", "anthropic/claude-opus-5.5"), ("openlux", "claude-opus-5-5")]
     assert all(p.configured and p.options["stream"] is True for p in writer)
-    assert writer[1].api_key == "w" and writer[2].api_key == "o"
+    assert writer[1].api_key == "o"
     assert writer[0].options["price_per_mtok"] == {"prompt": 0.205866, "completion": 1.029332}
     assert calls == []  # exact ids: no model listing
 
@@ -108,18 +108,16 @@ def test_legacy_writer_pin_is_not_read(live) -> None:
     assert seats_mod.Seats(settings, CostTracker("p"), Log()).providers_for("writer")[1].model == "claude-opus-5-5"
 
 
-def test_sonnet_roles_closerouter_resolved_then_wellflow_then_openlux(live) -> None:
+def test_sonnet_roles_closerouter_resolved_then_openlux(live) -> None:
     settings, calls = live
     log = Log()
     s = seats_mod.Seats(settings, CostTracker("p"), log)
     for role in ("director", "researcher", "picker"):
-        assert _rows(s, role) == [("closerouter", "anthropic/claude-sonnet-5.5"), ("wellflow", "claude-sonnet-5-5"),
-                                  ("openlux", "claude-sonnet-5-5")], role
-        assert s.providers_for(role)[1].api_key == "w"
-        openlux = s.providers_for(role)[2]
+        assert _rows(s, role) == [("closerouter", "anthropic/claude-sonnet-5.5"), ("openlux", "claude-sonnet-5-5")], role
+        openlux = s.providers_for(role)[1]
         assert openlux.base_url == "https://api.openlux.ai/v1" and openlux.api_key == "o"
         assert openlux.options["stream"] is True
-        assert openlux.options["price_per_mtok"] == {"prompt": 0.1765, "completion": 0.8824}
+        assert openlux.options["price_per_mtok"] == {"prompt": 1.36, "completion": 4.85}
     resolved = [ln for ln in log.lines if ln[1].startswith("model resolved")]
     assert len([r for r in resolved if r[2]["family"] == "sonnet"]) == 1  # logged once, cached
     assert len([c for c in calls if "closerouter" in c]) == 1
@@ -147,13 +145,12 @@ def test_unlisted_family_leaves_the_seat_unconfigured(live, monkeypatch) -> None
     assert any(ln[0] == "warn" and "not resolved" in ln[1] for ln in log.lines)
 
 
-def test_editor_is_grok_on_closerouter_then_wellflow_then_openlux(live) -> None:
+def test_editor_is_grok_on_closerouter_then_openlux(live) -> None:
     settings, _ = live
     s = seats_mod.Seats(settings, CostTracker("p"), Log())
-    assert _rows(s, "editor") == [("closerouter", "x-ai/grok-4.7"), ("wellflow", "grok-4.7"), ("openlux", "grok-4.7")]
+    assert _rows(s, "editor") == [("closerouter", "x-ai/grok-4.7"), ("openlux", "grok-4.7")]
     provs = s.providers_for("editor")
     assert all(p.configured and p.options.get("stream") is True for p in provs)
-    assert provs[1].api_key == "w"  # the normal Wellflow key, never the cheap one
 
 
 def test_vision_roles_gemini_flash_never_lite_or_preview(live) -> None:
