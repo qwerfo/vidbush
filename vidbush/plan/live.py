@@ -95,6 +95,10 @@ def _real(c: Any) -> bool:
 
 
 def key_of(c: Any) -> str:
+    # a still is its source picture: the same file fetched for two shots lands in two folders (one Seppala
+    # photo showed three times in 40 s); a video's windows of one source can be different pictures
+    if c.media == "image" and c.url:
+        return c.url.lower()
     return (c.local_path or c.url or c.id).lower()
 
 

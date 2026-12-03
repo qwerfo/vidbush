@@ -364,3 +364,14 @@ def test_an_empty_shot_after_a_real_still_shows_it_again_closer(tmp_path):
     L.fill_empty_shots(sl, film=[])
     assert len(sl.shots) == 2 and b.selected == "photo" and "filled:closer_view" in b.flags
     assert a.still_sequence.step == "whole" and b.still_sequence.step == "closer" and _no_words(sl)
+
+
+def test_one_still_fetched_twice_is_one_asset_for_the_repeat_rule(tmp_path):
+    a = _showing(_shot(0, ShotType.image), _cand(tmp_path, "A"))
+    m = _showing(_shot(1, ShotType.image), _cand(tmp_path, "M"))
+    again = _cand(tmp_path, "A2")
+    again.url = "A"  # the same source picture, saved under another shot's folder
+    b = _showing(_shot(3, ShotType.image), again)
+    sl = ShotList(project_id="p", duration=12.0, shots=[a, m, b])
+    L.enforce_repeats(sl)
+    assert b.selected is None and "repeat:removed" in b.flags

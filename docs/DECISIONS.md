@@ -865,3 +865,5 @@ One line each: the decision and why.
 - A satellite image or a map never counts as a place unchanged by time for the setting fill: a picture from orbit reads as a map, not as the place.
 - A route map resolves each place near the map's other places first (the plain lookup put Dover in Delaware on a Dunkirk map, twice).
 - The post-pick steps (repeats, then fill) were run again on each stored pick with these rules (refill.py). Clearing the old fill's own choices as well left more black (alaska 18 s, dunkirk 27 s), because the rebuilt pool holds only the shot list's candidates; that state was not used. The renders keep the earlier fill's choices where it had one.
+- A still is keyed by its source URL for the repeat rules: the same Wikimedia file fetched for two shots lands in two folders, so the Seppala photo showed three times in 40 s and the opening glacier came back at 37 s. Video keeps the path key, since windows of one long source can be different pictures.
+- AI stills of a named person's context (small, from behind, never the likeness) stay as designed in ai_images; the viewer brief's rule B reads them as AI of a named person. Reported, not changed.
