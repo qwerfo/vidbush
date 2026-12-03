@@ -66,6 +66,57 @@ def test_replay_with_unchanged_prompts_costs_nothing(generic_seats, monkeypatch)
     assert replay.llm_json("director", "plan", "sys", "another prompt", "shotlist") == {"n": 3}
 
 
+def _two_relays(settings, first: str, second: str) -> None:
+    """The director on two relays that spell one model differently."""
+    _live(settings)
+    settings.env.update({"LLM_PRIMARY_MODEL": first, "LLM_FALLBACK_BASE_URL": "http://b",
+                         "LLM_FALLBACK_API_KEY": "k", "LLM_FALLBACK_MODEL": second})
+
+
+def test_a_change_of_provider_for_the_same_model_replays(generic_seats, monkeypatch):
+    settings = generic_seats
+    _two_relays(settings, "anthropic/claude-sonnet-5.5", "claude-sonnet-5-5")
+    calls: list = []
+    _fake_chat(monkeypatch, calls)
+    a = Seats(settings, CostTracker("p")).llm_json("director", "plan", "s", "u", "shotlist")
+    base.HEALTH.mark_down("primary_llm:anthropic/claude-sonnet-5.5")  # tonight the second relay serves
+    replay = Seats(settings, CostTracker("p2"))
+    assert replay.llm_json("director", "plan", "s", "u", "shotlist") == a
+    assert len(calls) == 1 and replay.tracker.total_usd == 0.0
+
+
+def test_a_reply_stored_by_a_later_provider_is_served_before_any_live_call(generic_seats, monkeypatch):
+    from vidbush.providers import reply_cache as RC
+    settings = generic_seats
+    _two_relays(settings, "anthropic/claude-sonnet-5.5", "claude-sonnet-5.5")
+    calls: list = []
+    _fake_chat(monkeypatch, calls)
+    seats = Seats(settings, CostTracker("p"))
+    old_key = RC.request_key("director", "claude-sonnet-5.5", "s", "u", {"json": True, "temperature": 0.3})
+    seats.reply_cache.put("director", "claude-sonnet-5.5", old_key, 0, {"stored": True})  # the second relay's spelling
+    seats.cost_cap = 0.5  # any live call would stop at the cap
+    seats.tracker.report.total_usd = 1.0
+    got = seats.llm_json("director", "plan", "s", "u", "shotlist", temperature=0.3)
+    assert got == {"stored": True} and calls == []
+
+
+def test_a_failed_first_provider_does_not_shift_the_stored_occurrence(generic_seats, monkeypatch):
+    settings = generic_seats
+    _two_relays(settings, "anthropic/claude-sonnet-5.5", "claude-sonnet-5-5")
+    calls: list = []
+
+    def chat(spec, system, user, want_json=True, temperature=0.6, timeout=0):
+        if spec.name == "primary_llm":
+            raise base.SeatUnavailable("http 402 insufficient balance")
+        calls.append(user)
+        return CallResult(value={"n": len(calls)}, provider=spec, mock=False, cost_usd=0.01)
+    monkeypatch.setattr(llm, "chat", chat)
+    a = Seats(settings, CostTracker("p")).llm_json("director", "plan", "s", "u", "shotlist")
+    base.HEALTH._down.clear()
+    replay = Seats(settings, CostTracker("p2"))
+    assert replay.llm_json("director", "plan", "s", "u", "shotlist") == a and len(calls) == 1
+
+
 def test_fresh_and_switch_off_ask_live(generic_seats, monkeypatch):
     settings = generic_seats
     _live(settings)
@@ -268,15 +319,15 @@ def test_run_refuses_an_existing_project_without_fresh(run_cli, settings, tmp_pa
 
 # ---------------------------------------------------------------- review fixes
 
-def test_a_failed_occurrence_leaves_a_gap_not_a_shift(tmp_path):
+def test_a_failed_occurrence_is_skipped_not_asked_again(tmp_path):
     from vidbush.providers.reply_cache import ReplyCache
     first = ReplyCache(tmp_path)
     n0, _ = first.take("judge", "k")  # occurrence 0 failed: nothing stored
     n1, _ = first.take("judge", "k")
     first.put("judge", "m", "k", n1, {"v": 1})
     replay = ReplyCache(tmp_path)
-    assert replay.take("judge", "k") == (0, None)  # occurrence 0 asks live again
-    assert replay.take("judge", "k") == (1, {"v": 1})
+    assert replay.take("judge", "k") == (0, {"v": 1})  # the first ask takes the first stored reply: no paid call
+    assert replay.take("judge", "k") == (1, None)
 
 
 def test_cap_inside_a_cascaded_stage_leaves_later_stages_pending(generic_seats, monkeypatch, tmp_path):
@@ -307,3 +358,15 @@ def test_forced_stage_keeps_an_operator_edit_before_starting_from_its_snapshot(s
     run_project(settings, "p1", stages=_shot_stages(seen), force=["judge"], echo=False)
     kept = list(work.glob("operator_edit_*.shotlist.json"))
     assert len(kept) == 1 and read_json(kept[0])["shots"][0]["judge_notes"] == "operator edit"
+
+
+def test_a_gap_left_by_a_failed_attempt_is_skipped_on_replay(tmp_path):
+    from vidbush.providers.reply_cache import ReplyCache
+    store = ReplyCache(tmp_path)
+    store.put("picker", "m", "k", 1, {"stored": 1})  # occurrence 0 was a failed attempt (an older file)
+    replay = ReplyCache(tmp_path)
+    assert replay.take("picker", "k") == (0, {"stored": 1})
+    assert replay.take("picker", "k") == (1, None)
+    replay.put("picker", "m", "k", 1, {"stored": 2})  # the next live reply goes after it, never over it
+    again = ReplyCache(tmp_path)
+    assert again.take("picker", "k")[1] == {"stored": 1} and again.take("picker", "k")[1] == {"stored": 2}

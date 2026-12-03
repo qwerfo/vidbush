@@ -56,7 +56,7 @@ SEAT_STATUSES = {401, 402, 403}
 SEAT_WORDS = ("model_not_in_channel", "usage limit", "insufficient", "quota", "credit balance")
 # words that make a 429 a spent balance, not a rate window (OpenAI insufficient_quota, copied by relays);
 # a bare "quota" stays a rate limit there, because per minute quotas (Gemini RESOURCE_EXHAUSTED) say it too
-SPENT_WORDS = ("insufficient", "usage limit", "credit balance")
+SPENT_WORDS = ("insufficient", "usage limit", "credit balance", "used up")  # "used up": a relay's hourly image allowance
 # words of a content or policy refusal: about this request's content, never the seat (one list for every
 # adapter: llm.py, llm_anthropic.py and tts_elevate.py import it)
 POLICY_WORDS = ("safety", "content policy", "content_policy", "flagged", "moderation", "content_filter",
