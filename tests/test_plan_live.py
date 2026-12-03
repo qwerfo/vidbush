@@ -314,3 +314,13 @@ def test_without_a_picture_of_the_period_the_place_unchanged_by_time_fills(tmp_p
     sl = ShotList(project_id="p", duration=3.0, shots=[s])
     L.fill_empty_shots(sl, film=film)
     assert s.selected == "peaks" and "filled:setting" in s.flags  # ruling C: a landscape, never the modern street
+
+
+def test_an_empty_shot_after_a_real_still_shows_it_again_closer(tmp_path):
+    a = Shot(id="a", beat_id="b", scene_id="c", start=0.0, end=8.0, duration=8.0, type=ShotType.image, intent="x")
+    b = Shot(id="b", beat_id="b", scene_id="c", start=8.0, end=13.0, duration=5.0, type=ShotType.image, intent="x")
+    _showing(a, _cand(tmp_path, "photo"))  # 13 s is past every hold limit, so the hold cannot cover b
+    sl = ShotList(project_id="p", duration=13.0, shots=[a, b])
+    L.fill_empty_shots(sl, film=[])
+    assert len(sl.shots) == 2 and b.selected == "photo" and "filled:closer_view" in b.flags
+    assert a.still_sequence.step == "whole" and b.still_sequence.step == "closer" and _no_words(sl)

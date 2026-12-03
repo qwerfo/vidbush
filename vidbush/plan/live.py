@@ -423,11 +423,34 @@ def fill_empty_shots(sl: ShotList, *_: Any, film: Optional[list] = None, **__: A
             notes.append(f"{s.id}: two real pictures of the same place and period, "
                          f"{halves[0].selected} then {halves[1].selected}")
             continue
+        if closer_view(s, prev, pc):
+            notes.append(f"{s.id}: {prev.id}'s still again, a closer view")
+            out.append(s)
+            continue
         s.flags.append("filled:nothing")
         notes.append(f"{s.id}: nothing real to hold or show, left empty")
         out.append(s)
     sl.shots = out
     return notes
+
+
+def closer_view(s: Any, prev: Any, pc: Any) -> bool:
+    """Ruling G allows one picture in two consecutive shots, whole then closer: an empty shot after a real still
+    of its scene shows that still again, closer, before it is left black (night 4: three empty shots, two real
+    pictures of the place and period in the whole film)."""
+    from ..models import StillSequence
+    if (prev is None or pc is None or not _real(pc) or pc.media != "image" or prev.layout is not None
+            or prev.scene_id != s.scene_id or s.duration > V.HOLD_MAX_S + 1e-6
+            or (prev.still_sequence is not None and prev.still_sequence.step != "whole")):
+        return False
+    seq = prev.still_sequence or StillSequence(id=f"seq_{prev.id}", step="whole")
+    prev.still_sequence = seq
+    cc = pc.model_copy(deep=True)
+    s.candidates.append(cc)
+    s.selected, s.type = cc.id, prev.type
+    s.still_sequence = StillSequence(id=seq.id, step="closer")
+    s.flags.append("filled:closer_view")
+    return True
 
 
 def setting_pair(s: Any, film: list, shots: list) -> list:
