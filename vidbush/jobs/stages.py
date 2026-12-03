@@ -221,6 +221,11 @@ def audit_at_end(shotlist: ShotList, ctx: StageContext) -> list[str]:
     import argparse
     from ..audit.cli import cmd_audit
     from ..judge.qa import build_qa
+    cap = ctx.seats.cost_cap
+    if cap is not None and ctx.tracker.total_usd >= cap:
+        # the audit keeps its own cost report, so the cap inside it never sees the project's spend
+        ctx.log.warn("tile audit skipped: the cost cap is reached", total_usd=ctx.tracker.total_usd, cap_usd=cap)
+        return []
     try:
         code = cmd_audit(ctx.settings, argparse.Namespace(target=str(ctx.root), script=None, out=None, every=2.0,
                                                           limit=0, workers=8))
