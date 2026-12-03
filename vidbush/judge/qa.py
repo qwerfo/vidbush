@@ -28,7 +28,7 @@ from ..models import (DESIGNED_SOURCES, GENERATED_SOURCES, SHOT_TYPES, STATIC_CA
                       Script, Shot, ShotList, ShotType, SourceKind, Word)
 from ..shots import ideas as I
 from ..util import ToolError, media_duration, read_json, run, write_json
-from .judge import JUDGE_MOCK_FLAG, JUDGE_WORKERS, REJECT_RULES, narration_by_beat, parse_verdict
+from .judge import JUDGE_MOCK_FLAG, JUDGE_WORKERS, REJECT_RULES, narration_by_beat, parse_verdict, seat_workers
 
 QA_FLAGS = ("mock", "nc_nd", "standard_youtube_licence", "anachronism", "low_res", "no_match_accepted",
             "held_frame", "missing_media", "segment_repeat", "needs_motion_graphic", "below_floor", "borrowed_from_beat",
@@ -559,7 +559,7 @@ def judge_rendered(shotlist: ShotList, frames: dict[str, list[str]], ctx: Any,
                 "seen": " ".join(str(raw.get("seen") or "").split())[:300],
                 "fail": bool(failed or rejects or score < min(threshold, SCORE_FLOOR))}
 
-    with ThreadPoolExecutor(max_workers=JUDGE_WORKERS) as pool:
+    with ThreadPoolExecutor(max_workers=seat_workers(ctx, "vision", JUDGE_WORKERS)) as pool:  # the seat's limit
         results = list(pool.map(one, todo))
     return {s.id: r for s, r in zip(todo, results) if r is not None}
 

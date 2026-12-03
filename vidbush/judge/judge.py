@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import inspect
 import re
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -26,14 +25,13 @@ from ..providers.base import ProviderError
 from ..models import Candidate, Narration, Script, Shot, SourceKind, Word
 from ..source.licence import is_public_domain, normalise_licence
 
-JUDGE_WORKERS = 6
+JUDGE_WORKERS = 6  # judge calls at once when the seat names no max_concurrency (see seat_workers)
 MIN_VIDEO_HEIGHT = 720
 MIN_STILL_WIDTH = 1000
 MIN_ARCHIVAL_WIDTH = 500  # public domain archival stills: the real photograph beats a generated one, framed when small
 SPOKEN_MARGIN_S = 0.5  # words this close to the shot window still count as spoken over it
 MAX_KEYFRAMES = 3
 JUDGE_MOCK_FLAG = "judge_mock"
-_VISION_SLOTS = threading.BoundedSemaphore(JUDGE_WORKERS)  # process wide cap on concurrent judge calls
 
 HARD_REJECTS = ("burned_in_captions", "watermark", "channel_logo", "talking_head", "anachronism", "wrong_subject")
 REJECT_RULES = "rejects must be [] when no hard reject applies; otherwise use only these labels: "
@@ -288,10 +286,9 @@ def score_candidate(shot: Shot, cand: Candidate, ctx: Any, narration: str = "", 
     verdict = None
     for attempt in range(1 + UNUSABLE_RETRIES):
         extra = {"fresh": True} if attempt and fresh_ok else {}  # a retry must not read the cached bad reply
-        with _VISION_SLOTS:
-            raw = vision("judge", "judge", JUDGE_SYSTEM, judge_prompt(shot, cand, narration, spoken), frames,
-                         ctx.stage or "judge", intent=shot.intent,
-                         details=keyframe_details(len(frames), getattr(ctx, "settings", None)), **extra)
+        raw = vision("judge", "judge", JUDGE_SYSTEM, judge_prompt(shot, cand, narration, spoken), frames,
+                     ctx.stage or "judge", intent=shot.intent,
+                     details=keyframe_details(len(frames), getattr(ctx, "settings", None)), **extra)
         if isinstance(raw, dict) and raw.get("_mock") and JUDGE_MOCK_FLAG not in cand.flags:
             cand.flags.append(JUDGE_MOCK_FLAG)
         verdict = parse_verdict(raw)
@@ -359,10 +356,24 @@ def apply_result(cand: Candidate, result: Result) -> None:
 OUTAGE_WAITS_S = (60.0, 240.0, 420.0)
 
 
-def score_many(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: int = JUDGE_WORKERS) -> None:
-    """Score every pair in parallel and store the results. Concurrent model calls never exceed JUDGE_WORKERS."""
+def seat_workers(ctx: Any, role: str, default: int = JUDGE_WORKERS) -> int:
+    """Calls worth running at once on a seat: the largest max_concurrency among its configured providers, so the
+    provider's own limit is the bound (each provider's semaphore in providers.base still caps its calls);
+    default when the seat names none (mock seat, a test double)."""
+    try:
+        specs = ctx.seats.providers_for(role)
+    except AttributeError:
+        return default
+    limits = [int((p.options or {}).get("max_concurrency") or 0) for p in specs if p.configured]
+    return max(limits, default=0) or default
+
+
+def score_many(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: Optional[int] = None) -> None:
+    """Score every pair in parallel and store the results. Concurrent model calls never exceed workers, by default
+    the judge seat's max_concurrency (seat_workers); each provider's own semaphore caps its calls across pools."""
     if not pairs:
         return
+    workers = workers or seat_workers(ctx, "judge")
     beats = narration_by_beat(ctx)
     words = narration_words(ctx)
 
