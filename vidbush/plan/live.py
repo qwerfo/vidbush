@@ -296,15 +296,22 @@ def period_agrees(want: str, got: str) -> bool:
     return bool(wy and gy and min(abs(a - b) for a in wy for b in gy) <= 10)
 
 
+def place_levels(place: str) -> list[list[str]]:
+    """The place's proper names by level, most specific first ('Anchorage, Alaska' -> [[Anchorage], [Alaska]])."""
+    out = []
+    for part in (place or "").split(","):
+        names = re.findall(r"[A-Z][a-zA-Z'\-]{2,}", part)
+        if names:
+            out.append(names)
+    return out
+
+
 def place_names(place: str) -> list[str]:
     """Proper names of the clause's most specific place, all of which a picture's record must name
     ('Anchorage, Alaska' -> Anchorage; 'Fort Worth, Texas' -> Fort, Worth; 'remote village, western Alaska' ->
     Alaska). The state alone let a North Slope satellite crop stand for Anchorage (night 4 pass 8)."""
-    for part in (place or "").split(","):
-        names = re.findall(r"[A-Z][a-zA-Z'\-]{2,}", part)
-        if names:
-            return names
-    return []
+    levels = place_levels(place)
+    return levels[0] if levels else []
 
 
 def setting_match(s: Any, film: list, shots: list) -> Optional[Any]:
@@ -318,10 +325,13 @@ def setting_match(s: Any, film: list, shots: list) -> Optional[Any]:
     if not tag:
         return None
     place, period, _ = (tag[len("setting:"):].split("|") + ["", ""])[:3]
-    names = place_names(place)
-    if not names or not period:
+    levels = place_levels(place)
+    if not levels or not period:
         return None
-    for timeless_only in (False, True):  # the period's own pictures first, then the place unchanged by time
+    # the period's own pictures of the place first, then the place unchanged by time; only then a landscape of
+    # the wider region (nothing made by people can contradict the town it stands for)
+    tries = [(levels[0], False), (levels[0], True)] + [(names, True) for names in levels[1:]]
+    for names, timeless_only in tries:
         best = _setting_pick(s, film, shots, names, period, timeless_only, BLOCKING, STAND_IN_REFUSED_LOOKS)
         if best is not None:
             break

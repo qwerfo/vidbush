@@ -319,11 +319,16 @@ def test_without_a_picture_of_the_period_the_place_unchanged_by_time_fills(tmp_p
 def test_the_setting_fill_needs_the_town_not_only_its_state(tmp_path):
     s = _shot(0, ShotType.footage)
     s.flags.append("setting:Anchorage, Alaska|1958|summer")
-    film = [(_cand(tmp_path, "slope"), _rec("North Slope, Alaska", "Contemporary", look="modern_digital",
-                                           shows="Satellite view of a lake on the tundra"))]
+    film = [(_cand(tmp_path, "sitka"), _rec("Sitka, Alaska", "1950s", shows="A street with a hotel sign"))]
     sl = ShotList(project_id="p", duration=3.0, shots=[s])
     L.fill_empty_shots(sl, film=film)
-    assert s.selected is None and "filled:nothing" in s.flags
+    assert s.selected is None and "filled:nothing" in s.flags  # another town's street never stands for Anchorage
+    s2 = _shot(0, ShotType.footage)
+    s2.flags.append("setting:Anchorage, Alaska|1958|summer")
+    film.append((_cand(tmp_path, "range"), _rec("Brooks Range, Alaska", "Contemporary", look="modern_digital",
+                                               shows="Snowy mountain range under clouds")))
+    L.fill_empty_shots(ShotList(project_id="p", duration=3.0, shots=[s2]), film=film)
+    assert s2.selected == "range"  # a landscape of the wider region, once the town has nothing
     assert L.place_names("Fort Worth, Texas") == ["Fort", "Worth"]
     assert L.place_names("remote village, western Alaska") == ["Alaska"]
 

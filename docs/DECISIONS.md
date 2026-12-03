@@ -853,3 +853,4 @@ One line each: the decision and why.
 - Opening pass 8: 10 faults (4 high); the 5 s black (shot_011) is gone in pass 9 through the closer view. Opening pass 9: 11 faults (3 high), all three from one North Slope satellite crop.
 - The setting fill now needs every proper name of the clause's most specific place (Anchorage, not Alaska; Fort and Worth, not Texas): the state alone let a North Slope satellite crop and a Sitka street stand for Anchorage.
 - A picture inside a layout panel counts as shown for the one-minute repeat guard: the crop in the split comparison came back 28 s later as a fill.
+- Opening pass 10: 29 blank frames (shots 009 and 010 left empty by the stricter match: no real Anchorage picture, and a document is never an AI still). When the town has nothing, the setting fill now takes a landscape of the wider region, timeless only (nobody in it and nothing made by people), so it cannot show another town.
