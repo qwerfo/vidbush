@@ -8,6 +8,7 @@ from typing import Any, Optional
 import yaml
 from pydantic import BaseModel, Field
 
+from . import prompt_set as prompt_set_mod
 from .models import Brand, StyleProfile
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -137,6 +138,7 @@ class Settings(BaseModel):
     reply_cache: bool = True  # store every LLM and vision reply by request hash (providers/reply_cache.py)
     describe_cache_folder: str = ""  # empty: <source cache>/describe
     reply_cache_folder: str = ""  # empty: beside the source cache (<parent of source cache>/reply_cache)
+    prompt_set: str = ""  # empty: original prompts; "fable1": rewritten set (vidbush/prompt_set.py)
 
     def key(self, name: str) -> str:
         return self.env.get(name, "")
@@ -183,6 +185,7 @@ def load_settings(root: Optional[Path] = None, overrides: Optional[dict[str, Any
         reply_cache=_truthy(env.get("VIDBUSH_REPLY_CACHE", app.get("reply_cache", True))),
         describe_cache_folder=env.get("DESCRIBE_CACHE_FOLDER") or app.get("describe_cache_folder", "") or "",
         reply_cache_folder=env.get("VIDBUSH_REPLY_CACHE_FOLDER") or app.get("reply_cache_folder", "") or "",
+        prompt_set=env.get("VIDBUSH_PROMPT_SET") or app.get("prompt_set", "") or "",
     )
     if env.get("YOUTUBE_COOKIES"):
         s.sources.youtube_cookie_file = env["YOUTUBE_COOKIES"]
@@ -192,6 +195,7 @@ def load_settings(root: Optional[Path] = None, overrides: Optional[dict[str, Any
         s.sources.allow_youtube = _truthy(env["YOUTUBE_ENABLED"])
     for k, v in (overrides or {}).items():
         setattr(s, k, v)
+    prompt_set_mod.use(s.prompt_set)
     return s
 
 
