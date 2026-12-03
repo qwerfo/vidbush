@@ -34,4 +34,6 @@ top10: false
 # Art layer (vidbush/art, run 3): designed visuals, openly illustrated, counted as animation. Modest shares:
 # half of the maps that only establish a place get a painted base (precise maps stay plain), about one
 # shot in twenty an illustration, one generated clip per 90 s with the opening 60 s served first.
-art: {illustrated_maps: 0.5, illustrations: 0.05, clip_every_s: 90, clip_opening_s: 60}
+# Production (2026-12-03): off. Run 3, the render Adam liked, had no art layer; its painted stills and clips are
+# AI pictures the classic planner does not hold to the AI still rules, and the video lane waited up to 47 min a pass.
+art: {illustrated_maps: 0, illustrations: 0, clip_every_s: 0, clip_opening_s: 60}
