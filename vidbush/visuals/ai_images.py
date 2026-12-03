@@ -429,11 +429,11 @@ BRIEF_SYSTEM = (
     "what the picture must show; the beat narration and the video title are context (use the title for the "
     "place); the director intent and must show are secondary. Decide who or what acts (with the count), the "
     "action, the object acted on, the real place by name plus its physical look (terrain, vegetation, "
-    "buildings), the period (a year or a decade), and ONE moment: one sentence for one continuous photograph, "
-    "never a sequence. When the moment is about a named real person, describe the context instead (the place, "
-    "the object, the event, figures seen from behind or at a distance, no face) and list the person in people. "
+    "buildings), the period (a year or a decade, with the season when the narration gives or implies one), "
+    "and ONE moment: one sentence for one continuous photograph, never a sequence. When the moment is about a "
+    "named real person, describe the context instead (the place, the object, the event, figures seen from behind or at a distance, no face) and list the person in people. "
     'Return JSON {"agent": "<who or what acts, with count>", "action": "...", "object": "...", '
-    '"place": "<name, terrain, vegetation, buildings>", "era": "<year or decade>", '
+    '"place": "<name, terrain, vegetation, buildings>", "era": "<year or decade, and season>", '
     '"people": ["<named real persons the picture would show>"], "moment": "<one sentence>"}.')
 BRIEF_TEXT_KEYS = ("agent", "action", "object", "place", "era", "moment")
 

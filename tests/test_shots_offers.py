@@ -35,7 +35,7 @@ def test_offers_stop_at_the_overlay_ceiling_and_outside_their_beat() -> None:
     words = _words("the serum went by train as far as Nenana and on to Nome by dog sled")
     one = b.callout_spec("By rail first").model_copy(update={"anchor": "by train"})
     two = b.callout_spec("674 miles by dog sled").model_copy(update={"anchor": "on to Nome"})
-    shots = [_shot(1, 0.0, 4.5), _shot(2, 4.5, 9.0)]
+    shots = [_shot(1, 0.0, 5.0), _shot(2, 5.0, 9.0)]  # room for READ_MIN_S after "by train"
     time_overlays(shots, words, offers=[((0.0, 9.0), one), ((0.0, 9.0), two)], ceiling=1)
     assert [s.overlay is not None for s in shots] == [True, False]  # the ceiling is a cap, not a quota
     far = [_shot(1, 0.0, 4.0), _shot(2, 4.0, 9.0)]

@@ -253,12 +253,27 @@ def _video_input(cand: Candidate, path: Path, plan: FootagePlan, settings: Setti
     pre = fc.chain(deint, "" if motion else tonemap_chain(plan.transfer), timing, anamorphic,
                    fc.crop_fraction(cand.crop))
     hold = "tpad=stop_mode=clone:stop=-1"
-    if not motion and plan.aspect < PORTRAIT_ASPECT:
+    at = (0.5, 0.5) if motion else video_cover_at(cand, plan.aspect, r.width / r.height)
+    if not motion and (plan.aspect < PORTRAIT_ASPECT or at is None):
         fill = fc.blur_fill(r.width, r.height, vis_h)
         chain = f"{pre},{fill},{hold}" if pre else f"{fill},{hold}"
     else:
-        chain = fc.chain(pre, fc.cover_scale(r.width, r.height), hold)
+        chain = fc.chain(pre, fc.cover_scale(r.width, r.height, at), hold)
     return ["-ss", f"{plan.start:.3f}", "-t", f"{plan.read:.3f}", "-i", str(path)], chain
+
+
+def video_cover_at(cand: Candidate, aspect: float, dst_aspect: float) -> Optional[tuple[float, float]]:
+    """Where a clip's cover crop sits (fractions of the spare width and height, fc.cover_scale) so that every
+    face found on its keyframes (in the candidate crop) stays whole: centred when no face is found or centred
+    keeps them, None when no crop of the frame's shape can (the clip is then shown whole on its blurred fill)."""
+    from ..mg.layouts.placement import cover_window, faces_in_crop, faces_of
+    crop = cand.crop if cand.crop and len(cand.crop) == 4 else None
+    faces = [f for k in cand.keyframes if k and Path(k).is_file() for f in faces_in_crop(faces_of(k), crop)]
+    win = cover_window(faces, aspect, dst_aspect)
+    if win is None:
+        return None
+    x, y, cw, ch = win
+    return (round(x / (1 - cw), 4) if cw < 1 - 1e-6 else 0.5, round(y / (1 - ch), 4) if ch < 1 - 1e-6 else 0.5)
 
 
 def to_8bit_rgb(im: Any) -> Any:

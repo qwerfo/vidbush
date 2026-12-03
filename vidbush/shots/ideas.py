@@ -628,7 +628,7 @@ TEXT_OVERLAY_KINDS = {MotionKind.callout, MotionKind.text_overlay, MotionKind.lo
                       MotionKind.arrow}
 ANCHOR_LEAD_S = 0.2  # a text overlay appears this long after its anchor's first word starts
 TEXT_LATE_S = 1.0  # a word spoken this close before a cut may show its text at the next shot's start
-READ_MIN_S = 2.5  # text on screen for less than this flashes past unread: it moves to a shot that holds it
+READ_MIN_S = 3.0  # Adam: every graphic is shown complete for at least 3 s, else it moves to a shot that holds it
 INSET_HOLD_S = 4.0  # a map or chart inset needs this long on screen to be read
 READ_PER_WORD_S = 0.3
 REPEAT_WINDOW_S = 8.0  # narration this close to on-screen text counts when checking for repeats

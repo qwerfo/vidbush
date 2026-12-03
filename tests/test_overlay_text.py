@@ -79,13 +79,13 @@ def test_overlay_starts_just_after_its_anchor_with_time_to_read() -> None:
 def test_overlay_moves_to_the_shot_that_holds_its_moment_or_is_dropped() -> None:
     words = _words("the serum left Nenana by train and reached Nome six days later")
     late = b.lower_third_spec("Nome", "Alaska")
-    shots = [_shot(1, 0.0, 2.0, ShotType.footage_overlay, late), _shot(2, 2.0, 6.0, must_show=("Nome street",)),
-             _shot(3, 6.0, 9.0)]
+    shots = [_shot(1, 0.0, 2.0, ShotType.footage_overlay, late), _shot(2, 2.0, 6.5, must_show=("Nome street",)),
+             _shot(3, 6.5, 9.0)]
     time_overlays(shots, words)
     assert shots[0].type == ShotType.footage and shots[0].overlay is None
     assert shots[1].type == ShotType.footage_overlay and shots[1].overlay.payload["title"] == "Nome"
     assert shots[1].start + shots[1].overlay.start_at == pytest.approx(words[8].start + I.ANCHOR_LEAD_S)
-    assert shots[1].overlay.anchor == "Nome" and shots[1].overlay.duration == pytest.approx(4.0)
+    assert shots[1].overlay.anchor == "Nome" and shots[1].overlay.duration == pytest.approx(4.5)
     lost = [_shot(1, 0.0, 3.0, ShotType.footage_overlay, b.lower_third_spec("Anchorage"))]
     time_overlays(lost, words)
     assert lost[0].type == ShotType.footage and lost[0].overlay is None
@@ -252,9 +252,9 @@ def test_qa_measures_against_the_word_the_pipeline_anchored_to() -> None:
 
 def test_editor_split_moves_the_overlay_to_the_piece_that_holds_its_moment() -> None:
     spec = b.lower_third_spec("Nome").model_copy(update={"anchor": "Nome", "start_at": 3.2})  # READ_MIN_S fits
-    sl = ShotList(project_id="p", duration=6.0, shots=[_shot(1, 0.0, 6.0, ShotType.footage_overlay, spec)])
-    retime.split_into(sl, sl.shots[0], [3.0, 3.0])
-    retime.finalize(sl, 6.0)
+    sl = ShotList(project_id="p", duration=6.5, shots=[_shot(1, 0.0, 6.5, ShotType.footage_overlay, spec)])
+    retime.split_into(sl, sl.shots[0], [3.0, 3.5])
+    retime.finalize(sl, 6.5)
     first, second = sl.shots
     assert first.overlay is None and first.type == ShotType.footage
     assert second.type == ShotType.footage_overlay and second.start + second.overlay.start_at == pytest.approx(3.2)

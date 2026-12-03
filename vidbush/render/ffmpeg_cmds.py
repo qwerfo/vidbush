@@ -40,10 +40,12 @@ def bar_height(width: int, height: int, ratio: float) -> int:
     return max(0, int(round((height - width / ratio) / 2)))
 
 
-def cover_scale(width: int, height: int) -> str:
-    """Scale to cover width x height without stretching, then centre crop; bt709 output."""
+def cover_scale(width: int, height: int, at: tuple[float, float] = (0.5, 0.5)) -> str:
+    """Scale to cover width x height without stretching, then crop; bt709 output. at places the crop within the
+    spare width and height (0 left or top, 0.5 centred, 1 right or bottom)."""
+    pos = "" if at == (0.5, 0.5) else f":(iw-ow)*{at[0]:.4f}:(ih-oh)*{at[1]:.4f}"
     return (f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos"
-            f":out_color_matrix=bt709:out_range=tv,crop={width}:{height},setsar=1")
+            f":out_color_matrix=bt709:out_range=tv,crop={width}:{height}{pos},setsar=1")
 
 
 def blur_fill(width: int, height: int, visible_h: int) -> str:

@@ -77,9 +77,10 @@ DIRECTOR_RULES = [
     "or holds what, and how many (a team of dogs pulling a sled with a musher riding behind, not a musher "
     "beside a dog). Put the defining relationship into must_show as one item and keep it in frame at every "
     "framing, because a picture without it tells a different story.",
-    "In the first 60 seconds prefer footage with real activity (people working, machines, water, traffic): "
-    "movement holds attention while the hook is made. opening_safe true only for footage with real activity, "
-    "people or movement.",
+    "The first 60 seconds decide whether a viewer stays: the opening is the strongest stretch of the film. In "
+    "it prefer footage with real activity (people working, machines, water, traffic): movement holds attention "
+    "while the hook is made. Plan no AI still in the first 15 seconds. opening_safe true only for footage with "
+    "real activity, people or movement.",
     "Plan a map wherever the narration describes a journey or a distance between named places (from X to Y, "
     "as far as X then on to Y, N miles from X to Y), with the endpoints as from_place and to_place and the "
     "mode as via, because the viewer follows geography on a map (a route with no line data still shows both "

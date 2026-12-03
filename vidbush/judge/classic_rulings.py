@@ -1,0 +1,217 @@
+"""Adam's picture rulings enforced on the classic planner's shot list, after selection and before render.
+
+The clause planner enforces the same rulings in plan/live.py (enforce_repeats, check_ai_rulings); this is the
+classic path's final check, with the same constants (plan/vocab.py):
+- an AI still is never in the first AI_OPENING_S seconds, never about a named real person (its brief lists
+  people), never a document or other readable text subject, never a third in a row, never over AI_HOLD_MAX_S;
+- one asset serves at most REPEAT_RUN_MAX consecutive shots and is never shown again within REPEAT_GAP_S.
+A shot that breaks one takes, in order: its own real candidate that meets the floor, a real candidate of its
+beat, the previous real picture held over it, the next real picture started early over it, both neighbours
+meeting inside it; an AI still that is only too long keeps its last AI_HOLD_MAX_S while a neighbour holds the
+rest. With none of these the pick is kept, flagged ruling_kept:<rule> and logged as a warning: a shot is never
+left blank.
+"""
+from __future__ import annotations
+
+from typing import Any, Optional
+
+from ..models import Candidate, Shot, ShotList, ShotType
+from ..plan import vocab as V
+from ..plan.live import _merge, can_cover, split_between
+from ..visuals.ai_images import needs_readable_text
+from .judge import AI_PHOTO, is_real, picture_kind
+
+KEPT_FLAG = "ruling_kept"
+
+
+def _pick(s: Shot) -> Optional[Candidate]:
+    return s.selected_candidate() if s.type != ShotType.motion_graphic else None
+
+
+def _key(s: Shot) -> Optional[str]:
+    from .director_loop import asset_key
+    c = _pick(s)
+    return asset_key(c) if c is not None else None
+
+
+def is_ai(c: Optional[Candidate]) -> bool:
+    return c is not None and picture_kind(c) == AI_PHOTO
+
+
+def ai_run(shots: list[Shot], i: int) -> int:
+    """AI stills in a row ending at shots[i]."""
+    n = 0
+    while i >= 0 and is_ai(_pick(shots[i])):
+        n, i = n + 1, i - 1
+    return n
+
+
+def ai_breaks(shots: list[Shot], i: int) -> list[str]:
+    """The AI rulings shots[i] breaks ([] when its pick is not an AI still)."""
+    s, c = shots[i], _pick(shots[i])
+    if not is_ai(c):
+        return []
+    out = []
+    if s.start < V.AI_OPENING_S - 1e-6:
+        out.append("ai_opening")
+    if (c.brief or {}).get("people"):
+        out.append("ai_named_person")
+    if needs_readable_text(s):
+        out.append("ai_document")
+    if ai_run(shots, i) > V.AI_RUN_MAX:
+        out.append("ai_run_over_two")
+    if s.duration > V.AI_HOLD_MAX_S + 1e-6:
+        out.append("ai_over_4s")
+    return out
+
+
+def repeat_break(shots: list[Shot], i: int, key: Optional[str] = None) -> str:
+    """'repeat_run' when the asset (key, else shots[i]'s pick) would serve more than REPEAT_RUN_MAX shots in a
+    row, 'repeat_within_60s' when it was shown before that run less than REPEAT_GAP_S earlier, else ''."""
+    k = key if key is not None else _key(shots[i])
+    if k is None:
+        return ""
+    run, j = 1, i - 1
+    while j >= 0 and _key(shots[j]) == k:
+        run, j = run + 1, j - 1
+    if run > V.REPEAT_RUN_MAX:
+        return "repeat_run"
+    if any(_key(t) == k and shots[i].start - t.end < V.REPEAT_GAP_S for t in shots[:j + 1]):
+        return "repeat_within_60s"
+    return ""
+
+
+def _holder(t: Optional[Shot], s: Shot) -> Optional[Candidate]:
+    """t's real picture when it may hold over s: same scene, a plain picture shot, a real file."""
+    if t is None or t.scene_id != s.scene_id or t.type == ShotType.motion_graphic or t.layout is not None:
+        return None
+    c = t.selected_candidate()
+    return c if c is not None and is_real(c) and c.local_path and not c.reject_reason else None
+
+
+def _retime(*shots: Shot) -> None:
+    for t in shots:
+        t.duration = round(t.end - t.start, 3)
+        for spec in (t.motion, t.overlay):
+            if spec is not None:
+                spec.duration = t.duration
+
+
+def _end_at(prev: Shot, pc: Candidate, cut: float) -> None:
+    prev.end = cut
+    _retime(prev)
+    if pc.media == "video":
+        pc.out_point = round(pc.in_point + prev.duration, 3)
+
+
+def _start_at(nxt: Shot, nc: Candidate, cut: float) -> None:
+    """nxt starts at cut: a video plays earlier frames where it has them, else the same window longer."""
+    if nc.media == "video":
+        nc.in_point = round(max(0.0, nc.in_point - (nxt.start - cut)), 3)
+    nxt.start = cut
+    _retime(nxt)
+    if nc.media == "video":
+        nc.out_point = round(nc.in_point + nxt.duration, 3)
+
+
+def _earlier(nc: Candidate, by: float) -> float:
+    return min(by, nc.in_point or 0.0) if nc.media == "video" else by
+
+
+def _select(s: Shot, c: Candidate, how: str) -> None:
+    from .director_loop import sync_type
+    s.selected, s.judge_score = c.id, c.score
+    s.flags.append(how)
+    sync_type(s)
+
+
+def _own(shots: list[Shot], i: int) -> Optional[Candidate]:
+    """The shot's best real candidate that meets the floor and breaks no repeat ruling here."""
+    from .director_loop import _shippable, asset_key
+    s = shots[i]
+    pool = [c for c in s.candidates if c.id != s.selected and _shippable(c, s) and is_real(c)
+            and not repeat_break(shots, i, asset_key(c))]
+    return max(pool, key=lambda c: c.score or 0.0, default=None)
+
+
+def _borrowed(shots: list[Shot], i: int) -> Optional[Candidate]:
+    """A real candidate of another shot of the beat, judged for a brief that covered this shot's must_avoid
+    (no new judge call), not breaking the repeat ruling here; copied into the shot."""
+    from .director_loop import (BORROWED_FLAG, _avoids_covered, _beat_pool, _beat_siblings, add_candidates,
+                                asset_key)
+    s = shots[i]
+    pool = sorted(_beat_pool(s, _beat_siblings(shots, s)), key=lambda oc: oc[1].score or 0.0, reverse=True)
+    for donor, best in pool:
+        if not _avoids_covered(s, donor) or repeat_break(shots, i, asset_key(best)):
+            continue
+        added = add_candidates(s, [best.model_copy(deep=True, update={
+            "id": f"{s.id}_ruling_{len(s.candidates)}", "flags": sorted(set(best.flags) | {BORROWED_FLAG})})])
+        if added:
+            return added[0]
+    return None
+
+
+def fix(shots: list[Shot], i: int, rules: list[str], ctx: Any) -> str:
+    """Repair shots[i] for rules by the fallbacks in the module docstring. Returns what was done; shots[i] is
+    removed from the list when a neighbour now covers it."""
+    s = shots[i]
+    tag = ",".join(rules)
+    c = _own(shots, i) or _borrowed(shots, i)
+    if c is not None:
+        _select(s, c, f"ruling:{tag}:real")
+        return f"{s.id}: {tag}; shows {c.id}"
+    prev = shots[i - 1] if i > 0 else None
+    nxt = shots[i + 1] if i + 1 < len(shots) else None
+    pc, nc = _holder(prev, s), _holder(nxt, s)
+    plain = s.overlay is None
+    if plain and pc is not None and can_cover(pc, prev.start, s.end):
+        _merge(prev, s)
+        del shots[i]
+        return f"{s.id}: {tag}; {prev.id} holds over it"
+    if plain and nc is not None and can_cover(nc, s.start, nxt.end, earlier=_earlier(nc, nxt.start - s.start)):
+        _start_at(nxt, nc, s.start)
+        nxt.flags.append(f"started_early_over:{s.id}")
+        del shots[i]
+        return f"{s.id}: {tag}; {nxt.id} starts early over it"
+    if plain and split_between(s, prev, pc, nxt, nc):
+        del shots[i]
+        return f"{s.id}: {tag}; {prev.id} and {nxt.id} meet inside it"
+    if plain and rules == ["ai_over_4s"]:  # only too long: the still keeps its last seconds
+        cut = round(s.end - V.AI_HOLD_MAX_S, 3)
+        if pc is not None and can_cover(pc, prev.start, cut):
+            _end_at(prev, pc, cut)
+            s.start = cut
+            _retime(s)
+            s.flags.append("ruling:ai_over_4s:trimmed")
+            return f"{s.id}: {tag}; {prev.id} holds to {cut}"
+        cut = round(s.start + V.AI_HOLD_MAX_S, 3)
+        if nc is not None and can_cover(nc, cut, nxt.end, earlier=_earlier(nc, nxt.start - cut)):
+            _start_at(nxt, nc, cut)
+            s.end = cut
+            _retime(s)
+            s.flags.append("ruling:ai_over_4s:trimmed")
+            return f"{s.id}: {tag}; {nxt.id} starts at {cut}"
+    s.flags.append(f"{KEPT_FLAG}:{tag}")
+    ctx.log.warn("ruling broken, no real picture or neighbour can cover the shot, pick kept", shot=s.id, rules=rules)
+    return f"{s.id}: {tag}; nothing else can cover it, kept"
+
+
+def enforce_rulings(sl: ShotList, ctx: Any) -> list[str]:
+    """The AI still rulings, then the repeat ruling, on the selected classic shot list; notes per repair."""
+    notes: list[str] = []
+    for check in (ai_breaks, lambda shots, i: [r] if (r := repeat_break(shots, i)) else []):
+        i = 0
+        while i < len(sl.shots):
+            rules = check(sl.shots, i)
+            if not rules:
+                i += 1
+                continue
+            n = len(sl.shots)
+            notes.append(fix(sl.shots, i, rules, ctx))
+            if len(sl.shots) == n:
+                i += 1
+    for k, s in enumerate(sl.shots):
+        s.index = k
+    for n in notes:
+        ctx.log.info("ruling enforced", note=n)
+    return notes

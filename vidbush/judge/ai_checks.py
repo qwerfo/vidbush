@@ -21,8 +21,8 @@ QUESTIONS = {
     "subject": "Is the acting subject the one the narration names, doing that action?",
     "count": "Is the number of the main subjects right, as the narration and must show state? "
              "(yes when no count is stated)",
-    "setting": "Does the setting (terrain, vegetation, buildings, light, clothing, vehicles) fit the place and "
-               "period of the brief, with nothing that contradicts them?",
+    "setting": "Does the setting (terrain, vegetation, buildings, light, clothing, vehicles) fit the place, "
+               "season and period of the narration and brief, with nothing that contradicts them?",
     "one_image": "Is it one continuous photograph, with no split panels, collage, grid, diptych or inset frames?",
     "no_text": "Is it free of readable text, letters, numbers, logos and watermarks?",
     "no_named_face": "Is it free of a recognisable face presented as a named real person (the brief's people, "
