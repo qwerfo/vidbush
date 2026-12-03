@@ -206,8 +206,7 @@ def stage_packaging(ctx: StageContext) -> list[str]:
     outs = build_qa(shotlist, ctx)  # before the slow thumbnails, so qa_report always describes this final.mp4
     outs += package(shotlist, ctx)
     refresh_mock_used(ctx)  # titles and thumbnails ran after build_qa
-    from ..plan.live import is_clause
-    if is_clause(ctx.profile):  # the tile audit of this final.mp4, so its six numbers open qa_report.md
+    if ctx.seats.is_real("auditor"):  # every real run: the tile audit's six numbers open qa_report.md
         outs += audit_at_end(shotlist, ctx)
     minutes = ctx.load("narration", Narration).duration / 60.0
     ctx.tracker.finalize(minutes)

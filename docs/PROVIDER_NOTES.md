@@ -344,3 +344,11 @@ Video models (`POST /v2/media {type: video, model, prompt, operation, source_ima
   (queue plus download); two of five Creative Commons results were 480p at best and are rejected after download
   (the 0.0002 USD is spent: the service shows no formats beforehand); one file link was cut off mid download
   ("Response ended prematurely"), now fetched once more on the same paid job.
+
+## Production probe (2026-12-03, prod/main)
+
+- CloseRouter: HTTP 402 `insufficient_balance` on every call; `GET /models` still answers.
+- OpenRouter (`OPENROUTER_API_KEY`): HTTP 401 "API key expired" on `/key` and `/credits`.
+- Wellflow cheap key (`WELLFLOW_CHEAP`): HTTP 403 `model_not_in_channel (cheap)` for `claude-opus-5-5` too, so it no longer serves Anthropic models. Taken out of every seat chain.
+- Wellflow normal key (`WELLFLOW_API_KEY`): serves `claude-opus-5-5`, `claude-sonnet-5-5`, `gemini-3.8-flash`, `deepseek-v4.1-flash` and `grok-4.7`, streamed. `GET /v1/balance` returns `{balance_cents, total_input_tokens, total_output_tokens}` (whole cents); `GET /v1/usage` returned a per-call log with `cost_cents` once, then HTTP 500 "Failed to fetch usage" for the rest of the morning. Prices measured from the balance drop: Sonnet 5.5 with an image 0.00056 USD a call (an image adds only about 300 prompt tokens), Gemini 3.8 Flash with an image 0.0014 to 0.003 (reasoning tokens on every call), Grok 4.7 0.00083, Opus 5.5 and DeepSeek under a cent for 12 to 18 calls. Six concurrent calls are accepted; Gemini under that load took 12 to 243 s, Sonnet 12 to 21 s.
+- openlux: lists `claude-sonnet-5-5`, `claude-opus-5-5`, `grok-4.7`, `deepseek-v4.1-flash`, no `gemini-3.8-flash` (only `gemini-3.8-flash-tts`). Grok 4.7 replies carry `usage.cost_in_usd_ticks` (1e-10 USD): one short call cost 0.01 USD, mostly reasoning tokens.

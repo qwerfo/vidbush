@@ -820,3 +820,18 @@ One line each: the decision and why.
 - A video clip up to 15 percent shorter than its shot is slowed by the renderer instead of refused; 'Town, ST' resolves the US state.
 - Last resort before a shot stays empty: a clean real photograph or film from the whole film's described pool whose recorded place names the clause's place and whose recorded period is within 10 years of the clause's (or both present day), shown plain and never within a minute of its last showing; it compares the describe record with the director's setting (ruling C), never narration words.
 - The art layer (illustrations, painted maps, art clips) is off for clause-planner projects: the picker's ladder places every AI picture under Adam's rulings, and the art pass after it made a third AI picture in a row and waited 45 min on a video provider.
+
+## Production (main lane, branch prod/main, 2026-12-03)
+
+- Narration order is Elevate, then Algrow, then the direct ElevenLabs key: the subscriptions include ElevenLabs v4, and the direct key was 47 to 88 percent of each test run's cost. Elevate and Algrow return no word timings, so words come from alignment (faster-whisper).
+- CloseRouter answered 402 insufficient_balance at the start; it stays first in every chain, a 402 marks it down until the next 10 min probe, and this session also probes it every 30 min.
+- OpenRouter's key answered 401 "API key expired"; it is not in any chain.
+- The Wellflow cheap key answered 403 model_not_in_channel for claude-opus-5-5 and is out of every chain; the normal Wellflow key is second for every text and vision role, streamed.
+- Wellflow prices were measured from its /balance (whole cents) over 12 to 30 calls each, because its /usage log answered 500: Sonnet 5.5 with an image 0.00056 USD a call, Gemini 3.8 Flash with an image 0.0014 to 0.003, Grok 4.7 0.00083, Opus 5.5 and DeepSeek under 0.001.
+- Judge, vision and cheap_classifier run on Wellflow Sonnet 5.5 while CloseRouter is down (stand-in for Gemini 3.8 Flash): it was the cheapest per call and answered in 15 to 20 s against Gemini's 12 to 243 s; Wellflow Gemini is the backup.
+- openlux is not used for judge, vision or cheap_classifier: it lists no Gemini 3.8 Flash, and run 3's 1,400 judge and vision calls at its Sonnet price (about 0.0013 USD each) come to more than 1.50 USD. It stays last for the auditor (about 330 calls, about 0.20 USD).
+- The editor keeps its own model, Grok 4.7: Wellflow (0.00083 USD a call) before openlux (0.01 USD a call, its own cost field). No stand-in model was needed.
+- The direct Anthropic key is out of every chain: its list price (Sonnet 5.5 2/10, Opus 5.5 4/20 USD per million tokens) is more than 3 times Wellflow's measured price for the same models.
+- Wellflow max_concurrency is 6 (was 2): six concurrent vision calls all answered, and the judge's 6 workers were waiting on 2 slots.
+- Wellflow spend for this lane is capped at 4.50 USD of the shared 7.53; it is tracked by the balance drop from 753 cents at the start (conservative: the other lane's spend counts against it).
+- The art layer is off in documentary_default: run 3, the render Adam liked, had none, its painted stills and clips are AI pictures the classic planner does not hold to the AI still rules, and the video lane waited up to 47 min a pass.
