@@ -13,8 +13,12 @@ a guard test (6b37770) and the points below.
 - V2 lane: nothing to take for the fault itself. Push 81eeee1 (`git push origin v2/fix`), and take the guard
   test with `git fetch origin fable/code && git cherry-pick 6b37770`.
 - Production lane: the fault is in shared code and the classic judge is its largest victim. In the prod
-  worktree: `git cherry-pick 81eeee1`. That commit also edits `tests/test_seat_policy.py`, which prod changed
-  too, so expect a conflict there and keep prod's side of that file.
+  worktree, once 81eeee1 is pushed: `git cherry-pick -n 81eeee1`, then
+  `git checkout HEAD -- config/seats.yaml tests/test_seat_policy.py docs/DECISIONS.md`, then commit. The commit
+  carries the V2 lane's seat order and its tests as well as the fix; prod has its own seat order, and a dry
+  check showed `tests/test_seat_policy.py` conflicts. The fix itself (`providers/reply_cache.py`, `seats.py`,
+  `base.py`, `judge/pick_stage.py`, `tests/test_v2_replay.py`) applies cleanly to `prod/main`. This lane ran
+  only the dry check, not the cherry-pick or prod's suite after it.
 
 ### How it was checked
 
@@ -337,5 +341,6 @@ All on `origin/fable/code`. Each is one fault with its test and applies on its o
 `editor/ops.py`; its test imports helpers from `tests/test_v2_replay.py`, which the V2 lane also edited (no
 overlap in lines).
 
-Test suite: see the last line of this section for the run on the final code commit.
-SUITE_LINE
+Test suite on the final code commit e645d8f: 1935 passed, 17 skipped, 0 failed (27 min; log at
+`E:\coding projects\Vidbush\logs\fable_code_full_suite_final.log`). Two earlier runs under heavy machine load
+each had timing or file-lock failures in tests this lane did not touch; all passed when rerun alone.
