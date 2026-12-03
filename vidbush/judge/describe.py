@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from .. import prompt_set
 from ..models import Candidate, SourceKind
 
 VERSION = 1
@@ -33,7 +34,8 @@ WORKERS = 8
 QUALITY = ("burned_in_subtitles", "watermark", "stock_preview_mark", "channel_logo", "low_resolution",
            "presenter_to_camera", "screen_recording")
 # a record listing one of these is never picked (Adam: no subtitles, marks or logos on screen)
-BLOCKING = ("burned_in_subtitles", "watermark", "stock_preview_mark", "channel_logo")
+BLOCKING = ("burned_in_subtitles", "watermark", "stock_preview_mark", "channel_logo",
+            "overlaid_text")  # overlaid_text is only ever listed by a fable1 record (QUALITY_FABLE1)
 LOOKS = ("black_and_white", "colour_film", "modern_digital", "illustration", "document", "unknown")
 
 SYSTEM = (
@@ -70,6 +72,81 @@ RULES = [
 OUTPUT = {"shows": "", "people": {"count": 0, "doing": "", "facing_camera": False}, "place": "",
           "period": "", "look": "unknown", "text_in_frame": "", "quality": [],
           "usable": [{"from": 0.0, "to": 0.0, "note": ""}]}
+
+# ---------------------------------------------------------------- prompt set fable1 (docs/fable_prompts/describer.md)
+# SYSTEM is shared. The reply keeps the original shape; kind, people.face and people.head_at_edge are optional.
+QUALITY_FABLE1 = QUALITY + ("overlaid_text",)
+KINDS = ("real_scene", "map", "chart", "table", "document", "artwork", "screen")
+FACES = ("none", "small", "large")
+KIND_LOOK = {"map": "document", "chart": "document", "table": "document", "document": "document",
+             "artwork": "illustration"}
+
+USED_FOR_FABLE1 = (
+    "The editor never watches the asset. They read your record beside the records of many other assets and "
+    "choose between them, so write what would let someone with no eyes on it tell this asset from the others. "
+    "Code reads four fields directly: quality (an asset with a mark, logo, subtitles or overlaid text is "
+    "refused), look (pages and drawings are kept out of slots that need a plain photograph), period (compared "
+    "with the years the narration speaks of) and usable (where a clip may be cut). A missed fault ships a "
+    "faulty picture; an invented one loses a good picture. Report only what you see."
+)
+
+RULES_FABLE1 = [
+    "Length: the parser cuts longer text in mid sentence, so keep to the word limits given and put the most "
+    "identifying fact first. Say what is there. When something is absent leave the field empty instead of "
+    "saying so (not 'no people are visible', not 'no sign names the place').",
+    "kind: what fills the frame, one of " + ", ".join(KINDS) + ". real_scene is a photograph or film of the "
+    "real world. document is a page, letter, newspaper, card or form. artwork is a painting, drawing, cartoon "
+    "or computer render. A map or page photographed on a wall or desk is still a map or a document; a street "
+    "with a poster in it is a real_scene.",
+    "shows: one plain sentence, at most 40 words, the main subject first. For anything but a real_scene start "
+    "with what it is ('A map of ...', 'A bar chart of ...') and say 'part of' when the frame cuts it off, "
+    "because a graphic is only ever shown whole.",
+    "people: count is how many people are visible (0 when none, an estimate for a crowd). doing is what they "
+    "are doing, at most 20 words, empty when count is 0. facing_camera is true only when someone looks into the "
+    "lens. face is the size of the largest face: none (no face, or too small to recognise), small, or large "
+    "(the head takes a fifth of the frame height or more). head_at_edge is true when any head touches or is cut "
+    "by the edge of the frame. The last two warn the editor off a zoom or crop that would cut a face.",
+    "place: at most 30 words. Start with 'indoors' or 'outdoors' when the frames show which. Then the name of "
+    "the place, only when visible text or an unmistakable landmark gives it, with the words that give it; then "
+    "what the place looks like (landscape, buildings, weather). Example (invented): 'outdoors: Halden station, "
+    "named on the platform sign; a small brick station on a single track in flat farmland'. Example (invented): "
+    "'indoors: a mill floor with rows of looms under skylights'.",
+    "period: the time the picture shows, at most 20 words. Start with exactly one of: a decade or span of "
+    "decades in digits, as narrow as the visible evidence supports and no narrower ('1930s', '1900s to 1920s'; "
+    "never a century in words, which code cannot read); 'present day'; or 'undated' when neither the subject "
+    "nor the picture itself gives a clue. Then the season and day or night when the frames show them (snow "
+    "cover, bare or leafed trees, summer dress), because a picture fits a line by its situation. Then the clue "
+    "you dated it by. Example (invented): '1920s to 1930s, summer, daylight: open-top cars, cloche hats'. "
+    "Example (invented): 'present day, winter, night: LED street lights, recent cars'.",
+    "look: one of " + ", ".join(LOOKS) + ". black_and_white, colour_film (older colour stock) and "
+    "modern_digital are for a real_scene. Write document for a map, chart, table or document however it was "
+    "photographed, and illustration for artwork. unknown only when you cannot tell.",
+    "text_in_frame: the readable text, at most 60 words, most identifying first: headline, caption, names, "
+    "dates, sign wording; for a page its heading and first lines. The editor is shown only the start, and a "
+    "local text reader stores the full page of a still separately. Copy the wording as written, with a hyphen "
+    "in place of any long dash. Empty when there is none. Do not copy a watermark here; list it under quality.",
+    "quality: the problems you see, from this list only: " + ", ".join(QUALITY_FABLE1) + ". "
+    "burned_in_subtitles is dialogue or narration text burned into the picture. overlaid_text is any other "
+    "text that an editor or broadcaster laid over the picture itself: a title, a programme or episode name, a "
+    "caption bar, a name strap, a credit. Text that belongs to the scene or to the object (a sign, a banner, a "
+    "page, writing on an old print, an archive's strip outside the picture) is neither; when unsure leave the "
+    "label out and copy the text into text_in_frame. For a video list overlaid_text only when every frame "
+    "carries it; when only some do, keep those times out of usable instead. stock_preview_mark is a stock "
+    "agency's preview mark or tiled watermark. screen_recording is a computer or phone screen, a browser or an "
+    "app window. presenter_to_camera is someone talking to the camera. low_resolution means visibly soft, "
+    "blocky or pixelated at the size you see it; small type you cannot read is not a reason, because you see a "
+    "reduced copy and code knows the true size.",
+    "usable, for a video only: the time ranges an editor may cut from, in seconds of the clip, each with a "
+    "note of at most 15 words on what plays there. The frames are samples, not limits: when no frame shows a "
+    "fault, give one range from the clip start to the clip end, as the output shows. When a frame shows a "
+    "fault (overlaid text, a title card, a black frame, a quality problem) start or end the range halfway to "
+    "the nearest clean frame. When every frame shows it, give no range. Empty list for a still.",
+    "No em dash characters anywhere.",
+]
+
+OUTPUT_FABLE1 = {"kind": "", "shows": "",
+                 "people": {"count": 0, "doing": "", "facing_camera": False, "face": "none", "head_at_edge": False},
+                 "place": "", "period": "", "look": "unknown", "text_in_frame": "", "quality": [], "usable": []}
 
 _OCR_LOCK = threading.Lock()
 
@@ -203,7 +280,24 @@ def source_facts(c: Candidate) -> dict[str, Any]:
     return {k: v for k, v in f.items() if v not in ("", [], None)}
 
 
+def _prompt_fable1(c: Candidate, frames: list[tuple[float, str]]) -> str:
+    out = dict(OUTPUT_FABLE1)
+    if c.media == "video":
+        what = (f"A video clip that plays from {c.in_point:.1f} s to {c.out_point:.1f} s. The {len(frames)} images "
+                "are sample frames taken at " + ", ".join(f"{t:.1f} s" for t, _ in frames) + ", in order. The clip "
+                "plays on before, between and after them.")
+        # the whole clip is the default range: a model asked for ranges "from the frame times" gave back the
+        # first to the last frame, two thirds of every clip
+        out["usable"] = [{"from": round(c.in_point, 1), "to": round(c.out_point, 1), "note": ""}]
+    else:
+        what = "A still image (photograph, document page, map, chart, painting or graphic), reduced in size."
+    return json.dumps({"used_for": USED_FOR_FABLE1, "asset": what, "rules": RULES_FABLE1, "output": out},
+                      ensure_ascii=False)
+
+
 def _prompt(c: Candidate, frames: list[tuple[float, str]]) -> str:
+    if prompt_set.active() == "fable1":
+        return _prompt_fable1(c, frames)
     if c.media == "video":
         what = (f"A video clip from {c.in_point:.1f} s to {c.out_point:.1f} s. The {len(frames)} images are frames "
                 "at these times, in order: " + ", ".join(f"{t:.1f} s" for t, _ in frames) + ".")
@@ -219,7 +313,8 @@ def _clean(raw: Any, c: Candidate) -> dict[str, Any]:
         count = int(ppl.get("count") or 0)
     except (TypeError, ValueError):
         count = 0
-    q = [str(x).strip().lower() for x in (raw.get("quality") or []) if str(x).strip().lower() in QUALITY]
+    labels = prompt_set.choose(QUALITY, fable1=QUALITY_FABLE1)
+    q = [str(x).strip().lower() for x in (raw.get("quality") or []) if str(x).strip().lower() in labels]
     usable = []
     if c.media == "video":
         for u in raw.get("usable") or []:
@@ -231,13 +326,28 @@ def _clean(raw: Any, c: Candidate) -> dict[str, Any]:
             if b - a >= 0.5:
                 usable.append({"from": round(a, 2), "to": round(b, 2), "note": str(u.get("note", ""))[:120]})
     look = str(raw.get("look") or "unknown").strip().lower()
-    return {"shows": str(raw.get("shows") or "")[:300],
-            "people": {"count": count, "doing": str(ppl.get("doing") or "")[:160],
-                       "facing_camera": bool(ppl.get("facing_camera"))},
-            "place": str(raw.get("place") or "")[:200], "period": str(raw.get("period") or "")[:160],
-            "look": look if look in LOOKS else "unknown",
-            "text_in_frame": str(raw.get("text_in_frame") or "")[:1200], "quality": sorted(set(q)),
-            "usable": usable}
+    out = {"shows": str(raw.get("shows") or "")[:300],
+           "people": {"count": count, "doing": str(ppl.get("doing") or "")[:160],
+                      "facing_camera": bool(ppl.get("facing_camera"))},
+           "place": str(raw.get("place") or "")[:200], "period": str(raw.get("period") or "")[:160],
+           "look": look if look in LOOKS else "unknown",
+           "text_in_frame": str(raw.get("text_in_frame") or "")[:1200], "quality": sorted(set(q)),
+           "usable": usable}
+    if prompt_set.active() != "fable1":
+        return out
+    # optional fields the fable1 prompt asks for: a reply without them cleans to the record above
+    face = str(ppl.get("face") or "").strip().lower()
+    if face in FACES:
+        out["people"]["face"] = face
+    if isinstance(ppl.get("head_at_edge"), bool):
+        out["people"]["head_at_edge"] = ppl["head_at_edge"]
+    kind = str(raw.get("kind") or "").strip().lower()
+    if kind in KINDS:
+        out["kind"] = kind
+        # a map, chart, table or page is never a plain photograph, whatever medium the model named: the
+        # stand-in checks read look (plan.edit.STAND_IN_REFUSED_LOOKS)
+        out["look"] = KIND_LOOK.get(kind, out["look"])
+    return out
 
 
 def _role(seats) -> str:
@@ -252,7 +362,8 @@ def describe_one(seats, c: Candidate, root: Path) -> Optional[dict[str, Any]]:
     if not c.local_path or not Path(c.local_path).exists():
         return None
     key = record_key(c)
-    path = root / f"{key}.json"
+    # a prompt set keeps its records in its own subfolder (frames are shared); the original set stays in root
+    path = root / prompt_set.active() / f"{key}.json"
     vis: Optional[dict] = None
     if path.exists():
         try:

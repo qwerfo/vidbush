@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+from .. import prompt_set
 from ..models import Narration, Script
 from . import anchors as A
 from . import prompts as P
@@ -163,13 +164,18 @@ def validate(raw: Any, clauses: list[Clause], narration: Narration) -> tuple[lis
                 errors.append(f"{c0.id}: layout {t} has no elements.")
             words = _words_of(g, clauses, narration)
             last = -1
+            fable = prompt_set.active() == "fable1"
+            first_on: Optional[float] = None
             for k, e in enumerate(els):
                 text = str(e.get("text", "")).strip()
                 if not text:
                     errors.append(f"{c0.id} element {k}: text is empty.")
-                if len(text.split()) > 6 and not doc:  # a marked passage is page text, not typed text
+                # fable1: a route line ('<place> to <place> by <mode>') is read by code to draw the map, not
+                # typed text, and its required form cannot meet the word limit or the narration check
+                machine = fable and t == "route_map" and e.get("role") == "route"
+                if len(text.split()) > 6 and not doc and not machine:  # a marked passage is page text, not typed text
                     errors.append(f"{c0.id} element {k}: '{text}' is over 6 words.")
-                if not doc and types_narration(text, " ".join(w.text for w in words)):
+                if not doc and not machine and types_narration(text, " ".join(w.text for w in words)):
                     errors.append(f"{c0.id} element {k}: '{text}' types out the narration; on-screen text is "
                                   f"only a number with its unit, a name, a date or a short label.")
                 if not doc and _has_digit(text) and not _is_year(text) and not any(ch.isalpha() or ch in "%$" for ch in text):
@@ -194,6 +200,13 @@ def validate(raw: Any, clauses: list[Clause], narration: Narration) -> tuple[lis
                     errors.append(f"{c0.id} element {k}: '{text}' appears {c1.end - on:.1f} s before the cut, "
                                   f"under the {read:.1f} s needed to read it; anchor it earlier or hold longer.")
                 e["at"] = round(on, 3)
+                first_on = on if first_on is None else min(first_on, on)
+            # fable1: the 3 s rule is checked here, where the director can still fix it; without the check
+            # the layout passes and emit.keep_layouts_whole drops it later with no picture planned beneath
+            if fable and first_on is not None and c1.end - first_on < V.LAYOUT_MIN_S - 1e-6:
+                errors.append(f"{c0.id}: the {t} is on screen {c1.end - first_on:.1f} s from its first anchored "
+                              f"word to the cut, under the {V.LAYOUT_MIN_S:g} s a layout needs; anchor its first "
+                              f"element on earlier words, add a hold, or make the clause a picture.")
     return plans, errors
 
 
@@ -253,23 +266,38 @@ def repair(plans: list[dict], clauses: list[Clause], narration: Narration) -> li
     return out
 
 
+def merge_retry(previous: Any, new: Any, ids: list[str]) -> Any:
+    """fable1 retry reply holds only the changed clauses: every other clause keeps its previous plan. A reply
+    that writes every clause again merges to itself, so both reply forms are read."""
+    if not (isinstance(previous, dict) and isinstance(previous.get("clauses"), list)
+            and isinstance(new, dict) and isinstance(new.get("clauses"), list)):
+        return new
+    merged = {str(c["id"]): c for c in previous["clauses"] + new["clauses"] if isinstance(c, dict) and c.get("id")}
+    return {**previous, **new, "clauses": [merged[i] for i in ids if i in merged]}
+
+
 def direct_scene(seats, script: Script, scene, clauses: list[Clause], narration: Narration,
                  earlier: list[dict], heroes: int, timelines: list[str], log=None) -> dict:
-    user = P.director_user(script, scene, clauses, earlier, heroes, timelines)
+    user = P.director_user(script, scene, clauses, earlier, heroes, timelines, narration)
     prompt = user
     attempts: list[dict] = []
     plans: list[dict] = []
     raw: Any = None
     errors: list[str] = []
+    partial = False  # the retry sent asked for the changed clauses only
     for attempt in range(RETRIES + 1):
-        raw = seats.llm_json(SEAT, TASK, P.DIRECTOR_SYSTEM, prompt, STAGE)
+        new = seats.llm_json(SEAT, TASK, P.DIRECTOR_SYSTEM, prompt, STAGE)
+        raw = merge_retry(raw, new, [c.id for c in clauses]) if partial else new
         plans, errors = validate(raw, clauses, narration)
         attempts.append({"attempt": attempt, "errors": errors})
         if log:
             log(f"{scene.id} director attempt {attempt}: {len(errors)} problems")
         if not errors:
             break
-        prompt = P.director_retry(user, raw, errors)
+        # only a reply that parsed can be patched clause by clause
+        partial = (prompt_set.active() == "fable1" and isinstance(raw, dict)
+                   and isinstance(raw.get("clauses"), list))
+        prompt = (P.director_retry_fable1 if partial else P.director_retry)(user, raw, errors)
     if errors:
         plans = repair(plans, clauses, narration)
     purpose = str(raw.get("scene_purpose", "")) if isinstance(raw, dict) else ""
@@ -286,6 +314,26 @@ def earlier_summary(scene_plans: list[dict]) -> list[dict]:
     return out
 
 
+def earlier_summary_fable1(scene_plans: list[dict]) -> list[dict]:
+    """Only what a later scene can act on: layouts (not to draw twice, timelines to return to), hero moments
+    and named real things (callback candidates). Plain pictures are left out: listing every one of them was
+    half of the largest director request and no rule used them."""
+    out = []
+    for sp in scene_plans:
+        rows = []
+        for p in sp["clauses"]:
+            name = str((p.get("real_thing") or {}).get("name", ""))
+            hero = "hero" in p.get("grammar", [])
+            if not (p["treatment"] in V.LAYOUT_KINDS or hero or name):
+                continue
+            row = {"id": p["id"], "treatment": p["treatment"], "subject": name or p.get("subject", "")[:60]}
+            if hero:
+                row["hero"] = True
+            rows.append(row)
+        out.append({"scene": sp["scene"], "purpose": sp["scene_purpose"], "showed": rows})
+    return out
+
+
 def direct_all(seats, script: Script, clauses: list[Clause], narration: Narration, log=None,
                only: Optional[set[str]] = None) -> list[dict]:
     out: list[dict] = []
@@ -295,5 +343,6 @@ def direct_all(seats, script: Script, clauses: list[Clause], narration: Narratio
             continue
         heroes = sum("hero" in p.get("grammar", []) for sp in out for p in sp["clauses"])
         tls = sorted({(p.get("layout") or {}).get("timeline_id", "") for sp in out for p in sp["clauses"]} - {""})
-        out.append(direct_scene(seats, script, scene, cl, narration, earlier_summary(out), heroes, tls, log))
+        earlier = prompt_set.choose(earlier_summary, fable1=earlier_summary_fable1)(out)
+        out.append(direct_scene(seats, script, scene, cl, narration, earlier, heroes, tls, log))
     return out

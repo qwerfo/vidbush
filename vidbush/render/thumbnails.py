@@ -17,6 +17,7 @@ from typing import Any, Optional
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
+from .. import prompt_set
 from ..models import ShotList, SourceKind
 from ..providers.base import ProviderError
 from ..util import no_em_dash, run, slug
@@ -40,6 +41,23 @@ JUDGE_PROMPT = ("Score this frame as a YouTube thumbnail background for a video 
                 "no burned-in text, no logos or watermarks. Return the JSON object.")
 SYSTEM = ("You write YouTube thumbnail text. Two to four punchy words each, uppercase, accurate, no clickbait, "
           "no emojis, no em dashes. Reply with strict JSON only.")
+# prompt set fable1 (docs/fable_prompts/describer.md): the frame is scored for the film, not for its own shot
+JUDGE_PROMPT_FABLE1 = (
+    "You are choosing the background picture for the YouTube thumbnail of a documentary titled: {title}. Code "
+    "crops this frame to 16:9, may zoom to its most detailed area, and sets two to four large words over one "
+    "side or along the bottom. Score how well the frame serves that, 0 to 100. "
+    "80 to 100: one clear subject from this film's world, strong contrast and colour, and a calm area on one "
+    "side or along the bottom for the words. "
+    "50 to 79: a clear subject with one weakness (flat colour, busy all over, or the subject small). "
+    "20 to 49: no clear subject, or unreadable at small size. "
+    "0 to 19: text, a logo or a watermark already in the picture, a face cut by the frame edge, or a picture "
+    "from another subject altogether. "
+    "A whole face well inside the frame is a strength. The picture need not illustrate the title literally: "
+    "any strong picture from the film's world is right. Return the JSON object.")
+SYSTEM_FABLE1 = ("You write YouTube thumbnail text. Two to four punchy words each and at most 24 characters "
+                 "with spaces, because the text is set in huge capitals over the picture and a longer one is "
+                 "dropped as unreadable on a phone. Uppercase, accurate, no clickbait, no emojis, no em dashes. "
+                 "Reply with strict JSON only.")
 
 
 def make_thumbnails(shotlist: ShotList, titles: list[str], ctx: Any) -> list[Path]:
@@ -95,8 +113,9 @@ def best_frames(shotlist: ShotList, ctx: Any, k: int) -> list[Path]:
         if score is None:
             asked += 1
             try:
-                res = ctx.seats.vision_json("judge", "thumbnail_score", JUDGE_SYSTEM,
-                                            JUDGE_PROMPT.format(intent=shot.intent or "documentary"), [str(img)],
+                ask = prompt_set.choose(JUDGE_PROMPT, fable1=JUDGE_PROMPT_FABLE1).format(
+                    intent=shot.intent or "documentary", title=ctx.project.title or "a documentary")
+                res = ctx.seats.vision_json("judge", "thumbnail_score", JUDGE_SYSTEM, ask, [str(img)],
                                             stage="packaging", intent=shot.intent)
                 score = float(res.get("score", 0) or 0)
             except ProviderError as e:  # thumbnails are a by-product: an outage never fails the render
@@ -133,9 +152,22 @@ def _frame_for(shot: Any, c: Any, ctx: Any, grab_dir: Path) -> Optional[Path]:
     return None
 
 
+def _ai_background_prompt(concept: str) -> str:
+    if prompt_set.active() == "fable1":
+        # the AI still limits (ruling B): no named real person, no generated map or document; and the
+        # compositor (comp_centered) sets its words over the lower third
+        return (f"Cinematic, dramatic documentary still for a film titled: {concept}. One strong subject from "
+                "the film's world: a place, an object, weather, or anonymous figures seen from behind or far "
+                "off. If the title names a person, show their setting, not them. Bold lighting, rich colour, "
+                "high contrast. Keep the lower third calm and dark, because words are laid over it. Do not show "
+                "a recognisable real person, a close-up face, a map, a chart, a document or page, or any "
+                "lettering, text or logo.")
+    return (f"Cinematic, dramatic documentary still illustrating: {concept}. Strong subject, bold lighting, "
+            f"rich colour, high contrast, no text, no logos.")
+
+
 def _ai_background(concept: str, ctx: Any, out_dir: Path) -> Path:
-    prompt = (f"Cinematic, dramatic documentary still illustrating: {concept}. Strong subject, bold lighting, "
-              f"rich colour, high contrast, no text, no logos.")
+    prompt = _ai_background_prompt(concept)
     path, _mock = ctx.seats.image(prompt, ctx.work / "thumbs" / "ai_background.png", stage="packaging")
     return Path(path)
 
@@ -167,7 +199,7 @@ def thumbnail_texts(titles: list[str], ctx: Any) -> list[str]:
 
 def _system(ctx: Any) -> str:
     from .package import system_prompt
-    return system_prompt(SYSTEM, ctx)
+    return system_prompt(prompt_set.choose(SYSTEM, fable1=SYSTEM_FABLE1), ctx)
 
 
 def _short(text: str) -> str:
