@@ -299,15 +299,46 @@ def setting_match(s: Any, film: list, shots: list) -> Optional[Any]:
     names = place_names(place)
     if not names or not period:
         return None
+    for timeless_only in (False, True):  # the period's own pictures first, then the place unchanged by time
+        best = _setting_pick(s, film, shots, names, period, timeless_only, BLOCKING, STAND_IN_REFUSED_LOOKS)
+        if best is not None:
+            break
+    if best is None:
+        return None
+    cc = best.model_copy(deep=True)
+    cc.in_point, cc.out_point = in_point(best, "a", s.duration)
+    cc.flags = list(cc.flags) + ["alt:setting"]
+    return cc
+
+
+_NATURE = re.compile(r"\b(mountain|mountains|peak|peaks|ridge|glacier|ice ?field|valley|river|lake|coast|coastline|"
+                     r"shore|bay|inlet|fjord|sea|ocean|tundra|forest|spruce|sky|clouds|aurora|snowfield|range)\b")
+_MADE = re.compile(r"\b(car|cars|truck|road|street|highway|building|buildings|house|houses|town|city|village|"
+                   r"skyline|bridge|plane|aircraft|boat|ship|vessel|people|person|man|woman|sign|text|tower|"
+                   r"pipeline|dock|harbor|harbour|port)\b")
+
+
+def timeless(vis: dict) -> bool:
+    """Ruling C: a picture whose subject time does not change (landscape, mountain, coastline): nothing made by
+    people and nobody in it, by the describe record."""
+    shows = str(vis.get("shows") or "").lower()
+    people = (vis.get("people") or {}).get("count") or 0
+    return not people and bool(_NATURE.search(shows)) and not _MADE.search(shows)
+
+
+def _setting_pick(s: Any, film: list, shots: list, names: list, period: str, timeless_only: bool,
+                  blocking: tuple, refused_looks: tuple) -> Any:
     best = None
     for c, rec in film:
         vis = rec.get("visual") or {}
-        if (not _real(c) or vis.get("look") in STAND_IN_REFUSED_LOOKS + ("unknown",)
-                or set(vis.get("quality", [])) & (set(BLOCKING) | {"low_resolution", "presenter_to_camera",
+        if (not _real(c) or vis.get("look") in refused_looks + ("unknown",)
+                or set(vis.get("quality", [])) & (set(blocking) | {"low_resolution", "presenter_to_camera",
                                                                      "screen_recording"})):
             continue
         where = " ".join([vis.get("place", ""), vis.get("shows", ""), c.title or ""])
-        if not any(n.lower() in where.lower() for n in names) or not period_agrees(period, vis.get("period", "")):
+        if not any(n.lower() in where.lower() for n in names):
+            continue
+        if not (timeless(vis) if timeless_only else period_agrees(period, vis.get("period", ""))):
             continue
         if c.media == "video" and (c.out_point - c.in_point) * V.VIDEO_SLOW_MAX < s.duration - 0.05:
             continue
@@ -319,12 +350,7 @@ def setting_match(s: Any, film: list, shots: list) -> Optional[Any]:
             best = c
             if c.media == "video":
                 break
-    if best is None:
-        return None
-    cc = best.model_copy(deep=True)
-    cc.in_point, cc.out_point = in_point(best, "a", s.duration)
-    cc.flags = list(cc.flags) + ["alt:setting"]
-    return cc
+    return best
 
 
 def fill_empty_shots(sl: ShotList, *_: Any, film: Optional[list] = None, **__: Any) -> list[str]:

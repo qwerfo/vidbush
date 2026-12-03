@@ -302,3 +302,15 @@ def test_an_empty_shot_too_long_for_one_still_takes_two_pictures_of_its_setting(
     one.shots[0].flags.append("setting:Anchorage, Alaska|1958|summer")
     L.fill_empty_shots(one, film=film[:1])  # one picture never fills both halves
     assert len(one.shots) == 1 and "filled:nothing" in one.shots[0].flags
+
+
+def test_without_a_picture_of_the_period_the_place_unchanged_by_time_fills(tmp_path):
+    s = _shot(0, ShotType.footage)
+    s.flags.append("setting:Anchorage, Alaska|1958|summer")
+    film = [(_cand(tmp_path, "street"), _rec("Downtown Anchorage, Alaska", "2020s", look="modern_digital",
+                                            shows="Cars on a street in downtown Anchorage")),
+            (_cand(tmp_path, "peaks"), _rec("Chugach Mountains above Anchorage, Alaska", "Contemporary",
+                                           look="modern_digital", shows="Snowy mountain peaks under clouds"))]
+    sl = ShotList(project_id="p", duration=3.0, shots=[s])
+    L.fill_empty_shots(sl, film=film)
+    assert s.selected == "peaks" and "filled:setting" in s.flags  # ruling C: a landscape, never the modern street

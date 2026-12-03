@@ -124,7 +124,8 @@ providers:
                    key_env: CLOSEROUTER_API_KEY, options: {stream: true, max_concurrency: 8}}
   # openlux: OpenAI compatible relay; GET /models lists ids (claude-sonnet-5-5, claude-opus-5-5) without prices.
   openlux:        {type: openai_compat, base_url_env: OPENLUX_BASE_URL, base_url: "https://api.openlux.ai/v1",
-                   key_env: OPENLUX_API_KEY, options: {stream: true, max_concurrency: 4}}
+                   key_env: OPENLUX_API_KEY, options: {stream: true, max_concurrency: 4, max_tokens: 32000}}
+  # max_tokens: without one openlux caps a reply near 1,000 tokens (a director reply cut twice, 2026-12-04)
   # Adam's own Anthropic key, native Messages API (vidbush/providers/llm_anthropic.py). Never base_url_env
   # ANTHROPIC_BASE_URL: the process env of a Claude Code session sets it, and process env wins.
   anthropic_direct: {type: anthropic, base_url_env: ANTHROPIC_DIRECT_BASE_URL, base_url: "https://api.anthropic.com",
