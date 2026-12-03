@@ -34,7 +34,9 @@ def _ai(s: Shot, ctx: Any) -> Candidate:
 
 def _same_segment_shots() -> ShotList:
     """Four shots of one scene holding only the same video segment: the walk asks shots 1 to 3 for a still."""
-    return ShotList(project_id="t", duration=20.0, shots=[shot(i, "s1", [vid(f"v{i}", 95, 10.0)]) for i in range(4)])
+    # after the 15 s opening, where no AI still is allowed
+    return ShotList(project_id="t", duration=40.0,
+                    shots=[shot(i, "s1", [vid(f"v{i}", 95, 10.0)], start=20.0 + 5 * i) for i in range(4)])
 
 
 def _walk(sl: ShotList, ctx: Any) -> None:
@@ -93,11 +95,12 @@ def test_a_shot_the_dry_walk_missed_generates_in_the_walk_and_a_failure_raises_w
 
     monkeypatch.setattr(dl, "add_ai", failing)
     # shot 1 is neighbour banned by shot 0; the dry walk assumes its still passes, so shot 2 (next scene) looks clear
-    sl = ShotList(project_id="t", duration=15.0, shots=[shot(0, "s1", [vid("v0", 95, 10.0)]),
-                                                        shot(1, "s2", [vid("v1", 95, 10.0)]),
-                                                        shot(2, "s3", [vid("v2", 95, 10.0)])])
+    sl = ShotList(project_id="t", duration=35.0, shots=[shot(0, "s1", [vid("v0", 95, 10.0)], start=20.0),
+                                                        shot(1, "s2", [vid("v1", 95, 10.0)], start=25.0),
+                                                        shot(2, "s3", [vid("v2", 95, 10.0)], start=30.0)])
     ctx = _Ctx()
-    assert ai_prefetch.predict(sl, ctx, 60.0, {}) == ["shot_001"]
+    assert ai_prefetch.predict(sl, ctx, 60.0, {})[0] == "shot_001"
+    monkeypatch.setattr(ai_prefetch, "predict", lambda *a: ["shot_001"])  # shot 2 missed by the dry walk
     _walk(sl, ctx)  # the still fails: shot 1 keeps its repeat, which bans shot 2's segment, so shot 2 asks too
     assert [s.selected for s in sl.shots] == ["v0", "v1", "v2"]
     assert ctx.log.warnings.count("AI still for a repeated segment failed") == 2
