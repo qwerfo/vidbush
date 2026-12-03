@@ -294,7 +294,9 @@ class RouteMap(LayoutComp):
             name, qual = split_place(e.text)
             if not name:
                 continue
-            hit = first.get(e.text) or resolve(name, qual, near)
+            # each place near the map's other places: alone, Dover is Dover, Delaware (a Dunkirk map, 4 Dec)
+            others = [(h.lat, h.lon) for k, h in first.items() if k != e.text and h is not None]
+            hit = (resolve(name, qual, others) if others else None) or first.get(e.text) or resolve(name, qual, near)
             if hit is None:
                 job.missing.append(f"place '{e.text}' did not resolve (unknown or two homonyms on this map)")
                 continue
