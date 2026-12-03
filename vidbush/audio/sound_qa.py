@@ -143,8 +143,8 @@ def measure_mix(work_dir: Path, plan: dict[str, Any], speech: list[tuple[float, 
     bed_cuts = cuts(mus) + [{**c, "bus": "ambience"} for c in cuts(amb)]
     ramps = {"music_level": shortest_ramp(plan["music_level_points"]),
              "quiet": shortest_ramp(plan["music_quiet_points"]),
-             "music_crossfade": min([c["xfade_s"] for c in plan["changes"] if c["kind"] == "crossfade"] or [0.0]),
-             "ambience_ease": min([e for r in plan["ambience"] for e in (r["ease_in_s"], r["ease_out_s"]) if e > 0] or [0.0])}
+             "music_crossfade": min([c["xfade_s"] for c in plan["changes"] if c["kind"] == "crossfade"] or [None]),
+             "ambience_ease": min([e for r in plan["ambience"] for e in (r["ease_in_s"], r["ease_out_s"]) if e > 0] or [None])}  # None: nothing ramps, so nothing ramps fast
     loud = plan["loudness"]
     faults: list[str] = []
     for t, length in gap_list:
