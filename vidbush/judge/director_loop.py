@@ -30,7 +30,8 @@ from typing import Any, Optional, Sequence
 from ..providers.base import ProviderError
 from ..models import OVERLAY_TYPES, Candidate, Script, Shot, ShotList, ShotType, SourceKind
 from ..visuals.ai_images import needs_readable_text
-from .judge import (AI_PHOTO, DESIGNED, GRAPHIC, JUDGE_MOCK_FLAG, JUDGE_WORKERS, candidate_branding, is_real,
+from . import ai_prefetch
+from .judge import (AI_PHOTO, DESIGNED, GRAPHIC, JUDGE_MOCK_FLAG, candidate_branding, is_real,
                     picture_kind, score_many, source_value)
 from .prefilter import apply_prefilter
 
@@ -90,7 +91,8 @@ def judge_and_select(shotlist: ShotList, ctx: Any) -> ShotList:
     with ThreadPoolExecutor(max_workers=RESOLVE_WORKERS) as pool:
         notes = dict(zip([s.id for s in failing], pool.map(
             lambda s: _resolve(s, ctx, threshold, _beat_siblings(shotlist.shots, s)), failing)))
-    _select_all(shotlist, ctx, threshold, notes)
+    with ai_prefetch.prefetching(shotlist, ctx, threshold, notes):  # stills the walk will ask for, made ahead
+        _select_all(shotlist, ctx, threshold, notes)
     for s in active:
         if s.type == ShotType.ai_video:
             _finish_ai_video(s, ctx)
@@ -102,7 +104,7 @@ def judge_and_select(shotlist: ShotList, ctx: Any) -> ShotList:
 
 # ---------------------------------------------------------------- helpers: scoring state
 
-def _prefilter_and_score(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: int = JUDGE_WORKERS) -> None:
+def _prefilter_and_score(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: Optional[int] = None) -> None:
     """Local pre-filter first (hard rejects get score 0), then the vision judge on what is still unscored."""
     apply_prefilter([c for _, c in pairs], ctx.settings, ctx.log)
     score_many([(s, c) for s, c in pairs if c.score is None], ctx, workers=workers)
@@ -565,7 +567,7 @@ def _try_ai(shot: Shot, ctx: Any) -> bool:
     if _ai_tried(shot) or needs_readable_text(shot):
         return False
     try:
-        if add_ai(shot, ctx) is None:
+        if ai_prefetch.take(shot, ctx) is None:  # add_ai, or its result generated ahead of the walk
             return False  # no take could be judged: the least bad judged candidate stays the fallback
     except Exception as e:  # noqa: BLE001  generation failure falls back to the least penalised repeat
         ctx.log.warn("AI still for a repeated segment failed", shot=shot.id, error=str(e)[:300])
