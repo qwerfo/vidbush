@@ -122,6 +122,7 @@ def test_branding_the_brief_asks_for_is_subject():
 
 
 def test_branded_or_low_real_never_ships_ai_takes_the_slot(ctx, monkeypatch, registry):
+    monkeypatch.setattr("vidbush.plan.vocab.AI_OPENING_S", 0.0)  # shots at 0 to 2 s; the opening rule: test_classic_rulings
     branded = shot(0, ShotType.footage, [cand("shot_000", 1, 1, media="video")])
     low = shot(1, ShotType.image, [cand("shot_001", 1, 2)])
     monkeypatch.setattr(ctx.seats, "vision_json", vision(
@@ -164,6 +165,7 @@ def test_borrow_never_takes_a_later_siblings_best_and_skips_assets_already_held(
 
 def test_borrow_is_rejudged_when_the_donor_brief_missed_a_must_avoid_and_refused_falls_to_ai(
         ctx, monkeypatch, registry):
+    monkeypatch.setattr("vidbush.plan.vocab.AI_OPENING_S", 0.0)  # shots at 0 to 2 s; the opening rule: test_classic_rulings
     needy = shot(0, ShotType.image, [cand("shot_000", 1, 4)], must_avoid=["people"])
     donor = shot(1, ShotType.image, [cand("shot_001", 1, 1), cand("shot_001", 2, 3)])
     base = fake_vision({"sample_image_01.jpg": 90, "sample_image_03.jpg": 70, "sample_image_04.jpg": 20})
@@ -225,6 +227,7 @@ def test_sync_type_per_pick_kind(monkeypatch):
 
 
 def test_ensure_usable_and_segment_repeat_ai_paths_set_ai_type(ctx, monkeypatch, registry):
+    monkeypatch.setattr("vidbush.plan.vocab.AI_OPENING_S", 0.0)  # shots at 0 to 2 s; the opening rule: test_classic_rulings
     empty = shot(0, ShotType.footage)
     clip = cand("shot_001", 1, 1, media="video", url="https://x/v", in_point=0.0, out_point=4.0)
     first = shot(1, ShotType.footage, [clip])
@@ -414,7 +417,7 @@ def test_the_fallback_never_ships_an_unjudged_candidate_while_a_judged_one_exist
              candidates=[b, a])
 
     class Usage(DL._Usage):
-        def banned(self, c, scene_id):
+        def banned(self, c, scene_id, shot=None):
             return c.id == "a"
     pick = DL._choose(s, Usage(), 70.0, _sel_ctx())[0]
     assert pick.id == "a"

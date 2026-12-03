@@ -98,6 +98,7 @@ def test_rejected_candidate_never_selected_while_alternative_passes(ctx, monkeyp
 
 
 def test_requery_then_ai_conversion_keeps_overlay(ctx, monkeypatch, registry):
+    monkeypatch.setattr("vidbush.plan.vocab.AI_OPENING_S", 0.0)  # shots at 0 to 2 s; the opening rule: test_classic_rulings
     overlay = MotionSpec(kind=MotionKind.lower_third, duration=1.0, background="transparent",
                          payload={"title": "Culebra Cut"})
     s = shot(0, ShotType.image_overlay, [cand("shot_000", 1, 1)], overlay=overlay)

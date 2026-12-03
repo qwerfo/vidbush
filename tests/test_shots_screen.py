@@ -237,9 +237,9 @@ def test_one_label_per_name_per_minute() -> None:
 def test_on_screen_text_stays_at_least_read_min() -> None:
     words = _words("and then Nome")  # Nome at 1.0 s
     spec = b.lower_third_spec("Nome")
-    assert I.READ_MIN_S == 2.5
-    assert I.overlay_start(spec, words, 0.0, 3.6) is None  # 2.4 s left after it appears
-    assert I.overlay_start(spec, words, 0.0, 3.8) == pytest.approx(1.2)
+    assert I.READ_MIN_S == 3.0  # Adam: every graphic complete for at least 3 s
+    assert I.overlay_start(spec, words, 0.0, 4.1) is None  # 2.9 s left after it appears
+    assert I.overlay_start(spec, words, 0.0, 4.3) == pytest.approx(1.2)
 
 
 def test_a_number_needs_a_label_and_is_never_part_of_a_name() -> None:

@@ -54,6 +54,7 @@ SHOT_FLAGS = {"mock", "low_res", "small_archival", "nc_nd", "anachronism", "no_m
               "standard_youtube_licence", NEEDS_MOTION_FLAG, BELOW_FLOOR_FLAG, BORROWED_FLAG, DESIGNED_FLAG,
               UNJUDGED_FLAG}
 MAX_QUERIES = 6
+NAMED_PERSON_REJECT = "ai ruling: the moment is about a named real person"
 
 REQUERY_SYSTEM = (
     "You are the director of a long-form documentary. Stock and archive searches for one shot found nothing "
@@ -94,6 +95,8 @@ def judge_and_select(shotlist: ShotList, ctx: Any) -> ShotList:
     for s in active:
         if s.type == ShotType.ai_video:
             _finish_ai_video(s, ctx)
+    from .classic_rulings import enforce_rulings
+    enforce_rulings(shotlist, ctx)  # Adam's AI and repeat rulings, the final check before render
     ok = sum(1 for s in active if (s.judge_score or 0) >= threshold)
     ctx.log.info("judge done", shots=len(active), passed=ok, reworked=len(failing),
                  no_match=sum(1 for s in active if "no_match_accepted" in s.flags))
@@ -175,6 +178,9 @@ def add_ai(shot: Shot, ctx: Any, prompt: Optional[str] = None) -> Optional[Candi
         _prefilter_and_score([(shot, cand)], ctx, workers=1)
         from .ai_checks import check_still; check_still(shot, cand, ctx)  # noqa: E702 fixed-question still check
         takes.append(cand)
+        if (cand.brief or {}).get("people"):  # Adam: never an AI still of a named real person
+            cand.reject_reason = "; ".join(x for x in (cand.reject_reason, NAMED_PERSON_REJECT) if x)
+            break
         if _ok(cand, shot, threshold) or JUDGE_MOCK_FLAG in cand.flags:
             break
         problem = "; ".join(x for x in (cand.reject_reason, cand.judge_reason) if x)[:300] or "judged below threshold"
@@ -187,6 +193,12 @@ def add_ai(shot: Shot, ctx: Any, prompt: Optional[str] = None) -> Optional[Candi
 
 
 # ---------------------------------------------------------------- attempts 2 and 3+
+
+def in_opening(shot: Shot) -> bool:
+    """Adam: no AI still in the first AI_OPENING_S seconds."""
+    from ..plan.vocab import AI_OPENING_S
+    return shot.start < AI_OPENING_S - 1e-6
+
 
 def _resolve(shot: Shot, ctx: Any, threshold: float, siblings: Sequence[Shot] = ()) -> list[str]:
     """Run further attempts on a failing shot. Returns notes for judge_notes.
@@ -210,6 +222,9 @@ def _resolve(shot: Shot, ctx: Any, threshold: float, siblings: Sequence[Shot] = 
                 break
             if not any(_shippable(c, shot) for c in shot.candidates) and _beat_real(shot, siblings):
                 notes.append("a real candidate of the same beat will be borrowed, no AI still")
+                break
+            if in_opening(shot):
+                notes.append("no AI still in the opening seconds, kept the best sourced candidate")
                 break
             if shot.type not in AI_TYPES:
                 if needs_readable_text(shot):
@@ -344,6 +359,7 @@ class _Pick:
     index: int
     scene_id: str
     cand: Candidate
+    end: float = -1.0  # shot end; -1 when unknown (the start then stands for it)
 
 
 SEGMENT_REPEAT_FLAG = "segment_repeat"  # no allowed option was left, a banned segment was kept
@@ -411,14 +427,37 @@ class _Usage:
                 p += CROSS_SCENE_SEGMENT_PENALTY  # stills may repeat with a new framing; a video needs a new segment
         return p
 
-    def banned(self, c: Candidate, scene_id: str) -> bool:
-        """Same segment as a neighbouring shot, or as any other shot of this scene."""
+    def banned(self, c: Candidate, scene_id: str, shot: Optional[Shot] = None) -> bool:
+        """Same segment as a neighbouring shot, or as any other shot of this scene; with shot, also an asset
+        that would break the repeat ruling there (repeats)."""
         if any(same_segment(c, p.cand) for p in self.neighbours()):
+            return True
+        if shot is not None and self.repeats(c, shot):
             return True
         return any(p.scene_id == scene_id and same_segment(c, p.cand) for p in self._all())
 
-    def add(self, c: Candidate, at: float, scene_id: str = "", index: int = -1) -> None:
-        self.picks.append(_Pick(at, index, scene_id, c))
+    def repeats(self, c: Candidate, shot: Shot) -> bool:
+        """Adam: one asset serves at most REPEAT_RUN_MAX consecutive shots and is never shown again within
+        REPEAT_GAP_S. True when c at shot would break it against the picks before (and fixed shots after)."""
+        from ..plan.vocab import REPEAT_GAP_S, REPEAT_RUN_MAX
+        key, run, idx = asset_key(c), set(), shot.index
+        for p in reversed(self.picks):
+            if p.index != idx - 1 or asset_key(p.cand) != key:
+                break
+            run.add(p.index)
+            idx -= 1
+        if len(run) + 1 > REPEAT_RUN_MAX:
+            return True
+        for p in self._all():
+            if asset_key(p.cand) != key or p.index in run:
+                continue
+            gap = shot.start - (p.end if p.end >= 0 else p.at) if p.at <= shot.start else p.at - shot.end
+            if gap < REPEAT_GAP_S:
+                return True
+        return False
+
+    def add(self, c: Candidate, at: float, scene_id: str = "", index: int = -1, end: float = -1.0) -> None:
+        self.picks.append(_Pick(at, index, scene_id, c, end))
 
 
 def _context_usage(context: ShotList, shot: Shot) -> _Usage:
@@ -430,7 +469,8 @@ def _context_usage(context: ShotList, shot: Shot) -> _Usage:
             continue
         c = other.selected_candidate() if other.type != ShotType.motion_graphic else None
         if c is not None:
-            (usage.picks if before else usage.ahead).append(_Pick(other.start, other.index, other.scene_id, c))
+            (usage.picks if before else usage.ahead).append(_Pick(other.start, other.index, other.scene_id, c,
+                                                                  other.end))
     return usage
 
 
@@ -447,7 +487,7 @@ def _select_all(shotlist: ShotList, ctx: Any, threshold: float, notes: dict[str,
         _ensure_usable(shot, ctx)
         pick, accepted, repeat, below = _choose(shot, usage, threshold, ctx, _beat_siblings(shotlist.shots, shot))
         _apply(shot, pick, accepted, notes.get(shot.id, []), repeat, below)
-        usage.add(pick, shot.start, shot.scene_id, shot.index)
+        usage.add(pick, shot.start, shot.scene_id, shot.index, shot.end)
 
 
 def enforce_segment_rule(context: ShotList, shot: Shot, ctx: Any) -> bool:
@@ -458,7 +498,7 @@ def enforce_segment_rule(context: ShotList, shot: Shot, ctx: Any) -> bool:
     """
     pick = shot.selected_candidate()
     usage = _context_usage(context, shot)
-    if pick is None or pick.source == SourceKind.upload or not usage.banned(pick, shot.scene_id):
+    if pick is None or pick.source == SourceKind.upload or not usage.banned(pick, shot.scene_id, shot):
         return False
     _ensure_usable(shot, ctx)
     new, accepted, repeat, below = _choose(shot, usage, float(ctx.settings.judge.threshold), ctx,
@@ -502,7 +542,7 @@ def _shippable(c: Candidate, shot: Shot) -> bool:
 
 
 def _allowed_usable(shot: Shot, usage: _Usage) -> list[Candidate]:
-    return [c for c in _ranked(shot) if _shippable(c, shot) and not usage.banned(c, shot.scene_id)]
+    return [c for c in _ranked(shot) if _shippable(c, shot) and not usage.banned(c, shot.scene_id, shot)]
 
 
 def _beat_pool(shot: Shot, siblings: Sequence[Shot]) -> list[tuple[Shot, Candidate]]:
@@ -534,7 +574,7 @@ def _borrow(shot: Shot, usage: _Usage, siblings: Sequence[Shot], ctx: Any) -> li
     shown in the last minute, copied into shot, best first. Its score carries over when the donor's brief
     covered this shot's must_avoid; otherwise the copy is judged for this shot (one vision call, cheaper than
     a generated still) and must reach the floor."""
-    pool = [(o, c) for o, c in _beat_pool(shot, siblings) if not usage.banned(c, shot.scene_id)
+    pool = [(o, c) for o, c in _beat_pool(shot, siblings) if not usage.banned(c, shot.scene_id, shot)
             and usage.penalty(c, shot.start) < DIVERSITY_GAP + RECENT_PENALTY]  # not shown in the last minute
     pool.sort(key=lambda oc: (oc[1].score or 0.0) - usage.penalty(oc[1], shot.start), reverse=True)
     for donor, best in pool[:BORROW_TRIES]:
@@ -562,7 +602,7 @@ def _borrow(shot: Shot, usage: _Usage, siblings: Sequence[Shot], ctx: Any) -> li
 
 def _try_ai(shot: Shot, ctx: Any) -> bool:
     """Generate an AI still (never a segment) unless one was already tried. True when one was added."""
-    if _ai_tried(shot) or needs_readable_text(shot):
+    if _ai_tried(shot) or needs_readable_text(shot) or in_opening(shot):
         return False
     try:
         if add_ai(shot, ctx) is None:
@@ -594,7 +634,7 @@ def _diverse(pool: list[Candidate], usage: _Usage, shot: Shot, ctx: Any = None) 
     def net(c: Candidate) -> float:
         return (c.score or 0.0) - usage.penalty(c, shot.start)
 
-    allowed = [c for c in pool if not usage.banned(c, shot.scene_id)]
+    allowed = [c for c in pool if not usage.banned(c, shot.scene_id, shot)]
     if allowed:
         return max(allowed, key=net)
     near = [p.cand for p in usage.neighbours()]

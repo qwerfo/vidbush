@@ -1,0 +1,195 @@
+"""Adam's on-screen rulings on the classic planner path: the final check of the selected shot list
+(judge/classic_rulings.py), the judge-side rules in director_loop, the prompts and the video cover crop."""
+from __future__ import annotations
+
+from typing import Any, Optional
+
+from test_judge_director import cand, ctx, img  # noqa: F401  fixtures
+from vidbush.judge import ai_checks
+from vidbush.judge import classic_rulings as R
+from vidbush.judge import director_loop as dl
+from vidbush.judge import judge as J
+from vidbush.models import Candidate, Shot, ShotList, ShotType, SourceKind
+from vidbush.render import ffmpeg_cmds as fc
+from vidbush.render import segment
+from vidbush.shots import ideas as I
+from vidbush.shots import seat
+
+
+class _Log:
+    def __init__(self) -> None:
+        self.warnings: list[str] = []
+
+    def info(self, msg: str, **kw: Any) -> None:
+        pass
+
+    def warn(self, msg: str, **kw: Any) -> None:
+        self.warnings.append(msg)
+
+
+class _Ctx:
+    def __init__(self) -> None:
+        self.log = _Log()
+
+
+def real(sid: str, n: int, image: int, score: float = 80.0, **kw: Any) -> Candidate:
+    return cand(sid, n, image, score=score, judge_reason="fits", **kw)
+
+
+def ai(sid: str, n: int, image: int, score: float = 85.0, **kw: Any) -> Candidate:
+    return cand(sid, n, image, id=f"{sid}_ai_image_{n}", source=SourceKind.ai_image, licence="AI generated",
+                score=score, **kw)
+
+
+def shot(i: int, start: float, dur: float, cands: list[Candidate], typ: ShotType = ShotType.image,
+         scene: str = "s1", beat: str = "b1") -> Shot:
+    s = Shot(id=f"shot_{i:03d}", index=i, beat_id=beat, scene_id=scene, start=start, end=start + dur,
+             duration=dur, type=typ, intent="A harbour at dawn", candidates=cands)
+    s.selected = cands[0].id
+    dl.sync_type(s)
+    return s
+
+
+def run(shots: list[Shot]) -> tuple[list[Shot], _Ctx, list[str]]:
+    c = _Ctx()
+    sl = ShotList(project_id="t", duration=shots[-1].end, shots=shots)
+    notes = R.enforce_rulings(sl, c)
+    return sl.shots, c, notes
+
+
+# ---------------------------------------------------------------- AI stills (ruling c)
+
+def test_ai_still_in_the_opening_takes_the_shots_own_real_picture():
+    s = shot(0, 0.0, 3.0, [ai("shot_000", 1, 1), real("shot_000", 2, 2, score=60.0)])
+    out, _, _ = run([s])
+    assert out[0].selected == "shot_000_local_2" and out[0].type == ShotType.image
+    assert "ruling:ai_opening:real" in out[0].flags
+
+
+def test_a_third_ai_still_in_a_row_is_covered_by_the_next_real_picture_started_early():
+    shots = [shot(0, 30.0, 3.0, [ai("shot_000", 1, 1)]), shot(1, 33.0, 3.0, [ai("shot_001", 1, 2)]),
+             shot(2, 36.0, 3.0, [ai("shot_002", 1, 3)]), shot(3, 39.0, 3.0, [real("shot_003", 1, 4)])]
+    out, _, _ = run(shots)
+    assert [s.id for s in out] == ["shot_000", "shot_001", "shot_003"]
+    assert out[2].start == 36.0 and out[2].duration == 6.0 and "started_early_over:shot_002" in out[2].flags
+    assert [s.index for s in out] == [0, 1, 2]
+
+
+def test_an_ai_still_over_4_s_keeps_its_last_4_s_while_the_previous_picture_holds():
+    prev = shot(0, 20.0, 3.0, [real("shot_000", 1, 1)])
+    long_ai = shot(1, 23.0, 8.0, [ai("shot_001", 1, 2)])
+    nxt = shot(2, 31.0, 3.0, [real("shot_002", 1, 3)], scene="s2")  # another scene never holds over
+    out, _, _ = run([prev, long_ai, nxt])
+    assert out[0].end == 27.0 and out[0].duration == 7.0
+    assert out[1].start == 27.0 and out[1].duration == 4.0 and "ruling:ai_over_4s:trimmed" in out[1].flags
+
+
+def test_an_ai_still_of_a_named_real_person_is_replaced_by_the_previous_picture_held():
+    prev = shot(0, 40.0, 3.0, [real("shot_000", 1, 1)])
+    person = shot(1, 43.0, 3.0, [ai("shot_001", 1, 2, brief={"people": ["Leonhard Seppala"]})])
+    out, _, notes = run([prev, person])
+    assert len(out) == 1 and out[0].end == 46.0 and "held_over:shot_001" in out[0].flags
+    assert "ai_named_person" in notes[0]
+
+
+def test_a_document_subject_never_keeps_an_ai_still():
+    s = shot(0, 40.0, 3.0, [ai("shot_000", 1, 1), real("shot_000", 2, 2, score=55.0)])
+    s.intent = "The front page headline of the Nome Nugget newspaper"
+    out, _, _ = run([s])
+    assert out[0].selected == "shot_000_local_2"
+
+
+def test_a_ruling_with_nothing_to_cover_the_shot_keeps_the_pick_flagged_never_blank():
+    s = shot(0, 0.0, 3.0, [ai("shot_000", 1, 1)])
+    out, c, _ = run([s])
+    assert out[0].selected == "shot_000_ai_image_1" and "ruling_kept:ai_opening" in out[0].flags
+    assert c.log.warnings
+
+
+def test_ai_still_named_person_is_refused_at_generation_and_not_retried(ctx, monkeypatch):
+    from vidbush.visuals import ai_images
+    takes: list[int] = []
+
+    def gen(shot: Shot, c: Any, prompt: Optional[str] = None, problem: str = "") -> Candidate:
+        takes.append(1)
+        return ai(shot.id, len(takes), 1, score=None, brief={"people": ["Leonhard Seppala"]})
+
+    monkeypatch.setattr(ai_images, "generate_ai_candidate", gen)
+    monkeypatch.setattr(dl, "_prefilter_and_score", lambda pairs, c, workers=1: [
+        setattr(x, "score", 90.0) for _, x in pairs])
+    monkeypatch.setattr(ai_checks, "check_still", lambda s, x, c: {})
+    s = shot(0, 40.0, 3.0, [real("shot_000", 1, 2)])
+    got = dl.add_ai(s, ctx)
+    assert takes == [1] and dl.NAMED_PERSON_REJECT in (got.reject_reason or "")
+    assert not dl._shippable(got, s)
+
+
+def test_no_ai_still_is_generated_in_the_opening(monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(dl, "add_ai", lambda s, c: calls.append(s.id))
+    early = shot(0, 5.0, 3.0, [real("shot_000", 1, 1, score=20.0)])
+    later = shot(1, 20.0, 3.0, [real("shot_001", 1, 2, score=20.0)])
+    assert dl._try_ai(early, _Ctx()) is False and calls == []
+    dl._try_ai(later, _Ctx())
+    assert calls == ["shot_001"]
+
+
+# ---------------------------------------------------------------- repeats (ruling e)
+
+def test_a_third_consecutive_shot_of_one_asset_is_held_over_by_the_second():
+    shots = [shot(i, 50.0 + 3 * i, 3.0, [real(f"shot_{i:03d}", 1, 1)]) for i in range(3)]
+    out, _, notes = run(shots)
+    assert len(out) == 2 and out[1].end == 59.0 and "repeat_run" in notes[0]
+
+
+def test_an_asset_again_within_a_minute_takes_the_shots_other_picture():
+    shots = [shot(0, 0.0, 5.0, [real("shot_000", 1, 1)]), shot(1, 5.0, 5.0, [real("shot_001", 1, 2)]),
+             shot(2, 20.0, 5.0, [real("shot_002", 1, 1, score=90.0), real("shot_002", 2, 3, score=70.0)])]
+    out, _, _ = run(shots)
+    assert out[2].selected == "shot_002_local_2" and "ruling:repeat_within_60s:real" in out[2].flags
+
+
+def test_selection_never_picks_an_asset_shown_within_a_minute_or_a_third_time_in_a_row():
+    u = dl._Usage()
+    x = real("shot_000", 1, 1)
+    u.add(x, 0.0, "s1", 0, 5.0)
+    assert not u.repeats(x, shot(1, 5.0, 5.0, [x]))  # a second view in a row is allowed
+    assert u.repeats(x, shot(2, 20.0, 5.0, [x]))  # again 15 s later
+    assert not u.repeats(x, shot(9, 80.0, 5.0, [x]))  # a minute later
+    u.add(x, 5.0, "s1", 1, 10.0)
+    assert u.repeats(x, shot(2, 10.0, 5.0, [x]))  # a third in a row
+    assert u.banned(x, "s1", shot(2, 10.0, 5.0, [x])) and not u.banned(x, "s1")
+
+
+# ---------------------------------------------------------------- prompts (rulings c, d, f, g)
+
+def test_classic_prompts_carry_fit_by_situation_season_and_the_opening():
+    assert "Fit means the situation, not a shared noun" in J.JUDGE_SYSTEM
+    assert "season" not in J.JUDGE_SYSTEM.split("Fit means")[0]  # a wrong season is never waved through
+    assert "season" in ai_checks.QUESTIONS["setting"]
+    assert any("first 60 seconds" in r and "no AI still in the first 15 seconds" in r for r in seat.DIRECTOR_RULES)
+    assert I.READ_MIN_S >= 3.0
+
+
+# ---------------------------------------------------------------- video cover crop faces (ruling e)
+
+def test_video_cover_crop_moves_to_keep_a_face_whole(monkeypatch):
+    from vidbush.mg.layouts import placement
+    c = cand("shot_000", 1, 1, media="video")
+    monkeypatch.setattr(placement, "faces_of", lambda p: ((0.85, 0.3, 0.95, 0.5),))
+    at = segment.video_cover_at(c, 2.4, 16 / 9)
+    assert at is not None and at[0] > 0.5
+    cw = (16 / 9) / 2.4
+    x = at[0] * (1 - cw)
+    assert x <= 0.85 and x + cw >= 0.95 - 1e-3  # the face box is inside the window
+    assert f"(iw-ow)*{at[0]:.4f}" in fc.cover_scale(1920, 1080, at)
+
+
+def test_video_cover_crop_is_centred_without_faces_and_none_when_faces_cannot_fit(monkeypatch):
+    from vidbush.mg.layouts import placement
+    c = cand("shot_000", 1, 1, media="video")
+    monkeypatch.setattr(placement, "faces_of", lambda p: ())
+    assert segment.video_cover_at(c, 2.4, 16 / 9) == (0.5, 0.5)
+    assert fc.cover_scale(1920, 1080) == fc.cover_scale(1920, 1080, (0.5, 0.5))
+    monkeypatch.setattr(placement, "faces_of", lambda p: ((0.0, 0.3, 0.1, 0.5), (0.9, 0.3, 1.0, 0.5)))
+    assert segment.video_cover_at(c, 2.4, 16 / 9) is None
