@@ -24,11 +24,13 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
 import tempfile
 import threading
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from .. import prompt_set
 from ..config import Settings
 from ..models import Shot
 from ..util import clamp, run
@@ -45,6 +47,22 @@ MAX_FAILED_SEEKS = 2
 SEAT, TASK, STAGE = "cheap_classifier", "segment", "sourcing"
 SYSTEM = ("You help a documentary editor find the right part of a long video. You see numbered frames "
           "sampled in time order. Reply with JSON only.")
+# Prompt set fable1 (vidbush/prompt_set.py). Same reply shape. What changed and why: 461 of 744 stored
+# replies said no frame shows the subject, because the subject text carried things no frame can show (an
+# overlay, the purpose of the shot) and the question asked for "the thing itself". The seat now knows what
+# its answer does (a stretch around the chosen frame is cut out; 0 means a blind default cut), is asked for
+# the subject in its period, season and setting, and for the right setting when the exact moment is not
+# there. subject_of leaves out overlay and purpose clauses and the second picture of a "X, then Y" intent.
+SYSTEM_FABLE1 = (
+    "You help the picture researcher of a documentary find the right part of a long video. You see one "
+    "contact sheet of numbered frames sampled in time order. A stretch of the video around the frame you "
+    "choose is cut out and offered to the editor for one shot. When you choose none, a default stretch near "
+    "the start is cut instead, without anyone looking at it. Reply with JSON only.")
+_OVERLAY_CLAUSE = re.compile(r"\b(on[- ]screen|over it|over the (picture|footage|image|frame)|overlay\w*|overlaid|"
+                             r"caption\w*|lower third|label\w*|panel|title card|big number|text reads)\b", re.I)
+_PURPOSE_CLAUSE = re.compile(r"\b(hint\w*|suggest\w*|impl(y|ies|ying)|foreshadow\w*|evok\w+|symboli[sz]\w+|"
+                             r"leading (toward|towards|into)|setting up|sets up|next scene|the viewer|"
+                             r"the narration)\b", re.I)
 
 _state: dict[str, Any] = {"seats": None, "log": None}
 _lock = threading.Lock()
@@ -69,8 +87,19 @@ def subject_of(shot: Shot) -> str:
     if rt is not None:
         extra = ", ".join(x for x in (rt.kind, rt.date, rt.place) if x)
         return f"{rt.name} ({extra})" if extra else rt.name
+    if prompt_set.active() == "fable1":
+        return "; ".join(p for p in (", ".join(shot.must_show), visible_intent(shot.intent)) if p).strip()
     parts = [", ".join(shot.must_show), shot.intent]
     return "; ".join(p for p in parts if p).strip()
+
+
+def visible_intent(intent: str) -> str:
+    """The part of an intent a frame can show: the first picture of "X, then Y", without the clauses about
+    an overlay (text, number or panel added later) or about the shot's purpose. The first clause always stays."""
+    first = re.split(r"[,;]?\s+\bthen\b\s+", intent or "", maxsplit=1)[0]
+    clauses = [c.strip() for c in re.split(r"[,;:]\s+", first.strip().rstrip(".")) if c.strip()]
+    keep = clauses[:1] + [c for c in clauses[1:] if not _OVERLAY_CLAUSE.search(c) and not _PURPOSE_CLAUSE.search(c)]
+    return ", ".join(keep)
 
 
 def _cache_path(settings: Settings, key: str, subject: str) -> Path:
@@ -95,8 +124,28 @@ def contact_sheet(frames: list[Frame], out: Path) -> Path:
     return out
 
 
-def ask(frames: list[Frame], subject: str, title: str = "") -> Optional[dict[str, Any]]:
-    """One vision call; {"frames": [...], "best": n} or None (mock seat, error, unparseable)."""
+def ask_prompt_fable1(frames: list[Frame], subject: str, title: str = "", clip_s: float = 0.0) -> str:
+    """User text of the fable1 frame question: what the sheet is, what the shot needs, what counts, the reply."""
+    gap = (frames[-1][0] - frames[0][0]) / (len(frames) - 1) if len(frames) > 1 else 0.0
+    return (f"{len(frames)} numbered frames from one video" + (f' titled "{title[:120]}"' if title else "")
+            + ", in time order" + (f", about {gap:.0f} seconds apart" if gap >= 1 else "") + ". "
+            + (f"The shot is {clip_s:.0f} seconds long. " if clip_s >= 1 else "")
+            + f"The shot needs: {subject[:300].rstrip('.')}.\n"
+            "A frame counts when it shows that subject itself, in the period, season and setting those words "
+            "give. These do not count: a title card or a screen of text, a presenter or an interview, a map or "
+            "diagram (unless the subject is one), a re-enactment or feature film scene when a real past event "
+            "is wanted, and the right place in the wrong season or era.\n"
+            "Prefer a frame whose neighbours show the subject too, because the stretch cut out is longer than "
+            "one frame. When no frame shows the subject itself, choose the frame that shows its setting in the "
+            "right period (the same place and season without the exact action): that is better than the blind "
+            "default. Answer 0 only when no frame is from the right setting at all.\n"
+            "Reply {\"frames\": [up to 5 frame numbers that count, best first], "
+            "\"best\": the best frame number, or 0 when none counts}.")
+
+
+def ask(frames: list[Frame], subject: str, title: str = "", clip_s: float = 0.0) -> Optional[dict[str, Any]]:
+    """One vision call; {"frames": [...], "best": n} or None (mock seat, error, unparseable). clip_s (the
+    shot's length) is read by the fable1 prompt only."""
     seats = _state["seats"]
     if seats is None or not frames:
         return None
@@ -107,9 +156,11 @@ def ask(frames: list[Frame], subject: str, title: str = "") -> Optional[dict[str
                   "Which frames show it: the thing itself on screen, not a title card, a presenter talking, a "
                   "map or an unrelated scene? Reply {\"frames\": [the frame numbers that show it, best first], "
                   "\"best\": the best frame number, or 0 when none shows it}.")
+        if prompt_set.active() == "fable1":
+            prompt = ask_prompt_fable1(frames, subject, title, clip_s)
         try:
-            raw = seats.vision_json(SEAT, TASK, SYSTEM, prompt, [str(sheet)], STAGE, intent=subject,
-                                    details=["high"])
+            raw = seats.vision_json(SEAT, TASK, prompt_set.choose(SYSTEM, fable1=SYSTEM_FABLE1), prompt,
+                                    [str(sheet)], STAGE, intent=subject, details=["high"])
         except Exception as e:  # noqa: BLE001 - the chooser is an improvement, never a failure
             log = _state["log"]
             if log is not None:
@@ -142,10 +193,11 @@ def choose_time(key: str, frames_fn: Callable[[], list[Frame]], shot: Shot, sett
     path = _cache_path(settings, key, subject)
     from . import throttle
     with throttle.exclusive("segment", path.name):  # two shots with one video and subject pay once
-        return _choose(path, key, frames_fn, subject, title)
+        return _choose(path, key, frames_fn, subject, title, float(shot.duration or 0.0))
 
 
-def _choose(path: Path, key: str, frames_fn: Callable[[], list[Frame]], subject: str, title: str) -> Optional[float]:
+def _choose(path: Path, key: str, frames_fn: Callable[[], list[Frame]], subject: str, title: str,
+            clip_s: float = 0.0) -> Optional[float]:
     try:
         hit = json.loads(path.read_text(encoding="utf-8"))
         return None if hit.get("t") is None else float(hit["t"])
@@ -161,7 +213,7 @@ def _choose(path: Path, key: str, frames_fn: Callable[[], list[Frame]], subject:
     if not frames:  # unreadable video: remembered, so later shots do not pay the seeks again
         _save(path, {"key": key, "subject": subject, "t": None, "times": [], "reply": {"error": "no frames"}})
         return None
-    raw = ask(frames, subject, title)
+    raw = ask(frames, subject, title, clip_s) if prompt_set.active() == "fable1" else ask(frames, subject, title)
     if raw is None:
         return None  # not cached: a later run with a working seat may answer
     idx = pick(raw, len(frames))

@@ -119,6 +119,9 @@ def test_default_thumbnail_judge_call_is_the_original(make_ctx):
     T.best_frames(shotlist, ctx, 3)
     assert sent and all(p == T.JUDGE_PROMPT_FABLE1.format(title=ctx.project.title or "a documentary")
                         for p, _ in sent)
+    sent.clear()
+    T.best_frames(shotlist, ctx, 3, TITLE)  # the packaged title when there is one
+    assert sent and all(f"titled: {TITLE}." in p for p, _ in sent)
 
 
 # ---------------------------------------------------------------- fable1 sends the rewritten texts
@@ -147,7 +150,7 @@ def test_fable1_video_offers_the_whole_clip_as_the_default_range(fable1):
 
 def test_fable1_texts_are_general_and_carry_no_em_dash(fable1):
     for name, text in texts().items():
-        assert "—" not in text, name
+        assert chr(8212) not in text, name
         assert not re.search(r"alaska|dunkirk", text, re.I), name
     rules = " ".join(D.RULES_FABLE1)
     # an example is labelled as one, and there are two from different subjects wherever there is one
@@ -212,6 +215,10 @@ def test_clean_reads_the_new_keys_and_files_a_map_as_a_document(fable1):
                    still())
     assert "kind" not in bad and set(bad["people"]) == {"count", "doing", "facing_camera"}
     assert D.answered(NEW_REPLY) and D.answered(OLD_REPLY)
+    prompt_set.use("")  # a fable1 reply read by the original set: the extra keys are dropped
+    plain = D._clean(NEW_REPLY, still())
+    assert "kind" not in plain and plain["look"] == "modern_digital" and "face" not in plain["people"]
+    assert plain["quality"] == ["watermark"]
 
 
 def test_fable1_records_are_kept_apart_from_the_original_ones(tmp_path, monkeypatch):

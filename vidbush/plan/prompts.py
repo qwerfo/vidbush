@@ -184,7 +184,8 @@ DIRECTOR_RULES_FABLE1 = [
     f"to the end of the shot. So check timing before you choose one: the first element's anchor word needs "
     f"{V.LAYOUT_MIN_S:g} s or more left (its timing value plus the seconds of the holds that follow). That "
     "usually means anchoring the first element on the opening words of the clause and adding a hold; a clause "
-    "that cannot give that time takes a picture.",
+    "that cannot give that time takes a picture. A full screen layout replaces the picture from its cut, so "
+    "its first element is anchored within the first second of its clause.",
     "Text on screen (element text and titles) is at most 6 words and only what a picture cannot show: a "
     "number with its unit, a name, a date, a short label on a graphic, or (document_focus) a passage marked "
     "on its real page. Never a stretch of the narration typed out, because the viewer is already hearing it. "

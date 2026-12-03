@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
+from .. import prompt_set
 from ..providers.base import ProviderError
 from ..models import OVERLAY_TYPES, Candidate, Script, Shot, ShotList, ShotType, SourceKind
 from ..visuals.ai_images import needs_readable_text
@@ -61,6 +62,54 @@ REQUERY_SYSTEM = (
     "Prefer broader, concrete nouns: the place, the subject, the action. Drop styling words. Be concise. "
     'Reply with strict JSON only: {"queries": ["query", ...]} with 3 to 6 short queries.'
 )
+# Prompt set fable1 (vidbush/prompt_set.py). Same reply shape. What changed and why: the classic text asks
+# for "broader, concrete nouns", which returns any picture of the noun from any place and year, and gives
+# the seat no narration, film, medium or rejected titles, so it invented the period ("1944 troops advancing"
+# for a 1940 film). This one says who reads the queries, that only the first three are sent, asks for the
+# same moment by its situation and then for the same place and period at another moment, and forbids a year,
+# place or name the input does not give. The user text gains the fields it explains (requery_user_fable1).
+REQUERY_SYSTEM_FABLE1 = (
+    "You write search queries for the picture researcher of a long-form documentary. The first searches for "
+    "one shot found nothing the judge could accept. Yours is the last search before the shot falls back to a "
+    "generated still, so a real picture that fits is the aim. Your queries go unchanged to film archives and "
+    "encyclopedias, which match titles and catalogue words, and to web video and stock libraries, which match "
+    "descriptions. Only the first three are sent, so put the best first.\n\n"
+    "What you get:\n"
+    "- Film: the title. It tells you the subject, place and period of the whole film.\n"
+    "- Scene: the chapter this shot is in.\n"
+    "- Narration: the words spoken over this shot. The picture must fit this moment.\n"
+    "- Shot: what the director wanted to see. Wanted as: film or still.\n"
+    "- Real thing: the named person, place, document, object or event the shot is about, when there is one.\n"
+    "- Must show, Must avoid: the judge's checklist.\n"
+    "- Queries tried: already sent. Do not repeat one or only reorder its words.\n"
+    "- Found and rejected: titles the tried queries returned, each with the judge's reason.\n\n"
+    "How to write the queries:\n"
+    "1. Queries 1 and 2 ask for the same moment by its situation: who or what, doing what, where, and when "
+    "(the year or decade, and the season or time of day when the input gives one). A picture fits by its "
+    "situation, not by a noun it shares with the narration. A query of one or two bare nouns returns any "
+    "picture of that noun from any place and year, which is what failed.\n"
+    "2. Query 3 asks for the same place and period at another moment: the people, street, ship, building or "
+    "landscape around this event, in that year. A real picture that fits loosely is the second best result.\n"
+    "3. Take every year, place and name from the input. When the input gives no year, write none. Do not "
+    "guess a period and do not move the shot to a better known event.\n"
+    "4. Read the rejection reasons. A reason about the picture (wrong subject, wrong period, wrong place) "
+    "means the tried words attracted it: change those words. A reason about the copy (watermark, logo, "
+    "captions, low resolution) means the subject words were right: keep them and ask for another holding of "
+    "the same thing, by its formal name, its collection or a different catalogue word.\n"
+    "5. Each query is 3 to 7 plain search words, no quotes, not a sentence. No styling words such as "
+    "cinematic or dramatic. Use a medium word (newsreel, photograph, front page) only when it narrows the "
+    "search to what the shot wants.\n\n"
+    "Example (film: the 1906 San Francisco earthquake; narration: By noon the fire had reached Market "
+    "Street; tried: fire, San Francisco earthquake; rejected: a modern wildfire, wrong subject):\n"
+    '{"queries": ["Market Street San Francisco fire April 1906", "San Francisco 1906 crowd watching '
+    'buildings burn", "San Francisco 1906 refugees ruins street"]}\n'
+    "Example (film: deep sea fishing today; narration: The crew haul the nets before dawn; tried: fishing "
+    "boat; rejected: a harbour postcard, wrong subject):\n"
+    '{"queries": ["trawler crew hauling nets on deck night", "fishermen pulling net trawler deck dawn", '
+    '"trawler at sea rough weather deck"]}\n\n'
+    'Reply with strict JSON only: {"queries": ["query", ...]} with 3 or 4 queries, best first.'
+)
+REJECTED_TITLES = 4  # distinct rejected titles shown to the fable1 requery seat
 _STOP = {
     "archival", "archive", "historic", "historical", "vintage", "old", "ancient", "modern", "black", "white",
     "colour", "color", "aerial", "wide", "close", "closeup", "detail", "dramatic", "beautiful", "busy", "huge",
@@ -241,8 +290,11 @@ def requery_queries(shot: Shot, ctx: Any, reasons: list[str]) -> list[str]:
     user = (f"Shot intent: {shot.intent}\nMust show: {', '.join(shot.must_show) or 'nothing specific'}\n"
             f"Must avoid: {', '.join(shot.must_avoid) or 'nothing specific'}\n"
             f"Queries tried: {'; '.join(shot.queries) or 'none'}\nJudge reasons: {'; '.join(reasons) or 'none'}")
+    if prompt_set.active() == "fable1":
+        user = requery_user_fable1(shot, ctx)
     try:
-        raw = ctx.seats.llm_json("director", "requery", REQUERY_SYSTEM, user, ctx.stage or "judge")
+        raw = ctx.seats.llm_json("director", "requery", prompt_set.choose(REQUERY_SYSTEM, fable1=REQUERY_SYSTEM_FABLE1),
+                                 user, ctx.stage or "judge")
     except ProviderError as e:  # BadJSON and transport failures included
         if "all providers failed" in str(e):
             raise  # an outage, not a bad answer: no outage-time queries are written (as in judge.score_many)
@@ -257,8 +309,72 @@ def requery_queries(shot: Shot, ctx: Any, reasons: list[str]) -> list[str]:
     return heuristic_queries(shot, _scene_title(shot, ctx))
 
 
+def requery_user_fable1(shot: Shot, ctx: Any) -> str:
+    """User text of the fable1 requery: the fields REQUERY_SYSTEM_FABLE1 explains, in its order. The film,
+    scene and narration come from the script (left out when there is none); each rejected title is listed
+    once with its reason, best candidate first."""
+    title, scene, narration = _film_context(shot, ctx)
+    rt = shot.real_thing
+    thing = ""
+    if rt is not None:
+        extra = ", ".join(x for x in (rt.kind, rt.date, rt.place) if x)
+        thing = f"{rt.name} ({extra})" if extra else rt.name
+    rejected: dict[str, str] = {}
+    for c in _ranked(shot):
+        reason = c.reject_reason or c.judge_reason
+        if reason and len(rejected) < REJECTED_TITLES:
+            rejected.setdefault((c.title or "untitled")[:80], f"{source_value(c)}: {reason[:160]}")
+    lines = [f"Film: {title}" if title else "", f"Scene: {scene}" if scene else "",
+             f"Narration: {narration}" if narration else "", f"Shot: {shot.intent}",
+             f"Wanted as: {'still' if shot.type in (ShotType.image, ShotType.image_overlay) else 'film'}",
+             f"Real thing: {thing}" if thing else "",
+             f"Must show: {', '.join(shot.must_show) or 'nothing specific'}",
+             f"Must avoid: {', '.join(shot.must_avoid) or 'nothing specific'}",
+             f"Queries tried: {'; '.join(shot.queries) or 'none'}",
+             "Found and rejected:" + ("".join(f"\n- {t} ({r})" for t, r in rejected.items()) or " nothing was found")]
+    return "\n".join(x for x in lines if x)
+
+
+def _film_context(shot: Shot, ctx: Any) -> tuple[str, str, str]:
+    """(film title, scene title, beat narration) of a shot from the script; "" for what is missing."""
+    try:
+        script = ctx.maybe_load("script", Script)
+    except Exception:  # noqa: BLE001  no script (or a test context): the requery runs without it
+        script = None
+    if not script:
+        return "", "", ""
+    for scene in script.scenes:
+        for beat in scene.beats:
+            if beat.id == shot.beat_id:
+                return str(script.title or ""), scene.title, beat.text
+    return str(script.title or ""), "", ""
+
+
+def heuristic_queries_fable1(shot: Shot) -> list[str]:
+    """Requery fallback under prompt set fable1: nothing is broadened to a bare noun. Each tried query
+    without its styling words, the must_show terms together, and the intent's subject; each carries the
+    year the shot names, and a query with fewer than two specific words is not sent. The scene title is
+    left out: a chapter name is often not what the shot shows."""
+    year = re.compile(r"(1[0-9]\d\d|20\d\d)s?")
+    era = next((t for q in [*shot.queries, shot.intent] for t in re.findall(r"[A-Za-z0-9']+", q) if year.fullmatch(t)), "")
+
+    def build(text: str, limit: int = 7) -> str:
+        words = [t for t in re.findall(r"[A-Za-z0-9'&\-]+", text) if t.lower() not in _STOP]
+        if sum(1 for t in words if not year.fullmatch(t)) < 2:
+            return ""
+        dated = any(year.fullmatch(t) for t in words[:limit])
+        return " ".join(words[:limit] + ([era] if era and not dated else []))
+
+    out = [build(q) for q in shot.queries]
+    out += [build(" ".join(shot.must_show)), build(_LEADING.sub("", shot.intent, count=1))]
+    tried = {q.lower() for q in shot.queries}
+    return [q for q in _dedupe(out, MAX_QUERIES * 2) if q.lower() not in tried][:MAX_QUERIES]
+
+
 def heuristic_queries(shot: Shot, scene_title: str = "") -> list[str]:
     """Broaden: drop adjectives and era words, must_show terms alone, the scene subject."""
+    if prompt_set.active() == "fable1":
+        return heuristic_queries_fable1(shot)
     out: list[str] = []
     for q in shot.queries:
         words = _content_words(q)

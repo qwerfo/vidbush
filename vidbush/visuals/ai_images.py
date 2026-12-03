@@ -162,7 +162,7 @@ SAFE_SYSTEM_FABLE1 = (
     "plain object or is left out, because the model garbles lettering.\n"
     "Keep everything else: every subject with its count, every action and who does what to what (who pulls, "
     "rides, carries or holds what), the place and its name, the period, season, light and mood. When nothing "
-    "needs changing, return the scene as it is. Do not make it longer than it was.\n"
+    "needs changing, return the scene as it is, and add nothing of your own.\n"
     'Return JSON {"prompt": "<the scene, one paragraph>", "removed": ["<each person name, brand, company, '
     'channel or station name and each piece of readable text you took out, as written in the Prompt>"]}.')
 # Text artifacts as noun phrases, never single words: 'a letter home', 'document the war' or 'a record label' are
@@ -557,10 +557,10 @@ BRIEF_SYSTEM_FABLE1 = (
     'applied: which document was asked for>"}.')
 _UNKNOWN = {"", "unspecified", "unknown", "none", "n/a", "not specified", "undated"}
 _ABSENT = re.compile(r",?\s*\b(?:with |and )?(?:no|without)\b[^,.;:]*", re.I)  # "..., no trees or buildings"
-_DOCUMENT = re.compile(r"\b(?:maps?|atlas|charts?|graphs?|diagrams?|posters?|documents?|pages?|newspapers?|"
-                       r"headlines?|screens?|folders?|leaflets?|certificates?|insets?)\b", re.I)
+_DOCUMENT = re.compile(r"\b(?:maps?|atlas|charts?|graphs?|diagrams?|posters?|documents?|newspapers?|headlines?|"
+                       r"folders?|leaflets?|certificates?|title cards?)\b", re.I)
 _ERA_LABEL = re.compile(r",\s*((?:1[5-9]|20)\d0s)\.")  # the era label shots.assembler.ai_prompt writes
-_REBRIEF = re.compile(r"\b(?:subject|setting)\s*:", re.I)  # ai_checks questions that judge what the brief chose
+_REBRIEF = re.compile(r"\b(?:subject|setting|unfixable)\s*:", re.I)  # ai_checks answers about the brief's choice
 
 
 def plan_setting(shot: Shot) -> dict[str, str]:
@@ -685,12 +685,12 @@ def _lock(brief: dict[str, Any]) -> str:
 
 
 def _kept_brief(shot: Shot, problem: str) -> Optional[dict[str, Any]]:
-    """fable1: the brief of the shot's first still serves its retries, so a take rejected for a cut head keeps
+    """fable1: the brief of the shot's last still serves its retry, so a take rejected for a cut head keeps
     its subject, place and period (asked again, the editor gave a new place or decade). A problem with the
-    subject or the setting is the brief's own fault and asks a new one."""
-    if not problem or _REBRIEF.search(problem):
+    subject or the setting is the brief's own fault and asks a new one, and so does a judge's free reason."""
+    if "ai_check:" not in problem or _REBRIEF.search(problem):
         return None
-    return next((dict(c.brief) for c in shot.candidates
+    return next((dict(c.brief) for c in reversed(shot.candidates)
                  if c.source == SourceKind.ai_image and c.brief.get("moment")), None)
 
 
@@ -700,13 +700,19 @@ def _prompt_fable1(shot: Shot, ctx: Any, prompt: Optional[str], problem: str) ->
     text added after it."""
     from ..judge.judge import narration_by_beat
     brief = _kept_brief(shot, problem) or scene_brief(shot, ctx, problem)
-    shown = _shown(shot, brief["stub"], _title(ctx))
-    if brief.get("not_a_still"):
-        # the brief replaced a document by the real scene behind it: the document is not asked back in
-        ctx.log.info("ai still subject was a document, real scene briefed", shot=shot.id, why=brief["not_a_still"])
-        shown = [m for m in shown if not _DOCUMENT.search(m)]
-    scene = _NEGATION.sub(".", prompt if prompt else _brief_prompt(brief, shown))
-    scene = re.sub(r"(\.\s*){2,}", ". ", scene).strip(" .") + "."
+    wanted = _shown(shot, brief["stub"], _title(ctx))
+    # a generated map, poster or page is a fake (ruling B): it is never asked of the image model
+    shown = [m for m in wanted if not _DOCUMENT.search(m)]
+    if len(shown) < len(wanted) or brief.get("not_a_still"):
+        ctx.log.info("ai still asked for a document, the real scene is drawn instead", shot=shot.id,
+                     dropped=[m for m in wanted if m not in shown], why=brief.get("not_a_still", ""))
+    scene = prompt
+    if not scene:
+        scene = _brief_prompt(brief, [])
+        extra = [one_moment(m) for m in shown if not _contains(scene, m)]
+        if extra:  # a plain sentence: the "Clearly showing:" label came back as words of the picture prompt
+            scene += f" The picture also shows {', '.join(extra)}."
+    scene = re.sub(r"(\.\s*){2,}", ". ", _NEGATION.sub(".", scene)).strip(" .") + "."
     narration = " ".join(dict.fromkeys(x for x in (shot_window_text(shot, ctx),
                                                     narration_by_beat(ctx).get(shot.beat_id, "")) if x))
     scene = safe_prompt(" ".join(scene.split()), ctx, keep=shown, narration=narration, problem=problem,

@@ -64,7 +64,7 @@ def make_thumbnails(shotlist: ShotList, titles: list[str], ctx: Any) -> list[Pat
     """Write thumb_1..3.png (1280x720) and return their paths."""
     out_dir = ctx.root / "thumbnails"
     out_dir.mkdir(parents=True, exist_ok=True)
-    frames = best_frames(shotlist, ctx, 5)
+    frames = best_frames(shotlist, ctx, 5, titles[0] if titles else "")
     texts = thumbnail_texts(titles, ctx)
     font = font_path(ctx.settings)
     concept = titles[0] if titles else ctx.project.title
@@ -91,8 +91,9 @@ def font_path(settings: Any) -> Path:
 
 SCORE_MAX = 12  # frames scored by the judge for thumbnail candidates
 
-def best_frames(shotlist: ShotList, ctx: Any, k: int) -> list[Path]:
-    """Up to k distinct frame images from selected candidates, best judge score first (motion graphics last)."""
+def best_frames(shotlist: ShotList, ctx: Any, k: int, title: str = "") -> list[Path]:
+    """Up to k distinct frame images from selected candidates, best judge score first (motion graphics last).
+    title: the packaged film title, read by the fable1 prompt only (the project title is the script's first words)."""
     scored: list[tuple[int, float, Path]] = []
     seen: set[str] = set()
     grab_dir = ctx.work / "thumbs"
@@ -114,7 +115,7 @@ def best_frames(shotlist: ShotList, ctx: Any, k: int) -> list[Path]:
             asked += 1
             try:
                 ask = prompt_set.choose(JUDGE_PROMPT, fable1=JUDGE_PROMPT_FABLE1).format(
-                    intent=shot.intent or "documentary", title=ctx.project.title or "a documentary")
+                    intent=shot.intent or "documentary", title=title or ctx.project.title or "a documentary")
                 res = ctx.seats.vision_json("judge", "thumbnail_score", JUDGE_SYSTEM, ask, [str(img)],
                                             stage="packaging", intent=shot.intent)
                 score = float(res.get("score", 0) or 0)

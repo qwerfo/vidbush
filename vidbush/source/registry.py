@@ -55,6 +55,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterable, NamedTuple, Optional, Union
 
+from .. import prompt_set
 from ..models import FOOTAGE_TYPES, GENERATED_SOURCES, Candidate, RealThing, Shot, ShotList, ShotType, SourceKind
 from . import base, throttle
 from .base import Media, RawResult, SourceAdapter
@@ -171,9 +172,39 @@ def raw_key(raw: RawResult) -> str:
 
 def shot_queries(shot: Shot, queries: Optional[list[str]] = None) -> list[str]:
     qs = [q.strip() for q in (queries or shot.queries) if q and q.strip()]
+    if not qs and prompt_set.active() == "fable1":
+        qs = intent_queries_fable1(shot)
     if not qs:
         qs = [" ".join(re.findall(r"[A-Za-z0-9']+", shot.intent)[:8])] if shot.intent else []
     return qs[:QUERIES_PER_SHOT]
+
+
+# Prompt set fable1: a shot without queries. The classic form sends the first eight raw words of the intent
+# ("Wide shot of highway traffic on a long"): the shot size leads and the cut usually removes the subject.
+# Here the query is what the picture shows: the specific words of the intent's first clause, then of
+# must_show, each with the year the intent names.
+SHOT_SIZE_WORDS = {"medium", "establishing", "detail", "extreme", "tight", "overhead", "angle", "tracking",
+                   "static", "slow", "panning", "drone", "portrait", "montage", "sequence"}
+INTENT_QUERY_WORDS = 6
+
+
+def intent_queries_fable1(shot: Shot) -> list[str]:
+    """Up to two queries built from the intent's first clause and from must_show; [] when neither gives
+    two specific words (the caller then keeps the classic form, so a shot with an intent always searches)."""
+    year = base.YEAR_RE.search(shot.intent or "")
+
+    def words_of(text: str) -> str:
+        seen: list[str] = []
+        for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9'\-]*", base.YEAR_RE.sub(" ", text or "")):
+            keep = (len(w) >= 3 or any(c.isdigit() for c in w)) and w.lower() not in base.SKIP_WORDS | SHOT_SIZE_WORDS
+            if keep and w.lower() not in (s.lower() for s in seen):
+                seen.append(w)
+        if len(seen) < 2:
+            return ""
+        return " ".join(seen[:INTENT_QUERY_WORDS] + ([year.group(0)] if year else []))
+
+    first_clause = re.split(r"[,;.]\s|\bthen\b", shot.intent or "", maxsplit=1)[0]
+    return _clean([words_of(first_clause), words_of(" ".join(shot.must_show))])
 
 
 class QueryPlan(NamedTuple):

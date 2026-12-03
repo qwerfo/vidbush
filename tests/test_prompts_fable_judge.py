@@ -326,7 +326,7 @@ def test_rewrite_call_site():
 def test_fable1_texts_are_general_and_differ_from_the_original(name):
     text = FABLE1[name]
     assert text != _now()[name]
-    assert "—" not in text and "–" not in text
+    assert chr(0x2014) not in text and chr(0x2013) not in text
     low = text.lower()
     assert "alaska" not in low and "dunkirk" not in low  # not even inside an example
     assert text.count("Example") != 1  # an example never stands alone: none, or at least two
@@ -340,7 +340,7 @@ def test_fable1_user_texts_have_no_em_dash_and_name_no_test_film(tmp_path):
     texts = [judge.judge_prompt(s, _real(tmp_path), "The whole beat.", "words", topic="The Suez Crisis"),
              ops_mod.rewrite_user("shorter", "", "It took nine hours.", ""), revise.revise_user("faster", rc)]
     for text in texts:
-        assert "—" not in text and "alaska" not in text.lower() and "dunkirk" not in text.lower()
+        assert chr(0x2014) not in text and "alaska" not in text.lower() and "dunkirk" not in text.lower()
     assert "Previous beat: (none)" in texts[1] and "Next beat: (none)" in texts[1]
 
 
