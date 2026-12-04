@@ -32,7 +32,7 @@ from .judge import JUDGE_MOCK_FLAG, JUDGE_WORKERS, REJECT_RULES, narration_by_be
 
 QA_FLAGS = ("mock", "nc_nd", "standard_youtube_licence", "anachronism", "low_res", "no_match_accepted",
             "held_frame", "missing_media", "segment_repeat", "needs_motion_graphic", "below_floor", "borrowed_from_beat",
-            "small_archival", "designed_animation")
+            "small_archival", "designed_animation", "graphic_dropped")
 SOURCE_NOTES = "source_notes.json"
 SOURCE_LABELS = {"youtube": "YouTube", "pexels": "Pexels", "pixabay": "Pixabay", "wikimedia": "Wikimedia Commons",
                  "archive": "Internet Archive", "loc": "Library of Congress", "nasa": "NASA",

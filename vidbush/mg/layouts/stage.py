@@ -12,7 +12,9 @@ For every shot carrying a LayoutSpec (Shot.layout, written by the planner):
   alpha overlay entering on its first words over the shot's own picture, so no bare ground is ever held;
 - a panel presentation is placed from the shot's own picture (placement.py) and renders to an alpha
   overlay that starts when its first element is spoken (Shot.layout_at) and ends when its content stops
-  being relevant (last element plus PANEL_HOLD_S), not at the cut. With no clear position it is dropped.
+  being relevant (last element plus PANEL_HOLD_S), not at the cut. With no clear position it is shown full
+  frame instead (whole beats not at all), under the full layout's own timing rules.
+A dropped layout is logged as a warning and flags the shot (GRAPHIC_DROPPED) for the QA report.
 Every decision goes into Shot.layout_notes. Clips are cached by a hash of everything that changes pixels.
 """
 from __future__ import annotations
@@ -30,6 +32,7 @@ from . import comp_class, render_full, render_panel
 from .base import FrameProfile, LayoutJob
 from .jobs import make_job
 from .panel import DOCK_S, NEVER, PanelPlan, change_time, large_rect
+from .timing import anchor_span
 
 LAYOUT_RENDER_VERSION = "layouts-9"  # bump when drawing code changes pixels
 PANEL_HOLD_S = 2.5  # a panel stays this long after its last element is spoken, then leaves
@@ -37,6 +40,7 @@ PANEL_MIN_S = 3.0  # a panel is on screen at least this long from its first word
 FULL_MIN_S, FULL_MAX_S = 3.0, 7.0  # a full layout lasts at least FULL_MIN_S from its first word to the cut
 FULL_LATE_S = 0.75  # first words later than this after the cut: the layout enters on them, over the picture
 DOC_MAX_S = 14.0  # a document read in two or three marked passages needs longer than a card
+GRAPHIC_DROPPED = "graphic_dropped"  # shot flag: a planned graphic could not be shown whole, so it is not shown
 SAMPLES = 4  # frames of the underlying picture read for placement
 PANEL_SHRINK = (0.85, 0.72)  # smaller sizes tried when no position clears the picture at the preferred size
 
@@ -132,8 +136,11 @@ def keep_real_picture(shot: Shot, ctx: Any) -> bool:
 
 def _drop(shot: Shot, spec: Any, why: str, ctx: Any) -> None:
     """The layout is not shown: a render decision only (the spec stays, so a rerun with other timings or
-    pictures can show it). The shot shows a real picture of its own."""
+    pictures can show it). The shot shows a real picture of its own; the drop is warned and flagged for QA."""
     shot.layout_notes.append(f"{spec.kind.value} not shown: {why}; the shot's picture stays")
+    ctx.log.warn("planned graphic not shown", shot=shot.id, kind=spec.kind.value, why=why)
+    if GRAPHIC_DROPPED not in shot.flags:
+        shot.flags.append(GRAPHIC_DROPPED)
     keep_real_picture(shot, ctx)
 
 
@@ -192,9 +199,16 @@ def underlying_frames(shot: Shot, profile: StyleProfile, settings: Any, times: l
 
 # ---------------------------------------------------------------- stage
 
-def legacy_panel(shot: Shot) -> Optional[Any]:
-    """A planned map or chart inset (old MotionSpec overlay) as a panel LayoutSpec: every marker or bar is an
-    element anchored on its own name, so it appears when named instead of arriving complete in a fixed box."""
+def _said_in(name: str, words: Any, shot: Shot) -> bool:
+    """The name is spoken inside the shot (the window stage.incomplete accepts)."""
+    span = anchor_span(name, words, near=shot.start, lo=shot.start - 1.0, hi=shot.end)
+    return span is not None and -1.0 <= span[0] - shot.start < shot.duration
+
+
+def legacy_panel(shot: Shot, words: Any = ()) -> Optional[Any]:
+    """A planned map or chart inset (old MotionSpec overlay) as a panel LayoutSpec: every marker or bar named
+    inside the shot is an element anchored on its name, so it appears when named; one not named there appears
+    with the panel (the old inset showed it whole), never dropping the whole graphic for an unspoken label."""
     from ...models import LayoutElement, LayoutSpec, MotionKind
     from ..inset import is_inset
     ov = shot.overlay
@@ -214,18 +228,18 @@ def legacy_panel(shot: Shot) -> Optional[Any]:
             for n in (r.from_place, r.to_place):
                 if n and n not in names:
                     names.append(n)
-        els = [LayoutElement(role="place", text=n, anchor=n) for n in names]
+        els = [LayoutElement(role="place", text=n, anchor=n if _said_in(n, words, shot) else "") for n in names]
         for r in pay.routes:
             if r.from_place and r.to_place:
                 via = f" by {r.via}" if r.via else ""
                 els.append(LayoutElement(role="route", text=f"{r.from_place} to {r.to_place}{via}",
-                                         anchor=r.to_place))
+                                         anchor=r.to_place if _said_in(r.to_place, words, shot) else ""))
         kind = LayoutKind.route_map
     else:
         vals = pay.series[0].values if pay.series else []
         role = "point" if ov.kind == MotionKind.line_chart else "bar"
-        els = [LayoutElement(role=role, text=f"{lab}: {v:g}{pay.units}", anchor=lab)
-               for lab, v in zip(pay.labels, vals)]
+        els = [LayoutElement(role=role, text=f"{lab}: {v:g}{pay.units}",
+                             anchor=lab if _said_in(lab, words, shot) else "") for lab, v in zip(pay.labels, vals)]
         kind = LayoutKind.chart
     if not els:
         return None
@@ -245,15 +259,18 @@ def _key(job: LayoutJob, plan: Optional[PanelPlan]) -> str:
 
 def render_shot_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
     """Render every shot's layout; returns render seconds per kind (summed), for the stage report."""
+    nar = None
     for s in shotlist.shots:
-        conv = legacy_panel(s)
+        if s.layout is None and s.overlay is not None and nar is None:
+            nar = ctx.maybe_load("narration", Narration)
+        conv = legacy_panel(s, nar.words if nar is not None else ())
         if conv is not None:
             s.layout, s.overlay, s.overlay_path = conv, None, ""
             s.layout_notes = ["legacy map or chart inset converted to a word-timed, placed panel"]
     shots = [s for s in shotlist.shots if s.layout is not None]
     if not shots:
         return {}
-    nar = ctx.maybe_load("narration", Narration)
+    nar = nar or ctx.maybe_load("narration", Narration)
     if nar is None or not nar.words:  # no word timings: render nothing (specs are kept), shots show pictures
         ctx.log.warn("layouts skipped: no narration word timings")
         for s in shots:
@@ -283,7 +300,11 @@ def render_shot_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
                 # which paintings exist (and when they changed) is part of the cache key
                 extra["art_fp"] = sorted((f.name, int(f.stat().st_mtime)) for f in art.glob("*_base.*"))
         pres = presentation_of(shot)
-        job = make_job(spec, words, shot.start, shot.duration, pool, frame, house, r.width, r.height, r.fps, extra)
+
+        def build() -> LayoutJob:
+            return make_job(spec, words, shot.start, shot.duration, pool, frame, house, r.width, r.height, r.fps,
+                            dict(extra))
+        job = build()
         why = incomplete(job, shot.duration)
         if why:  # a graphic missing a part, or at the wrong moment, is worse than the shot's own picture
             _drop(shot, spec, why, ctx)
@@ -295,12 +316,13 @@ def render_shot_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
                 _drop(shot, spec, "a panel needs the shot's own picture beneath it", ctx)
                 continue
             plan, why = _plan_panel(shot, job, pres, previous, ctx)
-            if plan is None:
-                _drop(shot, spec, f"panel not placed ({why})", ctx)
-                continue
-            previous = plan.position
-            shot.layout_notes.append(f"panel {pres} at {why}")
-        else:
+            if plan is None:  # whole beats not at all: full frame, under the full layout's timing rules
+                shot.layout_notes.append(f"panel not placed ({why}); shown full frame instead")
+                job, pres = build(), "full"
+            else:
+                previous = plan.position
+                shot.layout_notes.append(f"panel {pres} at {why}")
+        if pres == "full":
             if shot.duration - first < FULL_MIN_S:
                 _drop(shot, spec, f"{shot.duration - first:.1f} s from its first words to the cut, under "
                                   f"{FULL_MIN_S:g} s", ctx)
@@ -352,6 +374,7 @@ def render_shot_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
 def _reset(shot: Shot) -> None:
     """Undo an earlier render of this shot's layout, so a rerun starts from the shot's own picture."""
     shot.layout_notes = []
+    shot.flags = [f for f in shot.flags if f != GRAPHIC_DROPPED]
     shot.overlay_path, shot.layout_at = "", 0.0
     lay = next((c for c in shot.candidates if c.id == f"{shot.id}_layout_1"), None)
     if lay is not None:
