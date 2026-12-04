@@ -182,6 +182,7 @@ def test_selection_never_picks_an_asset_shown_within_a_minute_or_a_third_time_in
 
 def test_classic_prompts_carry_fit_by_situation_season_and_the_opening():
     assert "Fit means the situation, not a shared noun" in J.JUDGE_SYSTEM
+    assert "feature film" in J.JUDGE_SYSTEM and "scale model" in J.JUDGE_SYSTEM  # a dramatization is not history
     assert "season" not in J.JUDGE_SYSTEM.split("Fit means")[0]  # a wrong season is never waved through
     assert "season" in ai_checks.QUESTIONS["setting"]
     assert any("first 60 seconds" in r and "no AI still in the first 15 seconds" in r for r in seat.DIRECTOR_RULES)
