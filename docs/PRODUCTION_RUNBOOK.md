@@ -11,9 +11,14 @@ you are marked clearly. A report lists every video with its numbers.
 
 ## Time and cost per video
 
-- Time: about {{TIME_PER_VIDEO}} per video of 10 to 12 minutes (the target is under 3 hours). Ten scripts
-  can therefore run all night and into the next day. The computer must stay on and awake.
-- Cost: about {{COST_PER_VIDEO}} per video. Each video is stopped once it has spent 4 USD (the cost cap),
+- Time: the one finished video so far (Dunkirk, 7.5 minutes, 2026-12-04) took about 10 hours while two other
+  videos rendered beside it on the same internet line. Alone it should take less, but that is not measured
+  yet; the 3 hour target is not met. Most of the time is spent downloading source footage (2 hours) and
+  judging pictures (7 hours). The batch renders one video at a time, so plan on one or two videos a night.
+  The computer must stay on and awake.
+- Cost: about 2 to 3 USD per video on the cost tracker's estimate (Dunkirk 2.90 USD, almost all vision and
+  text calls; Wellflow's balance fell by less than that). Narration on Elevate and images on Elevate and Algrow
+  are in your subscriptions. Each video is stopped once it has spent 4 USD (the cost cap),
   so no single video can run away with your credit.
 
 ## Before a batch: check what is left on each provider
