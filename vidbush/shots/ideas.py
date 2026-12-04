@@ -821,9 +821,13 @@ def screen_text_kind(text: str) -> str:
     else 'number' (any digit, spelled numbers included: a count, a measure, a date), else 'name' (reads_as_name:
     'Dover Castle, Kent'), else 'label' ('Guns and vehicles left behind')."""
     t = text.strip()
-    words = [w.strip(".,;:!?\"'()").lower() for w in t.split()]
+    raw = [w.strip(".,;:!?\"'()") for w in t.split()]
+    words = [w.lower() for w in raw]
     tails = [p.strip() for p in t.split(",")[1:]]
-    if (len(words) > LABEL_MAX_WORDS or any(w in CLAUSE_VERBS for w in words)
+    # a capitalised word is a name, not a verb ('Will Rogers'); the first word may be either, so it counts too
+    verbs = [w for k, w in enumerate(raw) if w.lower() in CLAUSE_VERBS and (k > 0 or not w[:1].isupper()
+                                                                        or len(raw) > 1 and raw[1][:1].islower())]
+    if (len(words) > LABEL_MAX_WORDS or verbs
             or any(p[:1].islower() and not re.search(r"\d", spelled_to_digits(p)) for p in tails)):
         return "clause"
     if re.search(r"\d", spelled_to_digits(t)):

@@ -223,7 +223,7 @@ def fix(shots: list[Shot], i: int, rules: list[str], ctx: Any) -> str:
 
 
 TEXT_FLAG = "text_dropped"
-_NEGATED = re.compile(r"\b(?:no|not|none|nor|neither|never|without|lacks?|lacking|missing)\b.*?(?:[.;]|$)", re.I)
+_NEGATED = re.compile(r"\b(?:no|not|none|nor|neither|never|without|lacks?|lacking|missing)\b.*?(?:[.;,]|$)", re.I)
 
 
 def picture_evidence(c: Optional[Candidate]) -> str:
@@ -244,11 +244,13 @@ def text_break(s: Shot) -> str:
     if spec is None or spec.kind not in I.TEXT_OVERLAY_KINDS:
         return ""
     texts = I.overlay_texts(spec)
-    if any(I.screen_text_kind(t) == "clause" for t in texts):
+    title = texts[:1]
+    if any(I.screen_text_kind(t) == "clause" for t in (title if spec.kind == MotionKind.lower_third else texts)):
         return "clause"
-    named = texts[:1] if spec.kind == MotionKind.lower_third else texts
+    if s.type == ShotType.motion_graphic:  # a designed card is its own picture: no photo to name
+        return ""
     evidence = picture_evidence(_pick(s))
-    if any(I.screen_text_kind(t) == "name" and not I.name_in(t, evidence) for t in named):
+    if any(I.screen_text_kind(t) == "name" and not I.name_in(t, evidence) for t in title):
         return "name_not_shown"
     return ""
 

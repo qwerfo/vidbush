@@ -169,7 +169,6 @@ def _plan(shotlist: ShotList, ctx: Any, mg_dir: Path) -> list[tuple[Any, MotionS
         spec = None
         if shot.overlay is not None and shot.type in OVERLAY_SHOT_TYPES:
             from .layouts.stage import GRAPHIC_DROPPED, PANEL_MIN_S
-            shot.flags = [f for f in shot.flags if f != GRAPHIC_DROPPED]
             # a text overlay starts at its anchor (start_at), so it renders only the rest of the shot, and it is
             # shown whole or not at all: under PANEL_MIN_S before the cut it is not shown
             left = shot.duration - shot.overlay.start_at
@@ -180,7 +179,8 @@ def _plan(shotlist: ShotList, ctx: Any, mg_dir: Path) -> list[tuple[Any, MotionS
             if spec is None:
                 ctx.log.warn(warn, shot=shot.id)
                 shot.layout_notes.append(warn)
-                shot.flags.append(GRAPHIC_DROPPED)
+                if GRAPHIC_DROPPED not in shot.flags:
+                    shot.flags.append(GRAPHIC_DROPPED)
             else:
                 jobs.append((shot, spec, mg_dir / f"{mg_key(spec, ctx.settings)}.mov", True))
         if spec is None and shot.overlay_path:
@@ -258,7 +258,9 @@ def render_all_motion(shotlist: ShotList, ctx: Any) -> tuple[ShotList, list[Path
     """Render motion graphic shots and overlays (cached by spec hash) and wire them into the shot list."""
     mg_dir = ctx.work / "mg"
     mg_dir.mkdir(parents=True, exist_ok=True)
-    from .layouts.stage import render_shot_layouts
+    from .layouts.stage import GRAPHIC_DROPPED, render_shot_layouts
+    for shot in shotlist.shots:  # re-decided below, by the layout stage and by _plan
+        shot.flags = [f for f in shot.flags if f != GRAPHIC_DROPPED]
     layout_seconds = render_shot_layouts(shotlist, ctx)
     if layout_seconds:
         ctx.log.info("layouts", render_seconds={k: round(v, 1) for k, v in layout_seconds.items()})

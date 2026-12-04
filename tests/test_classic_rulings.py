@@ -270,3 +270,18 @@ def test_name_stays_only_when_the_picture_names_it() -> None:
                                 portrait)) == ""
     still = ai("shot_001", 0, 0, title="Dover Castle")  # an AI still shows no real place
     assert R.text_break(_texted(B.callout_spec("Dover Castle, Kent"), still, ShotType.ai_image)) == "name_not_shown"
+
+
+def test_review_cases_names_negations_roles_and_the_qa_flag() -> None:
+    assert I.screen_text_kind("Will Rogers") == "name" and I.screen_text_kind("Was this the end") == "clause"
+    # the judge's negation ends at its comma: what it then says it sees still counts
+    seen = cand("shot_001", 0, 0, score=80.0, title="Harbour", judge_reason="no captions, Dover Castle above the harbour")
+    assert R.text_break(_texted(B.callout_spec("Dover Castle, Kent"), seen)) == ""
+    # a lower third's subtitle is a role: a long role never drops the named person
+    portrait = cand("shot_001", 0, 0, score=80.0, title="Portrait", judge_reason="A portrait of Admiral Ramsay")
+    spec = B.lower_third_spec("Vice-Admiral Bertram Ramsay", "Flag Officer commanding the Dover naval station")
+    assert R.text_break(_texted(spec, portrait)) == ""
+    s = _texted(B.callout_spec("Time was the real cargo"), real("shot_001", 0, 0))
+    R.text_ruling(ShotList(project_id="t", duration=5.0, shots=[s]))
+    from vidbush.judge import qa
+    assert "text_dropped" in qa._shot_flags(s, None, 70.0)

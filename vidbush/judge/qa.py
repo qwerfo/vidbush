@@ -32,7 +32,7 @@ from .judge import JUDGE_MOCK_FLAG, JUDGE_WORKERS, REJECT_RULES, narration_by_be
 
 QA_FLAGS = ("mock", "nc_nd", "standard_youtube_licence", "anachronism", "low_res", "no_match_accepted",
             "held_frame", "missing_media", "segment_repeat", "needs_motion_graphic", "below_floor", "borrowed_from_beat",
-            "small_archival", "designed_animation", "graphic_dropped")
+            "small_archival", "designed_animation", "graphic_dropped", "text_dropped")
 SOURCE_NOTES = "source_notes.json"
 SOURCE_LABELS = {"youtube": "YouTube", "pexels": "Pexels", "pixabay": "Pixabay", "wikimedia": "Wikimedia Commons",
                  "archive": "Internet Archive", "loc": "Library of Congress", "nasa": "NASA",
@@ -623,7 +623,7 @@ def _shot_flags(shot: Shot, post: Optional[float], threshold: float) -> list[str
     pool = set(shot.flags) | set(cand.flags if cand else [])
     if JUDGE_MOCK_FLAG in pool:
         pool.add("mock")
-    flags = [f for f in QA_FLAGS if f in pool]
+    flags = [f for f in QA_FLAGS if f in pool or any(p.startswith(f + ":") for p in pool)]  # text_dropped:<why>
     if post is not None and post < threshold:
         flags.append("post_render_low")
     return flags
