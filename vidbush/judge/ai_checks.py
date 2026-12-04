@@ -90,16 +90,18 @@ def check_still(shot: Shot, cand: Candidate, ctx: Any) -> dict[str, Any]:
         return {}
     if not isinstance(raw, dict) or raw.get("_mock"):
         return {}
-    given = raw.get("answers") if isinstance(raw.get("answers"), dict) else {}
+    # some models answer flat ({"subject": "no", ...}) instead of {"answers": {"subject": {"ok": ..}}}: both count
+    given = raw.get("answers") if isinstance(raw.get("answers"), dict) else raw
     answers: dict[str, dict[str, Any]] = {}
     unanswered: list[str] = []
     for q in QUESTIONS:
         a = given.get(q)
-        ok = _ok(a.get("ok")) if isinstance(a, dict) else None
+        ok = _ok(a.get("ok")) if isinstance(a, dict) else _ok(a)
         if ok is None:
             unanswered.append(q)
             continue
-        answers[q] = {"ok": ok, "reason": " ".join(str(a.get("reason") or "").split())[:200]}
+        reason = a.get("reason") if isinstance(a, dict) else ""
+        answers[q] = {"ok": ok, "reason": " ".join(str(reason or "").split())[:200]}
     if not answers:  # an empty or wrongly shaped reply says nothing about the still
         ctx.log.warn("ai still check reply unusable", shot=shot.id, candidate=cand.id)
         return {}
