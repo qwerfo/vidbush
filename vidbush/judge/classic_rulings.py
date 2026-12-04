@@ -8,8 +8,9 @@ classic path's final check, with the same constants (plan/vocab.py):
 A shot that breaks one takes, in order: its own real candidate that meets the floor, a real candidate of its
 beat, the previous real picture held over it, the next real picture started early over it, both neighbours
 meeting inside it; an AI still that is only too long keeps its last AI_HOLD_MAX_S while a neighbour holds the
-rest. With none of these the pick is kept, flagged ruling_kept:<rule> and logged as a warning: a shot is never
-left blank.
+rest; last, ruling B's loosely related real picture: the shot's own real candidate whose only fault is
+wrong_subject (no captions, logo, low resolution or anachronism), scored at least LOOSE_MIN. With none of these
+the pick is kept, flagged ruling_kept:<rule> and logged as a warning: a shot is never left blank.
 """
 from __future__ import annotations
 
@@ -22,6 +23,9 @@ from ..visuals.ai_images import needs_readable_text
 from .judge import AI_PHOTO, is_real, picture_kind
 
 KEPT_FLAG = "ruling_kept"
+# below this the judge saw no relation at all (Dunkirk 2026-12-04: a cartoon Viking 0, a NASA wind tunnel 8; the
+# right period beach artwork 35); such a picture is worse than the AI still it would replace
+LOOSE_MIN = 30.0
 
 
 def _pick(s: Shot) -> Optional[Candidate]:
@@ -151,6 +155,19 @@ def _borrowed(shots: list[Shot], i: int) -> Optional[Candidate]:
     return None
 
 
+def _loose(shots: list[Shot], i: int) -> Optional[Candidate]:
+    """Ruling B's last choice: the shot's best real file that only misses the specific subject (reject_reason
+    empty or wrong_subject alone) scored LOOSE_MIN or more, no anachronism, no branding, not breaking the repeat
+    ruling here."""
+    from .director_loop import asset_key, candidate_branding
+    s = shots[i]
+    pool = [c for c in s.candidates if c.id != s.selected and is_real(c) and c.local_path
+            and (c.score or 0.0) >= LOOSE_MIN and (c.reject_reason or "wrong_subject").strip() == "wrong_subject"
+            and "anachronism" not in c.flags
+            and not candidate_branding(c, s) and not repeat_break(shots, i, asset_key(c))]
+    return max(pool, key=lambda c: c.score or 0.0, default=None)
+
+
 def fix(shots: list[Shot], i: int, rules: list[str], ctx: Any) -> str:
     """Repair shots[i] for rules by the fallbacks in the module docstring. Returns what was done; shots[i] is
     removed from the list when a neighbour now covers it."""
@@ -191,6 +208,10 @@ def fix(shots: list[Shot], i: int, rules: list[str], ctx: Any) -> str:
             _retime(s)
             s.flags.append("ruling:ai_over_4s:trimmed")
             return f"{s.id}: {tag}; {nxt.id} starts at {cut}"
+    c = _loose(shots, i)
+    if c is not None:
+        _select(s, c, f"ruling:{tag}:loose_real")
+        return f"{s.id}: {tag}; loosely related real {c.id}"
     s.flags.append(f"{KEPT_FLAG}:{tag}")
     ctx.log.warn("ruling broken, no real picture or neighbour can cover the shot, pick kept", shot=s.id, rules=rules)
     return f"{s.id}: {tag}; nothing else can cover it, kept"

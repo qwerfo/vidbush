@@ -106,6 +106,23 @@ def test_a_ruling_with_nothing_to_cover_the_shot_keeps_the_pick_flagged_never_bl
     assert c.log.warnings
 
 
+def test_a_third_ai_still_with_no_neighbour_takes_a_loosely_related_real_picture_never_a_captioned_one():
+    shots = [shot(0, 30.0, 3.0, [ai("shot_000", 1, 1)]), shot(1, 33.0, 3.0, [ai("shot_001", 1, 2)]),
+             shot(2, 36.0, 3.0, [ai("shot_002", 1, 3),
+                                 real("shot_002", 2, 4, score=30.0, reject_reason="burned_in_captions"),
+                                 real("shot_002", 3, 5, score=35.0, reject_reason="wrong_subject"),
+                                 real("shot_002", 5, 7, score=8.0, reject_reason="wrong_subject"),
+                                 real("shot_002", 4, 6, score=40.0, reject_reason="wrong_subject",
+                                      flags=["anachronism"])])]
+    out, c, _ = run(shots)
+    assert out[2].selected == "shot_002_local_3" and "ruling:ai_run_over_two:loose_real" in out[2].flags
+    assert not c.log.warnings
+    out[2].candidates[2].score = 8.0  # nothing the judge saw any relation in: the AI still is kept, flagged
+    out[2].selected = "shot_002_ai_image_1"
+    out2, c2, _ = run(out)
+    assert out2[2].selected == "shot_002_ai_image_1" and c2.log.warnings
+
+
 def test_ai_still_named_person_is_refused_at_generation_and_not_retried(ctx, monkeypatch):
     from vidbush.visuals import ai_images
     takes: list[int] = []
