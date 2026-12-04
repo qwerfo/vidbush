@@ -29,7 +29,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Literal, Optional, Protocol, runtime_checkable
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, unquote, urlencode, urlparse
 
 from pydantic import Field
 
@@ -604,3 +604,25 @@ class BaseAdapter:
 
     def timeout(self, settings: Settings) -> float:
         return settings.sources.timeout_s
+
+
+_TRACKING = re.compile(r"^(utm_[a-z]+|fbclid|gclid|ref|ref_src)$", re.I)
+_WM_THUMB = re.compile(r"/wikipedia/commons/thumb/[0-9a-f]/[0-9a-f]{2}/([^/]+)/[^/]+$")
+_WM_FILE = re.compile(r"/wikipedia/commons/[0-9a-f]/[0-9a-f]{2}/([^/]+)$")
+
+
+def canonical_url(url: str) -> str:
+    """One key per picture whatever link found it: tracking parameters dropped, host lowercased, a Wikimedia
+    upload (original or thumbnail) keyed by its file name (Dunkirk 2026-12-04: one Commons photo reached two
+    shots 3 s apart through links that differed only in utm_source)."""
+    u = (url or "").strip()
+    if "://" not in u:
+        return u
+    p = urlparse(u)
+    host = p.netloc.lower()
+    if host == "upload.wikimedia.org":
+        m = _WM_THUMB.search(p.path) or _WM_FILE.search(p.path)
+        if m:
+            return "wikimedia:" + unquote(m.group(1)).replace(" ", "_")
+    q = urlencode([(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if not _TRACKING.match(k)])
+    return p._replace(netloc=host, query=q, fragment="").geturl()

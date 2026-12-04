@@ -426,3 +426,17 @@ def test_parallel_fetch_keeps_the_assets_of_the_one_by_one_walk(make_ctx) -> Non
     got = registry._fetch_raws(_shot(typ=ShotType.footage), plan, {"archive": Some()}, ctx, 4, "video")
     assert [c.id for c in got] == ["a0c0", "a2c0", "a3c0", "a5c0"]
     assert sorted(fetched) == [0, 1, 2, 3, 4, 5]
+
+
+def test_one_picture_has_one_key_whatever_link_found_it() -> None:
+    from vidbush.judge.director_loop import asset_key as judge_key
+    orig = "https://upload.wikimedia.org/wikipedia/commons/8/88/Dunkirk_NYP68075.jpg"
+    links = [orig + "?utm_source=en.wikipedia.org&utm_campaign=index", orig + "?utm_source=commons.wikimedia.org",
+             "https://upload.wikimedia.org/wikipedia/commons/thumb/8/88/Dunkirk_NYP68075.jpg/800px-Dunkirk_NYP68075.jpg"]
+    assert {registry.asset_key(u) for u in links} == {"wikimedia:Dunkirk_NYP68075.jpg"}
+    assert len({judge_key(Candidate(id=f"c{i}", source=SourceKind.webimage, url=u, media="image"))
+                for i, u in enumerate(links)}) == 1
+    assert registry.asset_key("https://www.youtube.com/watch?v=abc&utm_source=x") == \
+        "https://www.youtube.com/watch?v=abc"
+    assert registry.asset_key("https://www.youtube.com/watch?v=abc") != registry.asset_key(
+        "https://www.youtube.com/watch?v=abd")

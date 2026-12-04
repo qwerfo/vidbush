@@ -160,7 +160,7 @@ def shot_media(shot: Shot) -> Optional[Media]:
 
 
 def asset_key(url: str) -> str:
-    return url.strip()
+    return base.canonical_url(url)
 
 
 def raw_key(raw: RawResult) -> str:

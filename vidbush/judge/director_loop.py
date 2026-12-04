@@ -143,7 +143,8 @@ def _ranked(shot: Shot) -> list[Candidate]:
 
 def asset_key(c: Candidate) -> str:
     """Identity of the underlying asset: canonical URL first, since files are copied per shot."""
-    return c.url or c.local_path or c.id
+    from ..source.base import canonical_url
+    return canonical_url(c.url) if c.url else (c.local_path or c.id)
 
 
 # ---------------------------------------------------------------- AI shots
