@@ -11,12 +11,17 @@ meeting inside it; an AI still that is only too long keeps its last AI_HOLD_MAX_
 rest; last, ruling B's loosely related real picture: the shot's own real candidate whose only fault is
 wrong_subject (no captions, logo, low resolution or anachronism), scored at least LOOSE_MIN. With none of these
 the pick is kept, flagged ruling_kept:<rule> and logged as a warning: a shot is never left blank.
+Last, ruling A on on-screen text (text_ruling): a text overlay that types out a clause, or names a person or
+place the selected picture's own evidence does not name, is dropped and flagged text_dropped:<why>.
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Optional
 
-from ..models import Candidate, Shot, ShotList, ShotType
+from ..models import Candidate, MotionKind, Shot, ShotList, ShotType
+from ..shots import ideas as I
+from ..shots.rules import PLAIN
 from ..plan import vocab as V
 from ..plan.live import _merge, can_cover, split_between
 from ..visuals.ai_images import needs_readable_text
@@ -217,6 +222,50 @@ def fix(shots: list[Shot], i: int, rules: list[str], ctx: Any) -> str:
     return f"{s.id}: {tag}; nothing else can cover it, kept"
 
 
+TEXT_FLAG = "text_dropped"
+_NEGATED = re.compile(r"\b(?:no|not|none|nor|neither|never|without|lacks?|lacking|missing)\b.*?(?:[.;]|$)", re.I)
+
+
+def picture_evidence(c: Optional[Candidate]) -> str:
+    """What the picture itself is known to show: an image's own title and description, and what the judge saw
+    in it, minus what the judge says it does not show ('none shows Ramsay'). A video's title and description
+    describe the whole video, not the clip, and an AI still shows no real person or place: neither counts."""
+    if c is None or not is_real(c):
+        return ""
+    own = [c.title, c.description] if c.media == "image" else []
+    return " ".join(own + [_NEGATED.sub(" ", c.judge_reason)])
+
+
+def text_break(s: Shot) -> str:
+    """Why a shot's text overlay breaks ruling A, else '': a clause (narration typed out), or a name the
+    selected picture's own evidence does not name. Numbers, dates and short labels pass; a lower third's subtitle
+    is a role, so only its title must be named."""
+    spec = s.overlay
+    if spec is None or spec.kind not in I.TEXT_OVERLAY_KINDS:
+        return ""
+    texts = I.overlay_texts(spec)
+    if any(I.screen_text_kind(t) == "clause" for t in texts):
+        return "clause"
+    named = texts[:1] if spec.kind == MotionKind.lower_third else texts
+    evidence = picture_evidence(_pick(s))
+    if any(I.screen_text_kind(t) == "name" and not I.name_in(t, evidence) for t in named):
+        return "name_not_shown"
+    return ""
+
+
+def text_ruling(sl: ShotList) -> list[str]:
+    """Ruling A on the selected shot list: a text overlay that breaks it (text_break) is dropped and the shot
+    plays its picture plain. Maps, charts and layouts are not text overlays and are left as they are."""
+    notes = []
+    for s in sl.shots:
+        why = text_break(s)
+        if why:
+            notes.append(f"{s.id}: text {I.overlay_title(s.overlay)!r} dropped, {why}")
+            s.overlay, s.overlay_path, s.type = None, "", PLAIN.get(s.type, s.type)
+            s.flags.append(f"{TEXT_FLAG}:{why}")
+    return notes
+
+
 def enforce_rulings(sl: ShotList, ctx: Any) -> list[str]:
     """The AI still rulings, then the repeat ruling, on the selected classic shot list; notes per repair."""
     notes: list[str] = []
@@ -233,6 +282,7 @@ def enforce_rulings(sl: ShotList, ctx: Any) -> list[str]:
                 i += 1
     for k, s in enumerate(sl.shots):
         s.index = k
+    notes += text_ruling(sl)
     for n in notes:
         ctx.log.info("ruling enforced", note=n)
     return notes

@@ -211,3 +211,62 @@ def test_video_cover_crop_is_centred_without_faces_and_none_when_faces_cannot_fi
     assert fc.cover_scale(1920, 1080) == fc.cover_scale(1920, 1080, (0.5, 0.5))
     monkeypatch.setattr(placement, "faces_of", lambda p: ((0.0, 0.3, 0.1, 0.5), (0.9, 0.3, 1.0, 0.5)))
     assert segment.video_cover_at(c, 2.4, 16 / 9) is None
+
+
+# ---------------------------------------------------------------- on-screen text (ruling A)
+
+import pytest  # noqa: E402
+
+from vidbush.mg import builders as B  # noqa: E402
+
+
+@pytest.mark.parametrize("text,kind", [
+    ("Shallow water, no deep berths", "clause"), ("Risk of bombing at the wall", "clause"),
+    ("Time was the real cargo", "clause"), ("East Mole, nearly a mile long", "clause"),
+    ("May 24, 1940", "number"), ("34,657 to 45,000 MEN", "number"), ("About 239,000 via the mole", "number"),
+    ("Guns and vehicles left behind", "label"), ("Dover Castle, Kent", "name"),
+    ("Vice-Admiral Bertram Ramsay", "name")])
+def test_screen_text_kind(text: str, kind: str) -> None:
+    assert I.screen_text_kind(text) == kind
+
+
+def _texted(spec: Any, c: Candidate, typ: ShotType = ShotType.image_overlay) -> Shot:
+    s = Shot(id="shot_001", beat_id="b1", scene_id="s1", start=0.0, end=5.0, duration=5.0, type=typ,
+             intent="x", candidates=[c], overlay=spec, overlay_path="mg.mov")
+    s.selected = c.id
+    return s
+
+
+@pytest.mark.parametrize("text", ["Shallow water, no deep berths", "Time was the real cargo"])
+def test_clause_text_dropped_and_shot_plays_plain(text: str) -> None:
+    s = _texted(B.callout_spec(text), real("shot_001", 0, 0, title="Soldiers wading out at Dunkirk"))
+    notes = R.text_ruling(ShotList(project_id="t", duration=5.0, shots=[s]))
+    assert notes and s.overlay is None and s.overlay_path == "" and s.type == ShotType.image
+    assert "text_dropped:clause" in s.flags
+    assert seat.validate_idea({"beat_id": "b1", "family": "footage", "intent": "x", "overlay": {
+        "kind": "callout", "payload": {"title": text}}}, {"b1"}, None).overlay is None
+
+
+@pytest.mark.parametrize("text", ["May 24, 1940", "Guns and vehicles left behind"])
+def test_numbers_dates_and_short_labels_stay(text: str) -> None:
+    s = _texted(B.callout_spec(text), real("shot_001", 0, 0))
+    assert R.text_ruling(ShotList(project_id="t", duration=5.0, shots=[s])) == [] and s.overlay is not None
+
+
+def test_name_stays_only_when_the_picture_names_it() -> None:
+    # a video's own title and description describe the whole video; the judge said Ramsay is not in the clip
+    clip = cand("shot_001", 0, 0, score=80.0, media="video", title="Ramsay and the Dunkirk tunnels",
+                description="Vice Admiral Bertram Ramsay in tunnels under Dover Castle",
+                judge_reason="Beach scenes of troops, but none shows Ramsay, naval uniform, or desk maps.")
+    s = _texted(B.lower_third_spec("Vice-Admiral Bertram Ramsay", "Flag Officer, Dover"), clip,
+                ShotType.footage_overlay)
+    assert R.text_break(s) == "name_not_shown"
+    crowd = cand("shot_001", 0, 0, score=80.0, title="Crowd in a street", judge_reason="Crowd footage, no castle in view")
+    assert R.text_break(_texted(B.callout_spec("Dover Castle, Kent"), crowd)) == "name_not_shown"
+    castle = real("shot_001", 0, 0, title="Dover Castle from the harbour, 1940")
+    assert R.text_break(_texted(B.callout_spec("Dover Castle, Kent"), castle)) == ""
+    portrait = cand("shot_001", 0, 0, score=80.0, title="Portrait", judge_reason="A portrait of Admiral Ramsay at his desk")
+    assert R.text_break(_texted(B.lower_third_spec("Vice-Admiral Bertram Ramsay", "Flag Officer, Dover"),
+                                portrait)) == ""
+    still = ai("shot_001", 0, 0, title="Dover Castle")  # an AI still shows no real place
+    assert R.text_break(_texted(B.callout_spec("Dover Castle, Kent"), still, ShotType.ai_image)) == "name_not_shown"

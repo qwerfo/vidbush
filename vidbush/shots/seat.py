@@ -437,7 +437,7 @@ def validate_idea(item: Any, beat_ids: set[str], research: Optional[Research],
         return None
     narration = (texts or {}).get(idea.beat_id, "")
     idea.overlay = _overlay(raw_overlay, research, idea.intent, narration) if raw_overlay else None
-    if I.spec_repeats_narration(idea.overlay, narration):
+    if I.spec_repeats_narration(idea.overlay, narration) or I.spec_clause_text(idea.overlay):
         idea.overlay = None
     idea = _clean_text(idea)
     if idea.family != "motion":

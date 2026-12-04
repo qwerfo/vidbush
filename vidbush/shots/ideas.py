@@ -808,6 +808,51 @@ def label_ok(spec: Optional[MotionSpec], must_show: list[str]) -> bool:
     return bool(words) and any(_holds_words(label_key(m), words[-1]) for m in must_show)
 
 
+# Adam's ruling A: on-screen text adds what the picture cannot (a number with its unit, a date, a name, a short
+# label); a stretch of the narration typed over footage, restated or paraphrased, is never shown
+LABEL_MAX_WORDS = 5
+CLAUSE_VERBS = {"is", "are", "was", "were", "be", "been", "being", "has", "have", "had", "do", "does", "did",
+                "will", "would", "can", "could", "should", "must", "shall"}
+
+
+def screen_text_kind(text: str) -> str:
+    """What a piece of on-screen text is: 'clause' (more than LABEL_MAX_WORDS words, a finite verb, or a second
+    lowercase phrase after a comma with no number: 'Time was the real cargo', 'Shallow water, no deep berths'),
+    else 'number' (any digit, spelled numbers included: a count, a measure, a date), else 'name' (reads_as_name:
+    'Dover Castle, Kent'), else 'label' ('Guns and vehicles left behind')."""
+    t = text.strip()
+    words = [w.strip(".,;:!?\"'()").lower() for w in t.split()]
+    tails = [p.strip() for p in t.split(",")[1:]]
+    if (len(words) > LABEL_MAX_WORDS or any(w in CLAUSE_VERBS for w in words)
+            or any(p[:1].islower() and not re.search(r"\d", spelled_to_digits(p)) for p in tails)):
+        return "clause"
+    if re.search(r"\d", spelled_to_digits(t)):
+        return "number"
+    return "name" if reads_as_name(t) else "label"
+
+
+def overlay_texts(spec: MotionSpec) -> list[str]:
+    """The title and subtitle a text overlay shows, non-empty."""
+    return [str(t).strip() for t in (overlay_title(spec), spec.payload.get("subtitle")) if t and str(t).strip()]
+
+
+def spec_clause_text(spec: Optional[MotionSpec]) -> bool:
+    """A text overlay showing a clause (screen_text_kind): narration typed over the picture, never allowed."""
+    return spec is not None and spec.kind in TEXT_OVERLAY_KINDS and any(
+        screen_text_kind(t) == "clause" for t in overlay_texts(spec))
+
+
+def name_in(name: str, evidence: str) -> bool:
+    """The picture's own evidence names it: a person (a title word in the name, 'Vice-Admiral Bertram Ramsay')
+    by the surname, any other name by all its words; only the part before a comma ('Dover Castle' of
+    'Dover Castle, Kent'), stop words and titles left out."""
+    toks = [t for t in norm_tokens(name.split(",")[0]) if t not in STOP]
+    person = any(t in TITLE_WORDS for t in toks)
+    toks = [t for t in toks if t not in TITLE_WORDS and t != "vice"]
+    said = f" {' '.join(norm_tokens(evidence))} "
+    return bool(toks) and all(f" {t} " in said for t in (toks[-1:] if person else toks))
+
+
 def filler_subtitle(text: str) -> bool:
     """A subtitle that adds nothing under a name: only a country, or only a decade or year ('1950s', '2010S').
     A person's role is not filler."""
