@@ -154,3 +154,5 @@ Before and after. The stored v3 picks cannot be replayed on today's code (pools 
 | loose (film pool) | 0 | 20.2 | 0 | 8.2 |
 | designed card | 0 | 17.5 | 0 | 68.2 |
 | AI still | 42.7 | 42.7 | 53.5 | 57.0 |
+
+Viewer check of the v3 renders (contact sheets, helpers that had not seen the work): alaska_v3 black 1, incomplete graphics 5, typed narration 1 (burned-in captions run under every frame by design), other 25; dunkirk_v3 black 0, incomplete 2, typed 1, other 27. Most "other" faults are pictures off the words (modern museum signs, vlog selfies, a stadium for Barrow) and repeats within a minute. The v4 viewer check did not run in the session's time: the renders finished too late.
