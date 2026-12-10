@@ -34,7 +34,7 @@ from .jobs import make_job
 from .panel import DOCK_S, NEVER, PanelPlan, change_time, large_rect
 from .timing import anchor_span
 
-LAYOUT_RENDER_VERSION = "layouts-10"  # bump when drawing code changes pixels
+LAYOUT_RENDER_VERSION = "layouts-11"  # bump when drawing code changes pixels
 PANEL_HOLD_S = 2.5  # a panel stays this long after its last element is spoken, then leaves
 PANEL_MIN_S = 3.0  # a panel is on screen at least this long from its first word, else it is not shown
 FULL_MIN_S, FULL_MAX_S = 3.0, 7.0  # a full layout lasts at least FULL_MIN_S from its first word to the cut
@@ -208,7 +208,9 @@ def _said_in(name: str, words: Any, shot: Shot) -> bool:
 def legacy_panel(shot: Shot, words: Any = ()) -> Optional[Any]:
     """A planned map or chart inset (old MotionSpec overlay) as a panel LayoutSpec: every marker or bar named
     inside the shot is an element anchored on its name, so it appears when named; one not named there appears
-    with the panel (the old inset showed it whole), never dropping the whole graphic for an unspoken label."""
+    with the panel (the old inset showed it whole), never dropping the whole graphic for an unspoken label.
+    None (the old inset path, mg/inset.py) when the payload has what a panel does not draw: shaded regions,
+    arrows or free labels on a map, more than one series on a chart."""
     from ...models import LayoutElement, LayoutSpec, MotionKind
     from ..inset import is_inset
     ov = shot.overlay
@@ -219,6 +221,10 @@ def legacy_panel(shot: Shot, words: Any = ()) -> Optional[Any]:
     except Exception:  # noqa: BLE001  an invalid payload stays on the old path
         return None
     els: list[Any] = []
+    if ov.kind == MotionKind.map and (pay.shaded_regions or pay.arrows or pay.labels):
+        return None
+    if ov.kind != MotionKind.map and len(pay.series) > 1:
+        return None
     if ov.kind == MotionKind.map:
         names: list[str] = []
         for m in pay.markers:
@@ -272,19 +278,33 @@ def _key(job: LayoutJob, plan: Optional[PanelPlan]) -> str:
 
 
 def render_shot_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
-    """Render every shot's layout; returns render seconds per kind (summed), for the stage report."""
+    """Render every shot's layout; returns render seconds per kind (summed), for the stage report. A legacy
+    inset converted to a panel that is then not shown (a place that does not resolve, no word timings, under
+    3 s on screen) goes back to its old inset: a planned map or chart never vanishes."""
+    legacy: dict[str, Any] = {}
     nar = None
     for s in shotlist.shots:
         if s.layout is None and s.overlay is not None and nar is None:
             nar = ctx.maybe_load("narration", Narration)
         conv = legacy_panel(s, nar.words if nar is not None else ())
         if conv is not None:
+            legacy[s.id] = s.overlay
             s.layout, s.overlay, s.overlay_path = conv, None, ""
             s.layout_notes = ["legacy map or chart inset converted to a word-timed, placed panel"]
+    seconds = _render_layouts(shotlist, ctx)
+    for s in shotlist.shots:
+        if s.id in legacy and not s.overlay_path and s.selected != f"{s.id}_layout_1":
+            s.layout, s.overlay = None, legacy[s.id]
+            s.flags = [f for f in s.flags if f != GRAPHIC_DROPPED]
+            s.layout_notes.append("panel not shown whole; the old inset is kept")
+    return seconds
+
+
+def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
     shots = [s for s in shotlist.shots if s.layout is not None]
     if not shots:
         return {}
-    nar = nar or ctx.maybe_load("narration", Narration)
+    nar = ctx.maybe_load("narration", Narration)
     if nar is None or not nar.words:  # no word timings: render nothing (specs are kept), shots show pictures
         ctx.log.warn("layouts skipped: no narration word timings")
         for s in shots:
@@ -334,6 +354,7 @@ def render_shot_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
                 spec.presentation = "full"
                 shot.layout_notes.append(f"panel not placed ({why[:120]}); shown full frame instead")
                 job, pres = build(), "full"
+                shot.type = ShotType.motion_graphic
             else:
                 previous = plan.position
                 shot.layout_notes.append(f"panel {pres} at {why}")

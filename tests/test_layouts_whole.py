@@ -50,6 +50,7 @@ def test_split_with_a_missing_picture_is_dropped_and_the_shot_keeps_its_picture(
     assert not any(c.id == "s_layout_1" for c in shot.candidates)
     assert any("not shown" in n and "s_gone not found" in n for n in shot.layout_notes)
     assert not list(tmp_path.glob("mg/layout_*"))
+    assert "graphic_dropped" in shot.flags  # flagged, with the reason in layout_notes
 
 
 def test_full_layout_with_late_words_enters_on_them_over_the_picture(tmp_path):
@@ -96,3 +97,61 @@ def test_still_move_is_widened_so_every_face_stays_whole():
     side = 1 / held["zoom0"]
     assert changed and held["x0"] - side / 2 <= face[0] and held["x0"] + side / 2 >= face[2]
     assert keep_faces(kb, []) == (kb, False)
+
+
+def test_panel_with_no_clear_position_is_shown_full_frame_for_the_whole_shot(tmp_path, monkeypatch):
+    """A panel that finds no clear place over its picture is shown full frame, timed and sized like any full
+    layout (not with the panel's trimmed window)."""
+    from vidbush.mg.layouts import placement, stage
+    monkeypatch.setattr(stage, "underlying_frames", lambda *a, **k: [np.zeros((90, 160, 3), np.uint8)] * 4)
+    monkeypatch.setattr(placement, "choose", lambda *a, **k: placement.Placement(None, None, "no clear position", {}))
+    seen = {}
+
+    def fake_full(job, out, alpha=False):
+        seen.update(duration=job.duration, appear=[c.appear for c in job.cues], pres=job.spec.presentation)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"x")
+        return 0.0
+    monkeypatch.setattr(stage, "render_full", fake_full)
+    own = Candidate(id="s_pic", source="wikimedia", local_path=_still(tmp_path / "own.png"))
+    spec = LayoutSpec(kind="table", presentation="panel", elements=[
+        LayoutElement(role="row", text="the sea route", anchor="sea route"),
+        LayoutElement(role="row", text="Alaska", anchor="Alaska")])
+    shot = Shot(id="s", beat_id="b", start=0, end=7, duration=7.0, type="image", intent="x", layout=spec,
+                candidates=[own], selected="s_pic")
+    ctx = _ctx(tmp_path, Narration(audio_path="", duration=10, words=_words(0.2)))  # "sea" at 0.5 s
+    render_shot_layouts(ShotList(project_id="p", duration=7, shots=[shot]), ctx)
+    assert any("shown full frame" in n for n in shot.layout_notes)
+    assert shot.selected == "s_layout_1"  # the full clip is the shot's picture
+    assert seen["duration"] == 7.0  # to the cut, not the panel's window
+    assert min(seen["appear"]) == 0.0 and max(seen["appear"]) > 0.5  # still timed on the narration
+    assert seen["pres"] == "full"
+
+
+def test_a_classic_inset_the_panel_cannot_show_whole_keeps_its_old_path(tmp_path, monkeypatch):
+    """Shaded regions, arrows, free labels and extra series are not drawn by a placed panel, so such an inset
+    is never converted; one converted whose panel is then not shown (a place that does not resolve) goes back
+    to the old inset."""
+    from vidbush.mg.layouts.stage import legacy_panel
+    from vidbush.models import MotionSpec
+
+    def inset(kind, payload):
+        return MotionSpec(kind=kind, duration=6.0, background="transparent", payload=payload)
+    marker = {"lat": 64.5, "lon": -165.4, "label": "Nome"}
+    shaded = inset("map", {"center": [64, -152], "markers": [marker], "shaded_regions": ["Alaska"]})
+    two = inset("bar_chart", {"labels": ["a", "b"], "series": [{"values": [1, 2]}, {"values": [3, 4]}]})
+    plain = inset("map", {"center": [64, -152], "markers": [marker]})
+    lost = inset("map", {"center": [64, -152], "markers": [dict(marker, label="Qwxzyville")]})
+    for ov, conv in ((shaded, False), (two, False), (plain, True)):
+        s = Shot(id="s", beat_id="b", start=0, end=6, duration=6.0, type="image_overlay", intent="x", overlay=ov)
+        assert (legacy_panel(s) is not None) == conv
+    own = Candidate(id="s_pic", source="wikimedia", local_path=_still(tmp_path / "own.png"))
+    shot = Shot(id="s", beat_id="b", start=0, end=6, duration=6.0, type="image_overlay", intent="x", overlay=lost,
+                candidates=[own], selected="s_pic")
+    from vidbush.mg.layouts import stage
+    monkeypatch.setattr(stage, "underlying_frames", lambda *a, **k: [])  # default corner, no media read
+    ctx = _ctx(tmp_path, Narration(audio_path="", duration=10, words=_words(0.2)))
+    render_shot_layouts(ShotList(project_id="p", duration=6, shots=[shot]), ctx)
+    assert shot.layout is None and shot.overlay == lost  # the old inset renders at its own lat, lon
+    assert shot.selected == "s_pic" and "graphic_dropped" not in shot.flags
+    assert any("old inset" in n for n in shot.layout_notes)
