@@ -89,9 +89,9 @@ def assemble(shotlist: ShotList, ctx: Any) -> tuple[Path, ShotList]:
     tmp = _mux(videos, audio, final, ctx.work)
     intro_s = intro[2] / fps if intro else 0.0
     check_sound(tmp, ctx, shotlist, intro_s)  # a file without the narration never becomes final.mp4
-    tmp.replace(final)
     total_frames = body_frames + (intro[2] if intro else 0) + (outro[2] if outro else 0)
-    report = verify(final, fps, ctx.log, total_frames)
+    report = verify(tmp, fps, ctx.log, total_frames)  # a file with the wrong length or drift never becomes final.mp4
+    tmp.replace(final)
     report.update({"intro_duration": intro_s, "outro_duration": outro[2] / fps if outro else 0.0})
     write_json(ctx.work / "assembly.json", report)
     _write_caption_sidecars(lines, ctx, intro_s)

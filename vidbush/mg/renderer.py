@@ -30,7 +30,7 @@ from ..util import ToolError, run, stable_hash, write_json
 
 OVERLAY_SHOT_TYPES = {ShotType.footage_overlay, ShotType.image_overlay, ShotType.ai_image, ShotType.ai_video}
 REMOTION_DIR = "renderer"
-MG_RENDER_VERSION = "mg-8"  # mg-8: a failed or invalid spec renders nothing, never a text overlay of its title
+MG_RENDER_VERSION = "mg-9"  # mg-9: a strap or callout box opens and closes with its text (never empty)
 # Bare full-frame text cards (title card, text card, callout) are not rendered (V2 layouts): run 1's beige text
 # cards restating the caption were the most noticed fault. A shot planned as one shows its best real picture.
 BARE_TEXT_KINDS = {MotionKind.title_card, MotionKind.text_overlay, MotionKind.callout}
@@ -168,10 +168,19 @@ def _plan(shotlist: ShotList, ctx: Any, mg_dir: Path) -> list[tuple[Any, MotionS
                 jobs.append((shot, spec, mg_dir / f"{mg_key(spec, ctx.settings)}.mp4", False))
         spec = None
         if shot.overlay is not None and shot.type in OVERLAY_SHOT_TYPES:
-            # a text overlay starts at its anchor (start_at), so it renders only the rest of the shot
-            spec, warn = prepare_spec(shot.overlay, shot.duration - shot.overlay.start_at, shotlist, True)
+            from .layouts.stage import GRAPHIC_DROPPED, PANEL_MIN_S
+            # a text overlay starts at its anchor (start_at), so it renders only the rest of the shot, and it is
+            # shown whole or not at all: under PANEL_MIN_S before the cut it is not shown
+            left = shot.duration - shot.overlay.start_at
+            if left >= PANEL_MIN_S - 1e-6:
+                spec, warn = prepare_spec(shot.overlay, left, shotlist, True)
+            else:
+                warn = f"{shot.overlay.kind.value} not shown: {left:.1f} s before the cut, under {PANEL_MIN_S:g} s"
             if spec is None:
                 ctx.log.warn(warn, shot=shot.id)
+                shot.layout_notes.append(warn)
+                if GRAPHIC_DROPPED not in shot.flags:
+                    shot.flags.append(GRAPHIC_DROPPED)
             else:
                 jobs.append((shot, spec, mg_dir / f"{mg_key(spec, ctx.settings)}.mov", True))
         if spec is None and shot.overlay_path:
@@ -249,7 +258,9 @@ def render_all_motion(shotlist: ShotList, ctx: Any) -> tuple[ShotList, list[Path
     """Render motion graphic shots and overlays (cached by spec hash) and wire them into the shot list."""
     mg_dir = ctx.work / "mg"
     mg_dir.mkdir(parents=True, exist_ok=True)
-    from .layouts.stage import render_shot_layouts
+    from .layouts.stage import GRAPHIC_DROPPED, render_shot_layouts
+    for shot in shotlist.shots:  # re-decided below, by the layout stage and by _plan
+        shot.flags = [f for f in shot.flags if f != GRAPHIC_DROPPED]
     layout_seconds = render_shot_layouts(shotlist, ctx)
     if layout_seconds:
         ctx.log.info("layouts", render_seconds={k: round(v, 1) for k, v in layout_seconds.items()})

@@ -124,7 +124,7 @@ def _outputs_exist(rec: StageRecord) -> bool:
 def run_project(settings: Settings, project_id: str, stages: Optional[dict[str, StageFn]] = None,
                 force: Iterable[str] = (), until: Optional[str] = None, echo: bool = True,
                 on_progress: Optional[Callable[[Project], None]] = None,
-                cost_cap: Optional[float] = None) -> Project:
+                cost_cap: Optional[float] = None, edit_render: bool = False) -> Project:
     """Run every pending stage in order under the project lock. Done stages with outputs on disk are
     skipped; a stage that runs forces every stage downstream of it (STAGE_INPUTS).
 
@@ -133,20 +133,24 @@ def run_project(settings: Settings, project_id: str, stages: Optional[dict[str, 
     pending, or at the boundary) and the project is marked needs_review (costcap.py). CheapSeatDown (every
     cheap provider of a describe, classify or audit seat is down) stops the run the same way.
 
-    Explicitly forced stages read the snapshot of the stage before them (context.shotlist_source)."""
+    Explicitly forced stages read the snapshot of the stage before them (context.shotlist_source), except in
+    the render of an edit (edit_render, set by editor.ops.apply_and_render): there the stages are forced
+    because the working shot list was just edited, so they read that edit."""
     root = project_dir(settings, project_id)
     with lock.project_lock(root, project_id, owner=f"run_project {project_id}"):
-        return _run_locked(settings, project_id, stages, set(force), until, echo, on_progress, cost_cap)
+        return _run_locked(settings, project_id, stages, set(force), until, echo, on_progress, cost_cap,
+                           edit_render)
 
 
 def _run_locked(settings: Settings, project_id: str, stages: Optional[dict[str, StageFn]], force: set[str],
                 until: Optional[str], echo: bool, on_progress: Optional[Callable[[Project], None]],
-                cost_cap: Optional[float] = None) -> Project:
+                cost_cap: Optional[float] = None, edit_render: bool = False) -> Project:
     from .stages import STAGE_FUNCS
     funcs = stages or STAGE_FUNCS
     project = load_project(settings, project_id)
     ctx = build_context(settings, project, echo=echo)
     ctx.extra["forced"] = set(force)
+    ctx.extra["edit_render"] = edit_render
     ctx.seats.cost_cap = cost_cap
     project.status = "running"
     costcap.reset(ctx)

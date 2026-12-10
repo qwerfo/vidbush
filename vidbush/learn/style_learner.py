@@ -19,6 +19,7 @@ from typing import Any, Optional
 
 import cv2
 
+from .. import prompt_set
 from ..config import Settings, load_style_profile, save_yaml
 from ..models import CARDS_KEY, OVERLAYS_KEY, SHOT_TYPES, PacingProfile, StyleProfile, TypePacing
 from ..providers.base import CostTracker
@@ -41,6 +42,23 @@ CLASSIFY_PROMPT = ("Labels: footage (live action video), footage_overlay (video 
                    "(a still with a graphic overlay), ai_image (an AI generated still), ai_video (AI generated "
                    "motion), motion_graphic (full frame map, chart, number or title card), talking_head (a person "
                    "speaking to camera), unknown. Ignore burned captions and black letterbox bars. Pick one label.")
+
+
+# prompt set fable1 (docs/FABLE_PROMPTS.md): only "type" is read, so only "type" is asked for
+CLASSIFY_SYSTEM_FABLE1 = (
+    "You label one shot of a reference documentary video from two of its frames, taken at one third and two "
+    "thirds of the shot. The labels are counted to learn how much of the video is footage, stills, graphics "
+    "over a picture and full-frame graphics, so label what the viewer sees, not what the shot is about. Reply "
+    "with strict JSON only, no prose: {\"type\": \"<label>\"}.")
+CLASSIFY_PROMPT_FABLE1 = (
+    "Labels: footage (live action video: things in the scene move between the two frames), image (a still "
+    "photo, painting or page: the same picture in both frames apart from a slow zoom or pan), footage_overlay "
+    "(video with a graphic over part of it: a map, chart, table or document panel, a label or a number), "
+    "image_overlay (a still with such a graphic over part of it), motion_graphic (a map, chart, number, table "
+    "or title card that fills the whole frame with no picture behind it), ai_image or ai_video (only when the "
+    "picture has plain signs of generation, such as warped lettering or melted hands; when unsure use image or "
+    "footage), talking_head (a person speaking to camera), unknown (you cannot tell). A burned-in caption of "
+    "the narration and black letterbox bars are not an overlay: ignore them. Pick one label.")
 
 
 class LearnError(RuntimeError):
@@ -99,7 +117,9 @@ def classify_shots(keyframes: list[list[str]], seats: Seats) -> list[str]:
     def one(images: list[str]) -> str:
         if not images:
             return "unknown"
-        res = seats.vision_json("cheap_classifier", "classify", CLASSIFY_SYSTEM, CLASSIFY_PROMPT, images,
+        res = seats.vision_json("cheap_classifier", "classify",
+                                prompt_set.choose(CLASSIFY_SYSTEM, fable1=CLASSIFY_SYSTEM_FABLE1),
+                                prompt_set.choose(CLASSIFY_PROMPT, fable1=CLASSIFY_PROMPT_FABLE1), images,
                                 stage="learn", intent="classify shot type")
         label = str(res.get("type") or res.get("label") or "").strip().lower().replace(" ", "_")
         return label if label in CLASS_LABELS else "unknown"

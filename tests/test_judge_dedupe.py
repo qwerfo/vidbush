@@ -131,7 +131,7 @@ def test_different_segments_of_one_video_allowed_in_the_same_scene():
              shot(1, "s1", [vid("b_px", 85, 0.0, url="https://pexels/1", path="/w/pexels_1.mp4",
                                 source=SourceKind.pexels)]),
              shot(2, "s1", [vid("c", 95, 30.0), vid("c_px", 70, 0.0, url="https://pexels/2", path="/w/pexels_2.mp4",
-                                                    source=SourceKind.pexels)])]
+                                                    source=SourceKind.pexels)], start=80.0)]  # a minute after a
     out, _ = select(shots)
     assert out[2].selected == "c"
 
@@ -215,12 +215,12 @@ def test_ai_still_generated_when_only_banned_segments_remain(monkeypatch):
         return s.candidates[-1]
 
     monkeypatch.setattr(dl, "add_ai", add_ai)
-    out, _ = select([shot(0, "s1", [vid("a", 95, 10.0)]), shot(1, "s1", [vid("b", 95, 10.0)])])
-    assert out[1].selected == "ai" and out[1].flags == []
+    out, _ = select([shot(0, "s1", [vid("a", 95, 10.0)]), shot(1, "s1", [vid("b", 95, 10.0)], start=20.0)])
+    assert out[1].selected == "ai" and out[1].flags == []  # after the opening, where an AI still may be
 
 
 def test_kept_repeat_is_flagged_for_qa(no_ai):
-    out, ctx = select([shot(0, "s1", [vid("a", 95, 10.0)]), shot(1, "s1", [vid("b", 95, 10.0)])])
+    out, ctx = select([shot(0, "s1", [vid("a", 95, 10.0)]), shot(1, "s1", [vid("b", 95, 10.0)], start=20.0)])
     assert out[1].selected == "b" and no_ai == ["shot_001"]
     assert {"no_match_accepted", dl.SEGMENT_REPEAT_FLAG} <= set(out[1].flags) and ctx.log.warnings
     dl._apply(out[1], out[1].candidates[0], False, [])

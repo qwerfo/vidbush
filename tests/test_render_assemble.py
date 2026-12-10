@@ -180,6 +180,22 @@ def test_sound_gate_keeps_a_final_without_narration_off_disk(ready_ctx) -> None:
     assert not report["ok"] and report["faults"]
 
 
+def test_a_file_that_fails_the_length_check_never_replaces_final(ready_ctx, monkeypatch) -> None:
+    from vidbush.render import assemble as A
+    ctx, shotlist = ready_ctx
+    final, _ = assemble(shotlist, ctx)
+    good = final.read_bytes()
+
+    def drifted(path: Path, *a, **k):
+        assert path != final, "the check reads the new file before it takes the name final.mp4"
+        raise ToolError("final.mp4 picture and sound are out of sync")
+
+    monkeypatch.setattr(A, "verify", drifted)
+    with pytest.raises(ToolError, match="out of sync"):
+        assemble(shotlist, ctx)
+    assert final.read_bytes() == good
+
+
 def test_sound_gate_fails_when_the_mix_cut_the_narration(ready_ctx) -> None:
     ctx, shotlist = ready_ctx
     save_narration(ctx, shotlist.duration + 2.0, shotlist.duration + 1.5)

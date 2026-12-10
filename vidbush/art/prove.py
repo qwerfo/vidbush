@@ -32,6 +32,7 @@ from typing import Any, Optional
 import cv2
 import numpy as np
 
+from .. import prompt_set
 from ..config import load_settings
 from ..models import MapPayload, MotionKind, MotionSpec, Narration, Project, ShotList
 from . import clips as C
@@ -44,6 +45,19 @@ MOMENTS_SYSTEM = (
     "life), not moments about a route, a distance or a border. Each moment names one to three real places that "
     "a gazetteer knows (towns, cities, mountains, rivers, states or countries) spelled as in an atlas, and the "
     "start and end second of the narration it serves. Prefer different regions. Reply with strict JSON only: "
+    '{"moments": [{"start": s, "end": s, "places": ["..."], "why": "short"}]}'
+)
+# fable1 prompt set (docs/FABLE_PROMPTS.md): no niche in the role line, and what the pick is used for.
+MOMENTS_SYSTEM_FABLE1 = (
+    "You choose where a documentary film shows a painted map. Each moment you pick becomes one map: code looks "
+    "the places up in a gazetteer, draws the view that holds them, and an image model paints its land and water. "
+    "You get the narration as timed sentences, each with its start and end second. Pick moments where the "
+    "narration establishes a place or says what a region is like (its land, climate, wildlife or way of life). "
+    "Skip moments about a route, a distance or a border: the film draws those as line maps. For each moment "
+    "give one to three real places the narration names there (towns, cities, mountains, rivers, regions or "
+    "countries), spelled as in an atlas so the gazetteer finds them, and the start and end second of the "
+    "narration the map serves. Spread the picks over different regions, because two maps of one view look like "
+    "a repeat. Reply with strict JSON only: "
     '{"moments": [{"start": s, "end": s, "places": ["..."], "why": "short"}]}'
 )
 
@@ -175,7 +189,10 @@ class Prove:
         sents = sentences(self.narr)
         text = "\n".join(f"[{s['start']:.0f}-{s['end']:.0f}] {s['text']}" for s in sents)
         avoid = f"Do not use these places again: {', '.join(exclude)}. Prefer towns and coasts.\n" if exclude else ""
-        raw = self.ctx.seats.llm_json("director", "art_map_moments", MOMENTS_SYSTEM,
+        if exclude and prompt_set.active() == "fable1":  # "towns and coasts" suited one film only
+            avoid = f"These places already have a map, pick others: {', '.join(exclude)}.\n"
+        raw = self.ctx.seats.llm_json("director", "art_map_moments",
+                                      prompt_set.choose(MOMENTS_SYSTEM, fable1=MOMENTS_SYSTEM_FABLE1),
                                       f"Pick {n + 4} moments.\n{avoid}{text}", "art_prove", temperature=0.4)
         rows = (raw or {}).get("moments") if isinstance(raw, dict) else None
         return [r for r in rows or [] if isinstance(r, dict) and r.get("places")]

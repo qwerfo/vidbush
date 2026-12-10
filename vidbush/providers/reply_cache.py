@@ -104,8 +104,10 @@ class ReplyCache:
                 return ns, replies[slot]
         return ns, None
 
-    def put(self, role: str, model: str, key: str, n: int, value: Any, overwrite: bool = False) -> None:
-        """Store a live reply as occurrence n (a filled occurrence is kept unless overwrite)."""
+    def put(self, role: str, model: str, key: str, n: int, value: Any, overwrite: bool = False,
+            provider: str = "") -> None:
+        """Store a live reply as occurrence n (a filled occurrence is kept unless overwrite), with the provider
+        that answered, so a provider's replies can be found again (quarantined) without dates."""
         if not self.enabled or value is None:
             return
         p = self._path(role, key)
@@ -116,6 +118,8 @@ class ReplyCache:
             if slot in replies and not overwrite:
                 return
             replies[slot] = value
+            if provider:
+                data.setdefault("providers", {})[slot] = provider
             data["ts"] = time.time()
             p.parent.mkdir(parents=True, exist_ok=True)
             tmp = p.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")

@@ -273,6 +273,16 @@ def test_one_not_ok_answer_fails_the_still_with_its_reason(make_ctx, monkeypatch
     assert ai_checks.FAIL_FLAG in c.flags and c.checks["failed"] == ["subject"]
 
 
+def test_a_flat_yes_no_reply_is_read(make_ctx, monkeypatch, tmp_path):
+    """Sonnet 5.5 (2026-12-04) answers {"subject": "no", ...} without the answers wrapper or ok objects."""
+    ctx = with_story(make_ctx())
+    flat = {q: ("no" if q == "setting" else "yes") for q in ai_checks.QUESTIONS}
+    vision(ctx, monkeypatch, [dict(flat, _mock=False)])
+    c = ai_cand(still(tmp_path))
+    out = ai_checks.check_still(shot(), c, ctx)
+    assert out["failed"] == ["setting"] and out["unanswered"] == [] and ai_checks.FAIL_FLAG in c.flags
+
+
 @pytest.mark.parametrize("reply", [{"score": 40, "_mock": True}, None])
 def test_mock_reply_and_other_sources_are_skipped(make_ctx, monkeypatch, tmp_path, reply):
     ctx = with_story(make_ctx())

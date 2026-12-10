@@ -28,7 +28,7 @@ from typing import Any, Optional
 
 from PIL import Image
 
-from .base import POLICY_WORDS, CallResult, ProviderSpec, RefusalError
+from .base import POLICY_WORDS, CallResult, ProviderSpec, RefusalError, SeatUnavailable
 from .http import get_json, post_json, post_stream
 
 _LOG = logging.getLogger(__name__)
@@ -62,6 +62,19 @@ _PARAM_RE = re.compile(r'"param"\s*:\s*"([^"]+)"')
 
 _CONTENT_RE = re.compile(r"<content>\s*(.*?)\s*(?:</content>|$)", re.S)
 REFUSAL_RE = re.compile(r"^\s*(i can('|no)t|i'm sorry|i am unable|i won't|sorry, i)", re.I)
+# A sentence declining to choose ("I can't reliably say which frames show ...") is the answer "none", not a
+# refusal and not a provider failure: the model looked and found nothing it could name.
+DECLINE_RE = re.compile(r"\b(can('|no)?t|cannot|unable to|not able to)\b[^.]{0,40}?\b(reliably|say|tell|"
+                        r"determine|identify|confirm|choose|pick|select|find|make out|distinguish|see)\b", re.I)
+DECLINED = "declined"  # key of the reply value that stands for "none" (with "none": true)
+
+
+def declined(text: str) -> Optional[dict[str, Any]]:
+    """The "none" answer for a sentence declining to choose; None for anything else (a policy refusal too)."""
+    low = text.lower()
+    if DECLINE_RE.search(text) and not any(w in low for w in POLICY_WORDS):
+        return {"none": True, DECLINED: text[:300]}
+    return None
 
 
 def _qkey(spec: ProviderSpec) -> tuple[str, str]:
@@ -117,6 +130,13 @@ def max_tokens_option(spec: ProviderSpec) -> Optional[int]:
     return val
 
 
+def request_model(spec: ProviderSpec) -> str:
+    """The model name sent upstream: spec.model plus options.model_suffix (OpenLux routes by suffix,
+    ":floor" is its cheapest route). Prices, quirks and /models lookups keep the bare spec.model."""
+    suffix = str(spec.options.get("model_suffix") or "")
+    return spec.model if spec.model.endswith(suffix) else spec.model + suffix
+
+
 DEFAULT_TIMEOUT_S = 600.0
 JSON_RETRIES = 1
 
@@ -133,6 +153,9 @@ def chat(spec: ProviderSpec, system: str, user: Any, want_json: bool, temperatur
          timeout: float = DEFAULT_TIMEOUT_S) -> CallResult:
     """One chat completion: quirk learning per 400, one continuation of a cut off reply, and one
     retry on the same provider when the JSON does not parse (its cost is added to the kept reply)."""
+    if spec.options.get("require_price") and not spec.options.get("price_per_mtok"):
+        # a provider whose replies carry no cost (OpenLux) is never called unpriced: it would book as free
+        raise SeatUnavailable(f"{spec.name} {spec.model}: no options.price_per_mtok on this entry; not sent")
     spent = 0.0
     for attempt in range(JSON_RETRIES + 1):
         try:
@@ -176,7 +199,7 @@ def _post(spec: ProviderSpec, system: str, user: Any, want_json: bool, temperatu
     last: Optional[Exception] = None
     for _ in range(_MAX_TRIES):
         q = _quirks(_qkey(spec))
-        body: dict[str, Any] = {"model": spec.model, "messages": _messages(system, user, q) + extra}
+        body: dict[str, Any] = {"model": request_model(spec), "messages": _messages(system, user, q) + extra}
         if "temperature" not in q:
             body["temperature"] = temperature
         if want_json and "response_format" not in q:
@@ -254,6 +277,8 @@ def _build(spec: ProviderSpec, text: str, want_json: bool, tokens: float, cost: 
     value: Any = text
     if want_json:
         value = parse_json_loose(text)
+        if value is None:
+            value = declined(text)
         if value is None:
             if REFUSAL_RE.search(text):
                 raise RefusalError(f"model refused: {text[:160]}")

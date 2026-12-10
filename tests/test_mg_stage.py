@@ -12,7 +12,7 @@ def tiny_shotlist() -> ShotList:
         Shot(id="s1", beat_id="b1", start=0, end=1, duration=1.0, type=ShotType.motion_graphic, intent="cost",
              motion=b.number_card_spec("$375M", "Cost", count_up=True, duration=6.0),
              candidates=[Candidate(id="s1_motion_1", source=SourceKind.motion, local_path="old.mp4")]),
-        Shot(id="s2", beat_id="b1", start=1, end=2, duration=1.0, type=ShotType.footage_overlay, intent="who",
+        Shot(id="s2", beat_id="b1", start=1, end=4, duration=3.0, type=ShotType.footage_overlay, intent="who",
              overlay=b.lower_third_spec("Theodore Roosevelt", "President")),
         Shot(id="s3", beat_id="b2", start=2, end=3, duration=1.0, type=ShotType.footage, intent="ships",
              overlay=b.callout_spec("Stale"), overlay_path="work/mg/stale.mov"),

@@ -15,6 +15,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
+from .. import prompt_set
 from ..mg.inset import INSET_KINDS
 from ..models import Beat, FactCard, MotionKind, MotionSpec, Research, Scene, ScenePurpose, VisualIdea, Word
 from ..plan.numbers import spoken_numbers
@@ -450,6 +451,91 @@ def _queries(parts: list[list[str]]) -> list[str]:
     return out[:5]
 
 
+# Prompt set fable1 (vidbush/prompt_set.py): queries of a code-built idea. What changed and why: the classic
+# lists hold [noun, "film"], [noun, "photograph"], [noun, "historical"]; the archive form drops the medium
+# word, so one bare noun is sent ("people", "truck", "bay") and any picture of that noun comes back. Here
+# every query holds the noun with its situation: the place, else the proper name nearest the noun in the
+# beat ("Toksook Bay", "Coldfoot"), another concrete noun of the beat as the setting, an action word, a
+# season word, and the year the beat gives (the era's decade for a past beat, nothing for a present one).
+# The video topic is never the subject; its name is the context only when the beat gives none at all.
+SEASON_WORDS = {"winter", "summer", "spring", "autumn", "frozen", "snow", "ice", "night", "dawn", "dusk",
+                "storm", "fog"}
+_NOT_ACTIONS = {"during", "morning", "evening", "nothing", "something", "anything", "everything", "building",
+                "buildings", "according", "including", "following", "ceiling", "sibling"}
+_MONTH_WORDS = {"january", "february", "march", "april", "may", "june", "july", "august", "september",
+                "october", "november", "december"}
+
+
+def _beat_name(text: str, nouns: list[str], skip: list[str]) -> str:
+    """The proper name nearest the first noun, from the noun's own sentence when that has one, else from
+    the whole text ('' when there is none). A lone capitalised word at a sentence start is a name only when
+    it is a known place; a leading common word is dropped ('The Dalton Highway')."""
+    from ..mg import geo
+    head = nouns[0].split()[-1].lower() if nouns else ""
+
+    def nearest(part: str) -> str:
+        toks = geo.tokens(part)
+        at = next((i for i, t in enumerate(toks) if t.lower().rstrip(".-'") == head), 0)
+        best: Optional[tuple[int, str]] = None
+        for start, words, initial in geo.cap_runs(toks):
+            while words and words[0].lower() in STOP:
+                start, words = start + 1, words[1:]
+            if initial and len(words) == 1 and geo.lookup(words[0]) is None:
+                continue
+            name = " ".join(w for w in words if w and w.lower() not in _MONTH_WORDS)
+            if name and name not in skip and (best is None or abs(start - at) < best[0]):
+                best = (abs(start - at), name)
+        return best[1] if best else ""
+
+    # one sentence at a time: geo.tokens keeps the full stop on the word, so a run over the whole text joins
+    # the end of one sentence to the start of the next ("Dynamo. When Ramsay's staff ...")
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    own = next((x for x in sentences if head and head in x.lower()), "")
+    return (nearest(own) if own else "") or next((n for n in map(nearest, sentences) if n), "")
+
+
+def situation_queries_fable1(bc: BeatContext, ent: BeatEntities, subj: list[str], place: str, medium: str,
+                             view: str = "") -> list[str]:
+    """Queries that ask for the subject in its situation; [] when the beat gives nothing but the bare noun
+    and no topic name (the caller then keeps the classic list, so an idea always has queries)."""
+    nouns = [x for x in subj[:2] if x and x != bc.topic]
+    if not nouns:
+        return []
+    low = [w.lower() for w in _WORD_RE.findall(bc.beat.text)]
+    # a town or landmark alone; else the name beside the noun, then the wider area ("Coldfoot Alaska truck").
+    # Beside an area, a name that holds the noun is left out: it is often another place's ("Land of Ten
+    # Thousand Lakes" in a beat about a different state).
+    area = place if place in ent.areas else ""
+    name = "" if area else place
+    if not name:
+        name = _beat_name(bc.beat.text, nouns, ent.people)
+        if area and any(n.split()[-1].lower() in name.lower().split() for n in nouns):
+            name = ""
+        name = f"{name} {area}".strip()
+    setting = next((n for n in ent.nouns if n not in nouns), "")
+    action = next((w for i, w in enumerate(low) if w.endswith("ing") and len(w) > 5 and w not in _NOT_ACTIONS
+                   and w not in " ".join(nouns).lower()
+                   and (i + 1 >= len(low) or low[i + 1] not in CONCRETE)), "")  # not a modifier: "fishing boats"
+    season = next((w for w in low if w in SEASON_WORDS), "")
+    year = next((y for y in ent.years if y < 1990), None)
+    when = str(year) if year else (era_label(bc.era) if bc.era and bc.era < 1990 else "")
+    if not (name or setting or action or season):
+        name = _beat_name(bc.topic, [], [])  # the film's own name as the context of a bare noun
+    if not (name or setting or action or season or when):
+        return []
+
+    def words(parts: list[str]) -> list[str]:  # one query, each word once whatever its case
+        seen: list[str] = []
+        for w in " ".join(x for x in parts if x).split():
+            if w.lower() not in (x.lower() for x in seen):
+                seen.append(w)
+        return [" ".join(seen)]
+
+    return _queries([words([name, *nouns, action, season, when, view]),
+                     words([name, *nouns, setting, season, when, view]),
+                     words([name, nouns[0], when, view, medium])])
+
+
 CTA_RE = re.compile(r"\b(subscribe|enjoyed this|leave a comment|like this video|this channel|next video)\b", re.I)
 BASE_AVOID = ["people talking to camera", "on-screen text", "watermarks or channel logos"]
 
@@ -491,6 +577,8 @@ def footage_ideas(bc: BeatContext, ent: BeatEntities) -> list[VisualIdea]:
         queries = _queries([[place if place not in subj else "", *subj[:2], view, era, kind],
                             [*subj[:2], view, era, kind], [place, subj[0]], [subj[0], view, "film" if old else "footage"],
                             [*subj[:2], view or ("historical" if old else "documentary")]])
+        if prompt_set.active() == "fable1":
+            queries = situation_queries_fable1(bc, ent, subj, place, kind, view) or queries
         activity = not wide and (bool(ent.people) or any(w.split()[-1] in ACTIVITY_NOUNS for w in subj))
         out.append(VisualIdea(beat_id=bc.beat.id, family="footage", intent=no_em_dash(intent),
                               must_show=subj[:2] + ([place] if place and k == 0 and place not in subj else []),
@@ -516,19 +604,22 @@ def still_ideas(bc: BeatContext, ent: BeatEntities) -> list[VisualIdea]:
     lead = "Historical" if bc.era and bc.era < 1990 else "Documentary"
     prep = f" {_prep(place)} "
     intent = f"{lead} {medium} of {main}{prep + place if place else ''}{', ' + era if era else ''}."
+    fable1 = prompt_set.active() == "fable1"
+    queries = _queries([[place, *subjects, era, medium], [*subjects, era, medium],
+                        [place, subjects[0], medium], [subjects[0], medium],
+                        [*subjects[:2], "historical" if bc.era and bc.era < 1990 else "documentary"]])
     out.append(VisualIdea(beat_id=bc.beat.id, family="still", intent=no_em_dash(intent),
                           must_show=subjects + ([place] if place else []),
                           must_avoid=["on-screen text", "watermarks or channel logos"] + era_avoid(bc.era),
-                          queries=_queries([[place, *subjects, era, medium], [*subjects, era, medium],
-                                            [place, subjects[0], medium], [subjects[0], medium],
-                                            [*subjects[:2], "historical" if bc.era and bc.era < 1990 else "documentary"]]),
+                          queries=fable1 and situation_queries_fable1(bc, ent, subjects, place, medium) or queries,
                           priority=0.55, opening_safe=bool(ent.people)))
     if len(out) < 2:
         detail = (ent.nouns[1:2] or ent.nouns[:1] or [bc.topic])[0]
         out.append(VisualIdea(beat_id=bc.beat.id, family="still",
                               intent=f"Close detail {medium} of {noun_phrase(detail)}.",
                               must_show=[detail], must_avoid=["on-screen text", "watermarks"] + era_avoid(bc.era),
-                              queries=_queries([[detail, medium], [detail, era], [detail, "close up"]]),
+                              queries=fable1 and situation_queries_fable1(bc, ent, [detail], place, medium, "close up")
+                              or _queries([[detail, medium], [detail, era], [detail, "close up"]]),
                               priority=0.4, opening_safe=False))
     return out
 
@@ -628,7 +719,7 @@ TEXT_OVERLAY_KINDS = {MotionKind.callout, MotionKind.text_overlay, MotionKind.lo
                       MotionKind.arrow}
 ANCHOR_LEAD_S = 0.2  # a text overlay appears this long after its anchor's first word starts
 TEXT_LATE_S = 1.0  # a word spoken this close before a cut may show its text at the next shot's start
-READ_MIN_S = 2.5  # text on screen for less than this flashes past unread: it moves to a shot that holds it
+READ_MIN_S = 3.0  # Adam: every graphic is shown complete for at least 3 s, else it moves to a shot that holds it
 INSET_HOLD_S = 4.0  # a map or chart inset needs this long on screen to be read
 READ_PER_WORD_S = 0.3
 REPEAT_WINDOW_S = 8.0  # narration this close to on-screen text counts when checking for repeats
@@ -806,6 +897,55 @@ def label_ok(spec: Optional[MotionSpec], must_show: list[str]) -> bool:
         return True
     words = label_key(overlay_title(spec)).split()
     return bool(words) and any(_holds_words(label_key(m), words[-1]) for m in must_show)
+
+
+# Adam's ruling A: on-screen text adds what the picture cannot (a number with its unit, a date, a name, a short
+# label); a stretch of the narration typed over footage, restated or paraphrased, is never shown
+LABEL_MAX_WORDS = 5
+CLAUSE_VERBS = {"is", "are", "was", "were", "be", "been", "being", "has", "have", "had", "do", "does", "did",
+                "will", "would", "can", "could", "should", "must", "shall"}
+
+
+def screen_text_kind(text: str) -> str:
+    """What a piece of on-screen text is: 'clause' (more than LABEL_MAX_WORDS words, a finite verb, or a second
+    lowercase phrase after a comma with no number: 'Time was the real cargo', 'Shallow water, no deep berths'),
+    else 'number' (any digit, spelled numbers included: a count, a measure, a date), else 'name' (reads_as_name:
+    'Dover Castle, Kent'), else 'label' ('Guns and vehicles left behind')."""
+    t = text.strip()
+    raw = [w.strip(".,;:!?\"'()") for w in t.split()]
+    words = [w.lower() for w in raw]
+    tails = [p.strip() for p in t.split(",")[1:]]
+    # a capitalised word is a name, not a verb ('Will Rogers'); the first word may be either, so it counts too
+    verbs = [w for k, w in enumerate(raw) if w.lower() in CLAUSE_VERBS and (k > 0 or not w[:1].isupper()
+                                                                        or len(raw) > 1 and raw[1][:1].islower())]
+    if (len(words) > LABEL_MAX_WORDS or verbs
+            or any(p[:1].islower() and not re.search(r"\d", spelled_to_digits(p)) for p in tails)):
+        return "clause"
+    if re.search(r"\d", spelled_to_digits(t)):
+        return "number"
+    return "name" if reads_as_name(t) else "label"
+
+
+def overlay_texts(spec: MotionSpec) -> list[str]:
+    """The title and subtitle a text overlay shows, non-empty."""
+    return [str(t).strip() for t in (overlay_title(spec), spec.payload.get("subtitle")) if t and str(t).strip()]
+
+
+def spec_clause_text(spec: Optional[MotionSpec]) -> bool:
+    """A text overlay showing a clause (screen_text_kind): narration typed over the picture, never allowed."""
+    return spec is not None and spec.kind in TEXT_OVERLAY_KINDS and any(
+        screen_text_kind(t) == "clause" for t in overlay_texts(spec))
+
+
+def name_in(name: str, evidence: str) -> bool:
+    """The picture's own evidence names it: a person (a title word in the name, 'Vice-Admiral Bertram Ramsay')
+    by the surname, any other name by all its words; only the part before a comma ('Dover Castle' of
+    'Dover Castle, Kent'), stop words and titles left out."""
+    toks = [t for t in norm_tokens(name.split(",")[0]) if t not in STOP]
+    person = any(t in TITLE_WORDS for t in toks)
+    toks = [t for t in toks if t not in TITLE_WORDS and t != "vice"]
+    said = f" {' '.join(norm_tokens(evidence))} "
+    return bool(toks) and all(f" {t} " in said for t in (toks[-1:] if person else toks))
 
 
 def filler_subtitle(text: str) -> bool:

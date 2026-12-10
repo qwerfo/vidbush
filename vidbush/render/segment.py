@@ -296,7 +296,16 @@ def clip_faces(cand: Candidate, path: Path, plan: FootagePlan) -> tuple[tuple[fl
     sar = vs.get("sample_aspect_ratio", "1:1")
     anamorphic = "scale=trunc(iw*sar/2)*2:ih,setsar=1" if sar not in ("1:1", "0:1", "N/A", "") else ""
     times = tuple(round(plan.start + plan.read * k, 3) for k in FACE_SAMPLES)
-    return _clip_faces(str(path), Path(path).stat().st_mtime_ns, times, fc.chain(anamorphic, fc.crop_fraction(cand.crop)))
+    played = _clip_faces(str(path), Path(path).stat().st_mtime_ns, times,
+                         fc.chain(anamorphic, fc.crop_fraction(cand.crop)))
+    return played + keyframe_faces(cand)
+
+
+def keyframe_faces(cand: Candidate) -> tuple[tuple[float, ...], ...]:
+    """Faces on a clip's stored keyframes, in the space of its candidate crop."""
+    from ..mg.layouts.placement import faces_in_crop, faces_of
+    crop = cand.crop if cand.crop and len(cand.crop) == 4 else None
+    return tuple(f for k in cand.keyframes if k and Path(k).is_file() for f in faces_in_crop(faces_of(k), crop))
 
 
 def video_window(cand: Candidate, path: Path, plan: FootagePlan, aspect: float,
@@ -306,6 +315,18 @@ def video_window(cand: Candidate, path: Path, plan: FootagePlan, aspect: float,
     when no window of that shape can (the clip is shown whole on its fill). The same rule as still crops."""
     from ..mg.layouts.placement import cover_window
     return cover_window(clip_faces(cand, path, plan), plan.aspect, aspect, band=band)
+
+
+def video_cover_at(cand: Candidate, aspect: float, dst_aspect: float) -> Optional[tuple[float, float]]:
+    """Where a clip's cover crop sits (fractions of the spare width and height, fc.cover_scale) so that every
+    face found on its keyframes (in the candidate crop) stays whole: centred when no face is found or centred
+    keeps them, None when no crop of the frame's shape can (the clip is then shown whole on its blurred fill)."""
+    from ..mg.layouts.placement import cover_window
+    win = cover_window(keyframe_faces(cand), aspect, dst_aspect)
+    if win is None:
+        return None
+    x, y, cw, ch = win
+    return (round(x / (1 - cw), 4) if cw < 1 - 1e-6 else 0.5, round(y / (1 - ch), 4) if ch < 1 - 1e-6 else 0.5)
 
 
 def to_8bit_rgb(im: Any) -> Any:

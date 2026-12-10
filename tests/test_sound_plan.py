@@ -176,6 +176,27 @@ def test_planned_mix_writes_plan_stems_and_exact_length(tmp_path: Path, settings
     assert "## Sound" in sound_qa.qa_section(work)
 
 
+def test_a_mix_with_no_crossfade_and_no_bed_reports_no_fast_ramp(tmp_path: Path, settings: Any) -> None:
+    rng = np.random.default_rng(0)
+    folder = tmp_path / "music"
+    folder.mkdir()
+    write_audio(folder / "calm.wav", (rng.standard_normal((int(30 * SR), 2)) * 0.05).astype(np.float32))
+    (folder / "tracks.json").write_text(json.dumps({"calm.wav": {"mood": "calm", "checked": ["mood"]}}),
+                                        encoding="utf-8")
+    total = 20.0
+    audio = _speech(tmp_path / "narration.wav", [(0.5, 19.5)], total)
+    nar = Narration(audio_path=str(audio), duration=total, words=[Word(text="w", start=0.5, end=19.5, beat_id="b1")],
+                    beat_spans={"b1": [0.0, total]})
+    script = Script(scenes=[Scene(id="s1", title="a", purpose="setup", beats=[Beat(id="b1", text="w")])])
+    sl = ShotList(project_id="t", duration=total, shots=[_shot(1, 0, total, "a chart of numbers")])
+    work = tmp_path / "work"
+    music.build_mix(nar, script, sl, Brand(id="b", music_folder=str(folder)), StyleProfile(id="p"), settings,
+                    work, NullLogger(), random.Random(1))
+    plan = json.loads((work / "sound_plan.json").read_text(encoding="utf-8"))
+    assert not [c for c in plan["changes"] if c["kind"] == "crossfade"] and not plan["ambience"]
+    assert not [f for f in plan["qa"]["faults"] if f.startswith("fast ramp")]
+
+
 # ---------------------------------------------------------------- review fixes
 
 

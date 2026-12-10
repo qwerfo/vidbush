@@ -18,6 +18,7 @@ import re
 from pathlib import Path
 from typing import Any, Optional
 
+from .. import prompt_set
 from ..models import (STILL_TYPES, Candidate, MotionKind, Shot, ShotList, ShotType,
                       SourceKind)
 from ..util import stable_hash
@@ -47,6 +48,29 @@ One single scene, never split panels or a collage. Never a map, chart, graph, di
 renderer, where every word is checked.
 Answer JSON: {"picks": [{"shot_id": "...", "category": "process|comparison|scale|before_cameras|other",
 "brief": "..."}]} with at most the number of picks asked for, best first."""
+
+# ---- fable1 prompt set (docs/FABLE_PROMPTS.md): the brief is one frozen moment with no camera, style
+# or "no ..." words, the real place names it needs come back in an optional places list (code strips every
+# other capitalised name), and the frame is stated by what fills it, never by the bars it must not have.
+RULES_FABLE1 = ("Clearly a painted illustration. The picture carries no lettering anywhere: a place named above "
+                "is shown by how it looks, never by a written name. Any person in it is an anonymous figure. One "
+                "single scene from one viewpoint that fills the whole 16:9 landscape picture, the paint running "
+                "out to all four edges. The subject sits in the middle of the picture height with open space "
+                "above and below it, and the head of any figure is wholly inside the picture.")
+ILLUSTRATE_SYSTEM_FABLE1 = """You choose which moments of a documentary film are shown as a painted illustration, and you write what the painter paints.
+An illustration is used only for what no camera could record: a process (how something works or happens), a comparison, a sense of scale, or a scene from before cameras existed. Everything else is shown with real footage and photographs, so pick only moments where the narration needs such a picture. Fewer picks than the limit is fine.
+Each brief goes to an image model that paints one still picture from it. Code adds the film's style line and the framing rules. The model paints every thing it reads, including a thing you say is absent.
+You get the number of picks wanted and the shots that may take an illustration. Per shot: id, start and duration in seconds, type, the source and judge score of the picture it has now (null when it has none), the planned intent, and the narration spoken during the shot.
+For each pick write:
+- brief: one frozen moment as a painter sees it: what is there, where each thing is, the light and the weather. One scene from one viewpoint. Something that happens in steps is shown at its most telling instant. A comparison is one scene with both things in it together at their true relative size.
+  Write only what is in the picture: no camera words (pulls back, zooms, pans), no style words (the film has one style) and no "no ..." phrases (leave an unwanted thing unmentioned).
+  Nothing to read: no lettering, and no map, chart, graph, labelled diagram, document or screen. The film's renderer draws those, where every word is checked.
+  A real person the film names is painted as an anonymous figure in that role: write the role, not the name. No brand names.
+- places: the real place names in your brief that tell the painter what the land or the town looks like. Code removes every other capitalised name from the brief before the painter sees it.
+- category: process, comparison, scale, before_cameras or other.
+Example (a film about a cathedral): {"shot_id": "shot_041", "category": "process", "brief": "Masons on wooden scaffolding lower a carved keystone into the top of a half-built stone arch, ropes taut, morning sun through the open roof.", "places": []}
+Example (a film about a river delta): {"shot_id": "shot_112", "category": "scale", "brief": "The Mekong delta from high above at dusk, dozens of brown channels fanning through green rice fields to the sea, one small ferry on the widest channel.", "places": ["Mekong"]}
+Answer JSON: {"picks": [{"shot_id": "...", "category": "...", "brief": "...", "places": ["..."]}]} with at most the number of picks asked for, best first."""
 
 HEURISTIC_WORDS = re.compile(
     r"\b(how|process|compared|times (?:larger|bigger|smaller)|bigger than|larger than|smaller than|"
@@ -96,6 +120,9 @@ def _validate(raw: Any, by_id: dict[str, Shot]) -> list[dict]:
         cat = str(it.get("category") or "other")
         seen.add(sid)
         out.append({"shot_id": sid, "category": cat if cat in CATEGORIES else "other", "brief": brief})
+        places = it.get("places")  # optional (the fable1 prompt): place names the painter needs
+        if isinstance(places, list) and places:
+            out[-1]["places"] = [str(x).strip() for x in places if str(x).strip()]
     return out
 
 
@@ -124,14 +151,20 @@ def choose(shotlist: ShotList, ctx: Any, budget: int) -> list[dict]:
     narr = common.narration(ctx)
     by_id = {s.id: s for s in shotlist.shots}
     rows = []
+    fable = prompt_set.active() == "fable1"
     for s in shotlist.shots:
+        if fable and not _eligible(s):
+            continue  # a shot that cannot take an illustration is not offered (and not paid for in tokens)
         sel = s.selected_candidate()
         rows.append({"id": s.id, "start": round(s.start, 1), "duration": round(s.duration, 1), "type": s.type.value,
                      "selected_source": sel.source.value if sel else None, "score": sel.score if sel else None,
                      "intent": s.intent, "narration": common.shot_text(narr, s)})
     user = f"Pick at most {budget} illustrations.\nShots:\n" + json.dumps(rows, ensure_ascii=False)
     stage = ctx.stage or "visuals"
-    raw = ctx.seats.llm_json("director", "art_illustrations", ILLUSTRATE_SYSTEM, user, stage)
+    # fable1 offers eligible shots only: with none there is nothing to ask (and nothing to pay for)
+    raw = None if fable and not rows else ctx.seats.llm_json(
+        "director", "art_illustrations", prompt_set.choose(ILLUSTRATE_SYSTEM, fable1=ILLUSTRATE_SYSTEM_FABLE1),
+        user, stage)
     picks = _validate(raw, by_id) if raw is not None else []
     if not picks:
         picks = _heuristic(shotlist.shots, narr, budget)
@@ -141,11 +174,17 @@ def choose(shotlist: ShotList, ctx: Any, budget: int) -> list[dict]:
     return _spread(picks, by_id, budget)
 
 
-def prompt_for(brief: str, style: str, ctx: Any = None) -> str:
-    """Style line first, then the brief with names removed, then the fixed rules."""
+def prompt_for(brief: str, style: str, ctx: Any = None, places: Any = ()) -> str:
+    """Style line first, then the brief with names removed, then the fixed rules. Under the fable1 prompt set
+    the place names the director listed stay (a view of a named island is not a view of "island")."""
     from ..visuals.ai_images import guess_names
-    clean = common.strip_names(brief, guess_names(brief)) or brief
-    return f"{(style or DEFAULT_STYLE).strip()}\nIllustration: {clean.strip()}\n{RULES}"
+    names, rules = guess_names(brief), RULES
+    if prompt_set.active() == "fable1":
+        keep = [str(p).lower() for p in places]
+        names = [n for n in names if not any(k in n.lower() or n.lower() in k for k in keep)]
+        rules = RULES_FABLE1
+    clean = common.strip_names(brief, names) or brief
+    return f"{(style or DEFAULT_STYLE).strip()}\nIllustration: {clean.strip()}\n{rules}"
 
 
 def _threshold(ctx: Any) -> float:
@@ -162,7 +201,7 @@ def illustrate(shot: Shot, pick: dict, ctx: Any, out_dir: Path, window: str) -> 
         return {"skipped": "no Elevate image seat"}
     art = ctx.profile.art
     style = getattr(ctx.brand, "illustration_style", "") or DEFAULT_STYLE
-    prompt = prompt_for(pick["brief"], style, ctx)
+    prompt = prompt_for(pick["brief"], style, ctx, pick.get("places") or ())
     out_dir.mkdir(parents=True, exist_ok=True)
     variants: list[dict] = []
     best: Optional[Candidate] = None
