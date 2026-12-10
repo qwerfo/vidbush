@@ -39,7 +39,9 @@ EASE_SHARE = 0.35  # share of smoothstep blended into linear Ken Burns progress
 SLATE = "0x0d0d0d"
 HOLD_WARN_S = 0.25  # a held last frame longer than this is logged and flagged held_frame
 PORTRAIT_ASPECT = 1.2  # a still video with display aspect below this gets a blurred fill (stills: _prepare_still)
-MAX_STILL_UPSCALE = 1.5  # a still needing more than this to cover the frame sits whole, framed on a blurred fill
+MAX_STILL_UPSCALE = 1.5  # a still needing more than this to cover the frame is small: shown whole, in a frame
+FRAMED_UPSCALE = 2.5  # a small picture in its designed frame may be enlarged this much, so it reads at a glance
+FRAMED_HEIGHT = 0.8  # share of the visible picture height a framed still is fitted to
 HDR_TRANSFERS = {"smpte2084", "arib-std-b67"}
 
 
@@ -335,16 +337,22 @@ def blur_fill_image(im: Any, w: int, h: int, vis_h: int, max_scale: float = MAX_
     return bg
 
 
-def framed_image(im: Any, w: int, h: int, vis_h: int, max_scale: float = MAX_STILL_UPSCALE) -> Any:
-    """A narrow still as a framed picture on the house ink ground (paper border, soft shadow), fitted to
-    about 80 percent of the picture height and never enlarged more than max_scale."""
+def framed_scale(iw: int, ih: int, w: int, vis_h: int, max_scale: float = FRAMED_UPSCALE) -> float:
+    """Scale of a framed still: fitted to FRAMED_HEIGHT of the visible picture (and 0.9 of the width), never
+    enlarged more than max_scale."""
+    return min(FRAMED_HEIGHT * vis_h / max(ih, 1), 0.9 * w / max(iw, 1), max_scale)
+
+
+def framed_image(im: Any, w: int, h: int, vis_h: int, max_scale: float = FRAMED_UPSCALE) -> Any:
+    """A small or narrow still as a framed picture on the house ink ground (paper border, soft shadow), at a
+    readable size: fitted to FRAMED_HEIGHT of the visible picture, enlarged at most max_scale."""
     from PIL import Image
 
     from ..mg.house import DEFAULT
     from ..mg.layouts.base import framed, ink_ground
     from ..mg.textdraw import blit
     k = h / 1080.0
-    scale = min(0.8 * vis_h / max(im.height, 1), 0.9 * w / max(im.width, 1), max_scale)
+    scale = framed_scale(im.width, im.height, w, vis_h, max_scale)
     fw, fh = max(8, int(im.width * scale)), max(8, int(im.height * scale))
     ground = np.dstack([ink_ground(w, h, DEFAULT), np.full((h, w), 255, np.uint8)])
     spr = framed(np.asarray(im.resize((fw, fh), Image.LANCZOS)), fw, fh, DEFAULT, k)
@@ -362,7 +370,7 @@ def _prepare_still(path: Path, crop: Optional[list[float]], kb: dict[str, float]
     zmax = max(kb["zoom0"], kb["zoom1"], 1.0)
     w, h = int(np.ceil(r.width * zmax)), int(np.ceil(r.height * zmax))
     vis = int(np.ceil((vis_h or r.height) * zmax))
-    key = stable_hash("still-8", content_fingerprint(path), crop, w, h, vis)
+    key = stable_hash("still-9", content_fingerprint(path), crop, w, h, vis)
     cached = cache_dir / f"{key}.png"
     if cached.exists():
         return np.asarray(Image.open(cached).convert("RGB"))
@@ -377,9 +385,10 @@ def _prepare_still(path: Path, crop: Optional[list[float]], kb: dict[str, float]
     win = cover_box(str(path), crop, im.width, im.height, w / h, vis / h)  # faces whole between the bars
     # a still with the pixels to cover the frame, whose cover crop keeps every face whole, fills it whatever its
     # shape: a tall picture held small and static on a ground read as a dead stretch to the viewer (night 4)
-    if (small or win is None) and is_narrow(im.width, im.height, w, vis):  # framed on the house ground
+    # a small picture is shown in its designed frame at a readable size, never tiny on a blurred fill
+    if small or (win is None and is_narrow(im.width, im.height, w, vis)):  # framed on the house ground
         im = framed_image(im, w, h, vis)
-    elif small or win is None:
+    elif win is None:
         im = blur_fill_image(im, w, h, vis)
     else:  # the cover crop placed so every face stays whole
         x, y, cw, ch = win

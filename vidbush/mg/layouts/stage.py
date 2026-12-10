@@ -390,15 +390,15 @@ def plan_start(shot: Shot, job: LayoutJob) -> float:
 
 def _framed_rect(shot: Shot, ctx: Any, W: int, H: int) -> Optional[tuple[float, float, float, float]]:
     """0..1 box of a narrow still framed on the house ground (segment.framed_image geometry), else None."""
-    from ...render.segment import MAX_STILL_UPSCALE, visible_height
+    from ...render.segment import framed_scale, small_still, visible_height
     from ...render.stillmotion import is_narrow
     c = shot.selected_candidate()
     if c is None or c.media != "image" or not c.width or not c.height:
         return None
     vis = visible_height(ctx.profile, W, H)
-    if not is_narrow(c.width, c.height, W, vis):
+    if not (small_still(c.width, c.height, W, H) or is_narrow(c.width, c.height, W, vis)):
         return None
-    s = min(0.8 * vis / c.height, 0.9 * W / c.width, MAX_STILL_UPSCALE)
+    s = framed_scale(c.width, c.height, W, vis)
     fw, fh = c.width * s / W, c.height * s / H
     m = 0.03  # the frame, its shadow and the slow push
     return 0.5 - fw / 2 - m, 0.5 - fh / 2 - m, 0.5 + fw / 2 + m, 0.5 + fh / 2 + m

@@ -22,7 +22,7 @@ from ..config import Settings
 from ..models import Shot, SourceKind, StyleProfile
 from ..util import stable_hash
 
-RENDER_VERSION = "seg-10"  # seg-10: crops keep faces whole between the letterbox bars, video crops too
+RENDER_VERSION = "seg-11"  # seg-11: a small still is shown in its designed frame at a readable size
 KB_KEYS = ("zoom0", "zoom1", "x0", "y0", "x1", "y1")
 FP_BLOCK = 1 << 20  # bytes hashed at each end of a file
 _FP_MEMO: dict[tuple[str, int, int], str] = {}
@@ -125,7 +125,8 @@ def still_motion(shot: Shot, profile: StyleProfile, W: int = 1920, H: int = 1080
     # the same rule as segment._prepare_still: a still that can cover the frame, faces whole, fills it
     covers = not small_still(int(iw), int(ih), W, H) and sm.cover_box(c.local_path, crop, int(cw), int(ch), W / H,
                                                                        band) is not None
-    framed = not covers and sm.is_narrow(int(cw), int(ch), W, vis)
+    # a small still is framed whatever its shape (segment._prepare_still), a narrow one when it cannot cover
+    framed = not covers and (small_still(int(iw), int(ih), W, H) or sm.is_narrow(int(cw), int(ch), W, vis))
     if not covers and not framed:
         return {"zoom0": 1.0, "zoom1": 1.06, "x0": 0.5, "y0": 0.5, "x1": 0.5, "y1": 0.5},             "whole picture on a soft fill: slow push on the frame"
     return sm.plan(shot, c, W, H, profile.motion.ken_burns_intensity, framed=framed, band=band)

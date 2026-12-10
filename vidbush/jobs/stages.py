@@ -174,7 +174,9 @@ def stage_visuals(ctx: StageContext) -> list[str]:
 
 def stage_motion(ctx: StageContext) -> list[str]:
     from ..mg.renderer import render_all_motion
+    from ..render.holds import cap_small_stills
     shotlist, outs = render_all_motion(ctx.load("shotlist", ShotList), ctx)
+    cap_small_stills(shotlist, ctx.settings, ctx.log)  # before the mix, so the sound follows the moved cuts
     return [str(ctx.save("shotlist", shotlist))] + [str(p) for p in outs]
 
 
