@@ -126,3 +126,28 @@ def test_panel_with_no_clear_position_is_shown_full_frame_for_the_whole_shot(tmp
     assert seen["duration"] == 7.0  # to the cut, not the panel's window
     assert min(seen["appear"]) == 0.0 and max(seen["appear"]) > 0.5  # still timed on the narration
     assert seen["pres"] == "full" and spec.presentation == "panel"  # a render decision: the spec stays
+
+
+def test_a_classic_inset_the_panel_cannot_show_whole_keeps_its_old_path(tmp_path):
+    """Shaded regions, arrows, free labels and extra series are not drawn by a placed panel, so such an inset
+    is never converted; one whose names are not spoken in its shot is converted, then kept as the old inset."""
+    from vidbush.mg.layouts.stage import legacy_panel
+    from vidbush.models import MotionSpec
+
+    def inset(kind, payload):
+        return MotionSpec(kind=kind, duration=6.0, background="transparent", payload=payload)
+    marker = {"lat": 64.5, "lon": -165.4, "label": "Nome"}
+    shaded = inset("map", {"center": [64, -152], "markers": [marker], "shaded_regions": ["Alaska"]})
+    two = inset("bar_chart", {"labels": ["a", "b"], "series": [{"values": [1, 2]}, {"values": [3, 4]}]})
+    plain = inset("map", {"center": [64, -152], "markers": [marker]})
+    for ov, conv in ((shaded, False), (two, False), (plain, True)):
+        s = Shot(id="s", beat_id="b", start=0, end=6, duration=6.0, type="image_overlay", intent="x", overlay=ov)
+        assert (legacy_panel(s) is not None) == conv
+    own = Candidate(id="s_pic", source="wikimedia", local_path=_still(tmp_path / "own.png"))
+    shot = Shot(id="s", beat_id="b", start=0, end=6, duration=6.0, type="image_overlay", intent="x", overlay=plain,
+                candidates=[own], selected="s_pic")
+    ctx = _ctx(tmp_path, Narration(audio_path="", duration=10, words=_words(0.2)))  # "Nome" is never spoken
+    render_shot_layouts(ShotList(project_id="p", duration=6, shots=[shot]), ctx)
+    assert shot.layout is None and shot.overlay == plain  # the old inset renders, nothing vanishes
+    assert shot.selected == "s_pic" and "layout_not_shown" not in shot.flags
+    assert any("old inset" in n for n in shot.layout_notes)

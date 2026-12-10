@@ -198,7 +198,9 @@ def underlying_frames(shot: Shot, profile: StyleProfile, settings: Any, times: l
 
 def legacy_panel(shot: Shot) -> Optional[Any]:
     """A planned map or chart inset (old MotionSpec overlay) as a panel LayoutSpec: every marker or bar is an
-    element anchored on its own name, so it appears when named instead of arriving complete in a fixed box."""
+    element anchored on its own name, so it appears when named instead of arriving complete in a fixed box.
+    None (the old inset path, mg/inset.py) when the payload has what a panel does not draw: shaded regions,
+    arrows or free labels on a map, more than one series on a chart."""
     from ...models import LayoutElement, LayoutSpec, MotionKind
     from ..inset import is_inset
     ov = shot.overlay
@@ -209,6 +211,10 @@ def legacy_panel(shot: Shot) -> Optional[Any]:
     except Exception:  # noqa: BLE001  an invalid payload stays on the old path
         return None
     els: list[Any] = []
+    if ov.kind == MotionKind.map and (pay.shaded_regions or pay.arrows or pay.labels):
+        return None
+    if ov.kind != MotionKind.map and len(pay.series) > 1:
+        return None
     if ov.kind == MotionKind.map:
         names: list[str] = []
         for m in pay.markers:
@@ -262,12 +268,26 @@ def _key(job: LayoutJob, plan: Optional[PanelPlan]) -> str:
 
 
 def render_shot_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
-    """Render every shot's layout; returns render seconds per kind (summed), for the stage report."""
+    """Render every shot's layout; returns render seconds per kind (summed), for the stage report. A legacy
+    inset converted to a panel that is then not shown (a name not spoken in the shot, a place that does not
+    resolve, no word timings) goes back to its old inset: a planned map or chart never vanishes."""
+    legacy: dict[str, Any] = {}
     for s in shotlist.shots:
         conv = legacy_panel(s)
         if conv is not None:
+            legacy[s.id] = s.overlay
             s.layout, s.overlay, s.overlay_path = conv, None, ""
             s.layout_notes = ["legacy map or chart inset converted to a word-timed, placed panel"]
+    seconds = _render_layouts(shotlist, ctx)
+    for s in shotlist.shots:
+        if s.id in legacy and not s.overlay_path and s.selected != f"{s.id}_layout_1":
+            s.layout, s.overlay = None, legacy[s.id]
+            s.flags = [f for f in s.flags if f != NOT_SHOWN_FLAG]
+            s.layout_notes.append("panel not shown whole; the old inset is kept")
+    return seconds
+
+
+def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
     shots = [s for s in shotlist.shots if s.layout is not None]
     if not shots:
         return {}
