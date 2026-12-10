@@ -154,3 +154,14 @@ def test_no_narration_changes_nothing():
 def test_analysis_keeps_saliency_and_protect_apart():
     a = P.analyse(np.full((270, 480, 3), 90, np.uint8), ocr=False)
     assert a.protect == [] and a.saliency is not None and a.saliency.shape == (270, 480)
+
+
+def test_a_late_element_comes_forward_so_the_layout_is_whole_for_three_seconds():
+    from types import SimpleNamespace
+
+    from vidbush.mg.house import SETTLE_S
+    from vidbush.mg.layouts.stage import COMPLETE_MIN_S, complete_early
+    from vidbush.mg.layouts.timing import Cue
+    job = SimpleNamespace(duration=6.0, cues=[Cue(0, 0.2, 0.2, 0.6, True), Cue(1, 4.0, 4.0, 4.5, True)])
+    complete_early(job)
+    assert job.cues[0].appear == 0.2 and job.cues[1].appear == 6.0 - COMPLETE_MIN_S - SETTLE_S

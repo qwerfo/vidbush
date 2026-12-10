@@ -229,20 +229,32 @@ class Seats:
             self.check_cap(role, stage)
             return fn(spec)
 
-        def cached(spec: ProviderSpec) -> CallResult:
+        ns: dict[str, int] = {}
+
+        def ckey(model: str) -> str:
             system, user, options = cache_req
+            return reply_cache_mod.request_key(role, model, system, user, options)
+
+        def cached(spec: ProviderSpec) -> CallResult:
             # shortcut: the key ignores provider options such as max_tokens; clear the reply cache (or run
             # --no-reply-cache) after changing an output cap
-            key = reply_cache_mod.request_key(role, spec.model, system, user, options)
-            n, hit = self.reply_cache.take(role, key, fresh=fresh)
-            if hit is not None:
-                return CallResult(value=hit, provider=spec, mock=False, unit_kind="reply_cache")
+            key = ckey(reply_cache_mod.canonical_model(spec.model))
             res = live(spec)  # a failed occurrence leaves a gap; replay asks live for it again
-            if not res.mock and res.value is not None:
-                self.reply_cache.put(role, spec.model, key, n, res.value, overwrite=fresh)
+            if not res.mock and res.value is not None and key in ns:
+                self.reply_cache.put(role, spec.model, key, ns[key], res.value, overwrite=fresh)
             return res
 
         provs = [p for p in self.providers_for(role) if p.configured]
+        if provs and cache_req is not None:
+            # one lookup per request over every provider of the role, before any provider is tried or the cap
+            # checked: a stored reply is served whichever provider is first, up or down tonight
+            keys = [ckey(reply_cache_mod.canonical_model(p.model)) for p in provs]
+            keys += [ckey(p.model) for p in provs]  # replies stored before canonical keys
+            got, hit = self.reply_cache.take_any(role, keys, fresh=fresh)
+            ns.update(got)
+            if hit is not None:
+                self.client._record(role, stage, provs[0], ok=True, latency=0.0, note=note, unit_kind="reply_cache")
+                return CallResult(value=hit, provider=provs[0], mock=False, unit_kind="reply_cache")
         dear: list[ProviderSpec] = []
         if provs and role in CHEAPEST_ROLES:
             provs, dear = self.cheapest(role, provs)

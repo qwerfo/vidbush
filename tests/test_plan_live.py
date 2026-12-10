@@ -200,6 +200,16 @@ def test_an_asset_again_within_a_minute_is_refused(tmp_path):
     assert late.selected == "A" and len(notes) == 1
 
 
+
+def test_a_repeat_under_a_number_over_footage_is_removed_too(tmp_path):
+    a = _showing(_shot(0, ShotType.image), _cand(tmp_path, "A"))
+    m = _showing(_shot(1, ShotType.image), _cand(tmp_path, "M"))
+    b = _showing(_shot(3, ShotType.image), _cand(tmp_path, "A"))
+    b.layout = LayoutSpec(kind=LayoutKind.number_over_footage, elements=[LayoutElement(role="number", text="40,000")])
+    sl = ShotList(project_id="p", duration=12.0, shots=[a, m, b])
+    L.enforce_repeats(sl)
+    assert b.selected is None and "repeat:removed" in b.flags
+
 def test_pick_clause_drops_repeats_fills_and_renumbers(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from vidbush.judge import pick_stage
@@ -286,3 +296,82 @@ def test_the_setting_fill_never_guesses_without_a_period(tmp_path):
 def test_periods_agree_within_ten_years_or_both_present_day():
     assert L.period_agrees("1958", "1950s") and L.period_agrees("present day", "Contemporary")
     assert not L.period_agrees("1958", "Contemporary") and not L.period_agrees("1958", "1920s")
+
+
+def test_an_empty_shot_too_long_for_one_still_takes_two_pictures_of_its_setting(tmp_path):
+    s = _shot(0, ShotType.footage, dur=9.3)
+    s.flags.append("setting:Anchorage, Alaska|1958|summer")
+    film = [(_cand(tmp_path, "street"), _rec("A street in Anchorage, Alaska", "1950s")),
+            (_cand(tmp_path, "harbour"), _rec("Anchorage harbour, Alaska", "1958"))]
+    sl = ShotList(project_id="p", duration=9.3, shots=[s])
+    L.fill_empty_shots(sl, film=film)
+    a, b = sl.shots
+    assert {a.selected, b.selected} == {"street", "harbour"} and a.end == b.start == 4.65 and b.end == 9.3
+    assert all("filled:setting" in x.flags for x in sl.shots) and _no_words(sl)
+    one = ShotList(project_id="p", duration=9.3, shots=[_shot(0, ShotType.footage, dur=9.3)])
+    one.shots[0].flags.append("setting:Anchorage, Alaska|1958|summer")
+    L.fill_empty_shots(one, film=film[:1])  # one picture never fills both halves
+    assert len(one.shots) == 1 and "filled:nothing" in one.shots[0].flags
+
+
+def test_without_a_picture_of_the_period_the_place_unchanged_by_time_fills(tmp_path):
+    s = _shot(0, ShotType.footage)
+    s.flags.append("setting:Anchorage, Alaska|1958|summer")
+    film = [(_cand(tmp_path, "street"), _rec("Downtown Anchorage, Alaska", "2020s", look="modern_digital",
+                                            shows="Cars on a street in downtown Anchorage")),
+            (_cand(tmp_path, "peaks"), _rec("Chugach Mountains above Anchorage, Alaska", "Contemporary",
+                                           look="modern_digital", shows="Snowy mountain peaks under clouds"))]
+    sl = ShotList(project_id="p", duration=3.0, shots=[s])
+    L.fill_empty_shots(sl, film=film)
+    assert s.selected == "peaks" and "filled:setting" in s.flags  # ruling C: a landscape, never the modern street
+
+
+def test_the_setting_fill_needs_the_town_not_only_its_state(tmp_path):
+    s = _shot(0, ShotType.footage)
+    s.flags.append("setting:Anchorage, Alaska|1958|summer")
+    film = [(_cand(tmp_path, "sitka"), _rec("Sitka, Alaska", "1950s", shows="A street with a hotel sign"))]
+    sl = ShotList(project_id="p", duration=3.0, shots=[s])
+    L.fill_empty_shots(sl, film=film)
+    assert s.selected is None and "filled:nothing" in s.flags  # another town's street never stands for Anchorage
+    s2 = _shot(0, ShotType.footage)
+    s2.flags.append("setting:Anchorage, Alaska|1958|summer")
+    film.append((_cand(tmp_path, "range"), _rec("Brooks Range, Alaska", "Contemporary", look="modern_digital",
+                                               shows="Snowy mountain range under clouds")))
+    L.fill_empty_shots(ShotList(project_id="p", duration=3.0, shots=[s2]), film=film)
+    assert s2.selected == "range"  # a landscape of the wider region, once the town has nothing
+    assert L.place_names("Fort Worth, Texas") == ["Fort", "Worth"]
+    assert L.place_names("remote village, western Alaska") == ["Alaska"]
+
+
+def test_a_picture_inside_a_layout_panel_counts_as_shown(tmp_path):
+    lay = _shot(0, ShotType.motion_graphic)
+    pic = _cand(tmp_path, "crop")
+    lay.candidates.append(pic)
+    lay.layout = LayoutSpec(kind=LayoutKind.split_comparison,
+                            elements=[LayoutElement(role="right", text="x", picture="crop")])
+    s = _shot(1, ShotType.footage)
+    s.flags.append("setting:Anchorage, Alaska|1958|summer")
+    sl = ShotList(project_id="p", duration=6.0, shots=[lay, s])
+    L.fill_empty_shots(sl, film=[(pic, _rec("Anchorage, Alaska", "1958"))])
+    assert s.selected != "crop"
+
+
+def test_an_empty_shot_after_a_real_still_shows_it_again_closer(tmp_path):
+    a = Shot(id="a", beat_id="b", scene_id="c", start=0.0, end=8.0, duration=8.0, type=ShotType.image, intent="x")
+    b = Shot(id="b", beat_id="b", scene_id="c", start=8.0, end=13.0, duration=5.0, type=ShotType.image, intent="x")
+    _showing(a, _cand(tmp_path, "photo"))  # 13 s is past every hold limit, so the hold cannot cover b
+    sl = ShotList(project_id="p", duration=13.0, shots=[a, b])
+    L.fill_empty_shots(sl, film=[])
+    assert len(sl.shots) == 2 and b.selected == "photo" and "filled:closer_view" in b.flags
+    assert a.still_sequence.step == "whole" and b.still_sequence.step == "closer" and _no_words(sl)
+
+
+def test_one_still_fetched_twice_is_one_asset_for_the_repeat_rule(tmp_path):
+    a = _showing(_shot(0, ShotType.image), _cand(tmp_path, "A"))
+    m = _showing(_shot(1, ShotType.image), _cand(tmp_path, "M"))
+    again = _cand(tmp_path, "A2")
+    again.url = "A"  # the same source picture, saved under another shot's folder
+    b = _showing(_shot(3, ShotType.image), again)
+    sl = ShotList(project_id="p", duration=12.0, shots=[a, m, b])
+    L.enforce_repeats(sl)
+    assert b.selected is None and "repeat:removed" in b.flags

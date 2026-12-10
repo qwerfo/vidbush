@@ -201,3 +201,21 @@ def test_a_state_postal_code_qualifies_a_place():
     from vidbush.mg.layouts.routemap import split_place
     assert split_place("Santa Monica, CA") == ("Santa Monica", "California")
     assert split_place("Paris, France") == ("Paris", "France")
+
+
+def test_a_homonym_resolves_to_the_one_near_the_maps_other_places():
+    from vidbush.mg import geo
+    from vidbush.mg.layouts.routemap import resolve
+    d = geo.lookup("Dunkirk")
+    hit = resolve("Dover", near=[(d.lat, d.lon)])
+    assert hit.country == "United Kingdom"  # not Dover, Delaware, on a Dunkirk map
+
+
+def test_a_place_on_a_map_resolves_near_the_maps_other_places():
+    spec = LayoutSpec(kind="route_map", elements=[
+        LayoutElement(role="place", text="Dunkirk", anchor="Dunkirk"),
+        LayoutElement(role="place", text="Dover", anchor="Dover")])
+    job = LayoutJob(spec=spec, cues=[Cue(0, 0.5, 0.75, 1.0, True), Cue(1, 1.5, 1.75, 2.0, True)], duration=3.0)
+    comp = RouteMap(job, 640, 360, True)
+    dover = next(mk for mk in comp.map.p.markers if mk.label == "Dover")
+    assert 50 < dover.lat < 52 and 0 < dover.lon < 2  # Dover, Kent, not Dover, Delaware

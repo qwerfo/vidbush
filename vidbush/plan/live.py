@@ -95,6 +95,10 @@ def _real(c: Any) -> bool:
 
 
 def key_of(c: Any) -> str:
+    # a still is its source picture: the same file fetched for two shots lands in two folders (one Seppala
+    # photo showed three times in 40 s); a video's windows of one source can be different pictures
+    if c.media == "image" and c.url:
+        return c.url.lower()
     return (c.local_path or c.url or c.id).lower()
 
 
@@ -169,10 +173,26 @@ def _shown_near(shots: list, s: Any, c: Any) -> bool:
     """Another shot shows this asset within a minute of s."""
     k = key_of(c)
     for t in shots:
-        o = t.selected_candidate() if t is not s else None
-        if o is not None and key_of(o) == k and t.start < s.end + V.REPEAT_GAP_S and t.end > s.start - V.REPEAT_GAP_S:
+        if t is s or not (t.start < s.end + V.REPEAT_GAP_S and t.end > s.start - V.REPEAT_GAP_S):
+            continue
+        if k in shown_keys(t):
             return True
     return False
+
+
+def shown_keys(t: Any) -> set:
+    """Every asset a shot puts on screen: its selected picture and the pictures inside its layout's panels (a
+    satellite crop shown in a split comparison came back 28 s later as a fill, night 4 pass 8)."""
+    out = set()
+    o = t.selected_candidate()
+    if o is not None:
+        out.add(key_of(o))
+    by_id = {x.id: x for x in t.candidates}
+    for el in (t.layout.elements if t.layout is not None else []):
+        if el.picture:
+            ref = by_id.get(el.picture)
+            out.add(key_of(ref) if ref is not None else el.picture.lower())
+    return out
 
 
 def _merge(prev: Any, s: Any) -> None:
@@ -230,10 +250,11 @@ def enforce_repeats(sl: ShotList) -> list[str]:
             _merge(prev, s)
             notes.append(f"{s.id}: {why}; {prev.id} holds over it as one shot")
             continue
-        if s.layout is None:
-            s.selected = None
-            s.flags.append("repeat:removed")
-            notes.append(f"{s.id}: {c.id} {why}; picture removed for the fill")
+        # a number or panel over the picture loses it too (the fill then treats the layout as pictureless): a
+        # number over footage kept a picture shown 8 s before (dunkirk_v3, 4 Dec)
+        s.selected = None
+        s.flags.append("repeat:removed")
+        notes.append(f"{s.id}: {c.id} {why}; picture removed for the fill")
         out.append(s)
     sl.shots = out
     return notes
@@ -280,9 +301,22 @@ def period_agrees(want: str, got: str) -> bool:
     return bool(wy and gy and min(abs(a - b) for a in wy for b in gy) <= 10)
 
 
+def place_levels(place: str) -> list[list[str]]:
+    """The place's proper names by level, most specific first ('Anchorage, Alaska' -> [[Anchorage], [Alaska]])."""
+    out = []
+    for part in (place or "").split(","):
+        names = re.findall(r"[A-Z][a-zA-Z'\-]{2,}", part)
+        if names:
+            out.append(names)
+    return out
+
+
 def place_names(place: str) -> list[str]:
-    """Proper names in the clause's place ('Anchorage, Alaska' -> Anchorage, Alaska)."""
-    return [w for w in re.findall(r"[A-Z][a-zA-Z'\-]{3,}", place or "")]
+    """Proper names of the clause's most specific place, all of which a picture's record must name
+    ('Anchorage, Alaska' -> Anchorage; 'Fort Worth, Texas' -> Fort, Worth; 'remote village, western Alaska' ->
+    Alaska). The state alone let a North Slope satellite crop stand for Anchorage (night 4 pass 8)."""
+    levels = place_levels(place)
+    return levels[0] if levels else []
 
 
 def setting_match(s: Any, film: list, shots: list) -> Optional[Any]:
@@ -296,18 +330,52 @@ def setting_match(s: Any, film: list, shots: list) -> Optional[Any]:
     if not tag:
         return None
     place, period, _ = (tag[len("setting:"):].split("|") + ["", ""])[:3]
-    names = place_names(place)
-    if not names or not period:
+    levels = place_levels(place)
+    if not levels or not period:
         return None
+    # the period's own pictures of the place first, then the place unchanged by time; only then a landscape of
+    # the wider region (nothing made by people can contradict the town it stands for)
+    tries = [(levels[0], False), (levels[0], True)] + [(names, True) for names in levels[1:]]
+    for names, timeless_only in tries:
+        best = _setting_pick(s, film, shots, names, period, timeless_only, BLOCKING, STAND_IN_REFUSED_LOOKS)
+        if best is not None:
+            break
+    if best is None:
+        return None
+    cc = best.model_copy(deep=True)
+    cc.in_point, cc.out_point = in_point(best, "a", s.duration)
+    cc.flags = list(cc.flags) + ["alt:setting"]
+    return cc
+
+
+_NATURE = re.compile(r"\b(mountain|mountains|peak|peaks|ridge|glacier|ice ?field|valley|river|lake|coast|coastline|"
+                     r"shore|bay|inlet|fjord|sea|ocean|tundra|forest|spruce|sky|clouds|aurora|snowfield|range)\b")
+_MADE = re.compile(r"\b(car|cars|truck|road|street|highway|building|buildings|house|houses|town|city|village|"
+                   r"skyline|bridge|plane|aircraft|boat|ship|vessel|people|person|man|woman|sign|text|tower|"
+                   r"pipeline|dock|harbor|harbour|port|satellite|map)\b")
+
+
+def timeless(vis: dict) -> bool:
+    """Ruling C: a picture whose subject time does not change (landscape, mountain, coastline): nothing made by
+    people and nobody in it, by the describe record."""
+    shows = str(vis.get("shows") or "").lower()
+    people = (vis.get("people") or {}).get("count") or 0
+    return not people and bool(_NATURE.search(shows)) and not _MADE.search(shows)
+
+
+def _setting_pick(s: Any, film: list, shots: list, names: list, period: str, timeless_only: bool,
+                  blocking: tuple, refused_looks: tuple) -> Any:
     best = None
     for c, rec in film:
         vis = rec.get("visual") or {}
-        if (not _real(c) or vis.get("look") in STAND_IN_REFUSED_LOOKS + ("unknown",)
-                or set(vis.get("quality", [])) & (set(BLOCKING) | {"low_resolution", "presenter_to_camera",
+        if (not _real(c) or vis.get("look") in refused_looks + ("unknown",)
+                or set(vis.get("quality", [])) & (set(blocking) | {"low_resolution", "presenter_to_camera",
                                                                      "screen_recording"})):
             continue
         where = " ".join([vis.get("place", ""), vis.get("shows", ""), c.title or ""])
-        if not any(n.lower() in where.lower() for n in names) or not period_agrees(period, vis.get("period", "")):
+        if not all(re.search(r"\b" + re.escape(n.lower()) + r"\b", where.lower()) for n in names):
+            continue
+        if not (timeless(vis) if timeless_only else period_agrees(period, vis.get("period", ""))):
             continue
         if c.media == "video" and (c.out_point - c.in_point) * V.VIDEO_SLOW_MAX < s.duration - 0.05:
             continue
@@ -319,12 +387,7 @@ def setting_match(s: Any, film: list, shots: list) -> Optional[Any]:
             best = c
             if c.media == "video":
                 break
-    if best is None:
-        return None
-    cc = best.model_copy(deep=True)
-    cc.in_point, cc.out_point = in_point(best, "a", s.duration)
-    cc.flags = list(cc.flags) + ["alt:setting"]
-    return cc
+    return best
 
 
 def fill_empty_shots(sl: ShotList, *_: Any, film: Optional[list] = None, **__: Any) -> list[str]:
@@ -391,11 +454,68 @@ def fill_empty_shots(sl: ShotList, *_: Any, film: Optional[list] = None, **__: A
             notes.append(f"{s.id}: a real picture of the same place and period, {alt.id}")
             out.append(s)
             continue
+        halves = setting_pair(s, film or [], shots + out)
+        if halves:
+            out.extend(halves)
+            notes.append(f"{s.id}: two real pictures of the same place and period, "
+                         f"{halves[0].selected} then {halves[1].selected}")
+            continue
+        if closer_view(s, prev, pc):
+            notes.append(f"{s.id}: {prev.id}'s still again, a closer view")
+            out.append(s)
+            continue
         s.flags.append("filled:nothing")
         notes.append(f"{s.id}: nothing real to hold or show, left empty")
         out.append(s)
     sl.shots = out
     return notes
+
+
+def closer_view(s: Any, prev: Any, pc: Any) -> bool:
+    """Ruling G allows one picture in two consecutive shots, whole then closer: an empty shot after a real still
+    of its scene shows that still again, closer, before it is left black (night 4: three empty shots, two real
+    pictures of the place and period in the whole film)."""
+    from ..models import StillSequence
+    if (prev is None or pc is None or not _real(pc) or pc.media != "image" or prev.layout is not None
+            or prev.scene_id != s.scene_id or s.duration > V.HOLD_MAX_S + 1e-6
+            or (prev.still_sequence is not None and prev.still_sequence.step != "whole")):
+        return False
+    seq = prev.still_sequence or StillSequence(id=f"seq_{prev.id}", step="whole")
+    prev.still_sequence = seq
+    cc = pc.model_copy(deep=True)
+    s.candidates.append(cc)
+    s.selected, s.type = cc.id, prev.type
+    s.still_sequence = StillSequence(id=seq.id, step="closer")
+    s.flags.append("filled:closer_view")
+    return True
+
+
+def setting_pair(s: Any, film: list, shots: list) -> list:
+    """An empty shot longer than one picture may hold, covered by two real pictures of its place and period in
+    sequence (each within its own limit, never the same one): a 9.3 s line had one 9.0 s still too few and
+    stayed black (night 4). [] when the pair cannot be made."""
+    from .emit import picture_type
+    if s.duration <= V.HOLD_MAX_S + 1e-6:
+        return []
+    cut = round(s.start + s.duration / 2, 3)
+    a, b = s.model_copy(deep=True), s.model_copy(deep=True)
+    a.end, a.duration = cut, round(cut - s.start, 3)
+    b.start, b.duration = cut, round(s.end - cut, 3)
+    b.id = f"{s.id}b"
+    for part in (a, b):
+        for spec in (part.motion, part.overlay):
+            if spec is not None:
+                spec.duration = part.duration
+    got = []
+    for part in (a, b):
+        alt = setting_match(part, film, shots + got)
+        if alt is None:
+            return []
+        part.candidates.append(alt)
+        part.selected, part.type = alt.id, picture_type(alt)
+        part.flags.append("filled:setting")
+        got.append(part)
+    return got
 
 
 def split_between(s: Any, prev: Any, pc: Any, nxt: Any, nc: Any) -> bool:

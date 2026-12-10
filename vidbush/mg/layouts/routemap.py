@@ -88,7 +88,9 @@ def resolve(name: str, qual: str = "", near: Any = ()) -> Any:
                or geo.norm(h.country) == geo.norm(geo.country_name(qual) or "-")]
         if got:
             return max(got, key=lambda h: h.pop)
-    return geo.lookup(name, small=True) or (geo.lookup(name, near=near, small=True) if near else None)
+    # the map's other places first: a plain lookup alone put Dover in Delaware on a Dunkirk map (the near lookup
+    # keeps the plain hit when it is about as close)
+    return (geo.lookup(name, near=near, small=True) if near else None) or geo.lookup(name, small=True)
 
 
 def route_window(from_cue: Any, to_cue: Any, own_cue: Any) -> tuple[float, float]:
@@ -292,7 +294,9 @@ class RouteMap(LayoutComp):
             name, qual = split_place(e.text)
             if not name:
                 continue
-            hit = first.get(e.text) or resolve(name, qual, near)
+            # each place near the map's other places: alone, Dover is Dover, Delaware (a Dunkirk map, 4 Dec)
+            others = [(h.lat, h.lon) for k, h in first.items() if k != e.text and h is not None]
+            hit = (resolve(name, qual, others) if others else None) or first.get(e.text) or resolve(name, qual, near)
             if hit is None:
                 job.missing.append(f"place '{e.text}' did not resolve (unknown or two homonyms on this map)")
                 continue
