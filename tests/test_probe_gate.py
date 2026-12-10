@@ -128,3 +128,19 @@ def test_elevate_images_wait_under_the_hourly_credit_limit(gated, monkeypatch) -
     monkeypatch.setattr(seats_mod.time, "sleep", lambda s_: slept.append(s_))
     s._image_hour_wait(spec)
     assert len(slept) == 1 and 10 <= slept[0] <= 120
+
+
+def test_a_role_with_no_passing_pair_fails_and_never_mocks(gated) -> None:
+    s = gated({"wellflow|gemini-3-8-flash": _entry(passed=False, error="picture: wrong answer")})
+    assert not s.settings.allow_mock_fallback
+    with pytest.raises(seats_mod.ProviderError, match="no configured pair has passed"):
+        s.vision_json("judge", "judge", "sys", "prompt", [], "judge")
+    assert not s.mock_roles
+
+
+def test_a_gate_file_read_mid_replace_keeps_the_last_good_read(gated, monkeypatch) -> None:
+    s = gated({"wellflow|gemini-3-8-flash": _entry(price=0.2)})
+    assert [p.name for p in s.providers_for("judge")] == ["wellflow"]
+    path = pair_probe.gate_path(s.settings)
+    path.write_text("{", encoding="utf-8")  # half written
+    assert [p.name for p in s.providers_for("judge")] == ["wellflow"]
