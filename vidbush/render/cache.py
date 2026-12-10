@@ -22,7 +22,7 @@ from ..config import Settings
 from ..models import Shot, SourceKind, StyleProfile
 from ..util import stable_hash
 
-RENDER_VERSION = "seg-9"  # seg-9: a still that can cover the frame fills it whatever its shape
+RENDER_VERSION = "seg-10"  # seg-10: crops keep faces whole between the letterbox bars, video crops too
 KB_KEYS = ("zoom0", "zoom1", "x0", "y0", "x1", "y1")
 FP_BLOCK = 1 << 20  # bytes hashed at each end of a file
 _FP_MEMO: dict[tuple[str, int, int], str] = {}
@@ -116,17 +116,19 @@ def still_motion(shot: Shot, profile: StyleProfile, W: int = 1920, H: int = 1080
     if c is None or c.media != "image" or shot.kenburns:
         return None, "explicit move" if shot.kenburns else "not a still"
     iw, ih = c.width, c.height
+    vis = visible_height(profile, W, H)
+    band = vis / H  # faces stay whole between the letterbox bars, not only in the full frame
     if not iw or not ih:
-        return sm.plan(shot, c, W, H, profile.motion.ken_burns_intensity)
+        return sm.plan(shot, c, W, H, profile.motion.ken_burns_intensity, band=band)
     crop = c.crop if c.crop and len(c.crop) == 4 else None
     cw, ch = (iw * crop[2], ih * crop[3]) if crop else (iw, ih)
-    vis = visible_height(profile, W, H)
     # the same rule as segment._prepare_still: a still that can cover the frame, faces whole, fills it
-    covers = not small_still(int(iw), int(ih), W, H) and sm.cover_box(c.local_path, crop, int(cw), int(ch), W / H) is not None
+    covers = not small_still(int(iw), int(ih), W, H) and sm.cover_box(c.local_path, crop, int(cw), int(ch), W / H,
+                                                                       band) is not None
     framed = not covers and sm.is_narrow(int(cw), int(ch), W, vis)
     if not covers and not framed:
         return {"zoom0": 1.0, "zoom1": 1.06, "x0": 0.5, "y0": 0.5, "x1": 0.5, "y1": 0.5},             "whole picture on a soft fill: slow push on the frame"
-    return sm.plan(shot, c, W, H, profile.motion.ken_burns_intensity, framed=framed)
+    return sm.plan(shot, c, W, H, profile.motion.ken_burns_intensity, framed=framed, band=band)
 
 
 def kenburns_for(shot: Shot, profile: StyleProfile) -> dict[str, float]:

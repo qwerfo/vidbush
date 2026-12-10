@@ -317,7 +317,7 @@ def _prepare_still(path: Path, crop: Optional[list[float]], kb: dict[str, float]
     zmax = max(kb["zoom0"], kb["zoom1"], 1.0)
     w, h = int(np.ceil(r.width * zmax)), int(np.ceil(r.height * zmax))
     vis = int(np.ceil((vis_h or r.height) * zmax))
-    key = stable_hash("still-7", content_fingerprint(path), crop, w, h, vis)
+    key = stable_hash("still-8", content_fingerprint(path), crop, w, h, vis)
     cached = cache_dir / f"{key}.png"
     if cached.exists():
         return np.asarray(Image.open(cached).convert("RGB"))
@@ -329,7 +329,7 @@ def _prepare_still(path: Path, crop: Optional[list[float]], kb: dict[str, float]
         x, y, cw, ch = crop
         im = im.crop((int(x * im.width), int(y * im.height), int((x + cw) * im.width), int((y + ch) * im.height)))
     from .stillmotion import cover_box, is_narrow
-    win = cover_box(str(path), crop, im.width, im.height, w / h)
+    win = cover_box(str(path), crop, im.width, im.height, w / h, vis / h)  # faces whole between the bars
     # a still with the pixels to cover the frame, whose cover crop keeps every face whole, fills it whatever its
     # shape: a tall picture held small and static on a ground read as a dead stretch to the viewer (night 4)
     if (small or win is None) and is_narrow(im.width, im.height, w, vis):  # framed on the house ground

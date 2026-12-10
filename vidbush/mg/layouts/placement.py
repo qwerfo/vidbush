@@ -150,14 +150,16 @@ def faces_in_crop(faces: Sequence[Box], crop: Optional[Sequence[float]]) -> tupl
 
 
 def face_origin(faces: Sequence[Box], cw: float, ch: float,
-                focus: tuple[float, float] = (0.5, 0.5)) -> Optional[tuple[float, float]]:
+                focus: tuple[float, float] = (0.5, 0.5), band: float = 1.0) -> Optional[tuple[float, float]]:
     """Top left (x, y) of a cw x ch window (0..1 of the picture) as near to centring on focus as holds every
-    face box whole, or None when no window of that size can."""
+    face box whole, or None when no window of that size can. band is the share of the window's height the
+    viewer sees (letterbox bars hide the rest, equally above and below): faces must sit inside that band."""
     out = []
-    for size, f, lo_k, hi_k in ((cw, focus[0], 0, 2), (ch, focus[1], 1, 3)):
+    m = ch * (1.0 - min(1.0, max(0.0, band))) / 2.0  # hidden strip at the top and at the bottom of the window
+    for size, f, lo_k, hi_k, pad in ((cw, focus[0], 0, 2, 0.0), (ch, focus[1], 1, 3, m)):
         lo, hi = 0.0, max(0.0, 1.0 - size)
         for b in faces:
-            lo, hi = max(lo, b[hi_k] - size), min(hi, b[lo_k])
+            lo, hi = max(lo, b[hi_k] + pad - size), min(hi, b[lo_k] - pad)
         if lo > hi + 1e-6:
             return None
         out.append(min(max(f - size / 2, lo), hi))
@@ -165,11 +167,11 @@ def face_origin(faces: Sequence[Box], cw: float, ch: float,
 
 
 def cover_window(faces: Sequence[Box], src_aspect: float, dst_aspect: float,
-                 focus: tuple[float, float] = (0.5, 0.5)) -> Optional[Box]:
-    """The dst_aspect window (x, y, w, h, 0..1) that covers a src_aspect picture and keeps every face whole,
-    or None when no window of that shape can."""
+                 focus: tuple[float, float] = (0.5, 0.5), band: float = 1.0) -> Optional[Box]:
+    """The dst_aspect window (x, y, w, h, 0..1) that covers a src_aspect picture and keeps every face whole
+    inside the visible band (see face_origin), or None when no window of that shape can."""
     cw, ch = (dst_aspect / src_aspect, 1.0) if src_aspect > dst_aspect else (1.0, src_aspect / dst_aspect)
-    o = face_origin(faces, cw, ch, focus)
+    o = face_origin(faces, cw, ch, focus, band)
     return None if o is None else (o[0], o[1], cw, ch)
 
 

@@ -33,17 +33,17 @@ SEQ_ZOOM = {"whole": (1.0, 1.05), "closer": (1.55, 1.62), "detail": (2.4, 2.5)}
 
 
 def cover_box(path: str, crop: Optional[Sequence[float]], iw: int, ih: int,
-              aspect: float) -> Optional[tuple[float, float, float, float]]:
+              aspect: float, band: float = 1.0) -> Optional[tuple[float, float, float, float]]:
     """The frame-aspect window (x, y, w, h, 0..1 of the iw x ih cropped picture) its cover crop shows: centred,
     moved to keep every face whole; None when no window of that shape can (the still is shown whole on its
-    soft fill instead)."""
+    soft fill instead). band: share of the frame height between the letterbox bars; faces stay inside it."""
     from ..mg.layouts.placement import cover_window, faces_in_crop, faces_of
-    return cover_window(faces_in_crop(faces_of(path), crop), iw / max(ih, 1), aspect)
+    return cover_window(faces_in_crop(faces_of(path), crop), iw / max(ih, 1), aspect, band=band)
 
 
 @lru_cache(maxsize=512)
 def _subject(path: str, mtime: float, crop: Optional[tuple[float, ...]],
-             aspect: float) -> tuple[Optional[tuple[float, ...]], tuple[tuple[float, ...], ...]]:
+             aspect: float, band: float = 1.0) -> tuple[Optional[tuple[float, ...]], tuple[tuple[float, ...], ...]]:
     """((x0, y0, x1, y1, is_face) of the main subject or None, every face box), in the cover-cropped picture's
     0..1 space."""
     import cv2
@@ -58,7 +58,7 @@ def _subject(path: str, mtime: float, crop: Optional[tuple[float, ...]],
         img = img[int(y * h):int((y + ch) * h), int(x * w):int((x + cw) * w)]
         h, w = img.shape[:2]
     # the cover crop segment._prepare_still makes (centred unless a face needs it moved)
-    win = cover_box(path, crop, w, h, aspect) or cover_window((), w / h, aspect)
+    win = cover_box(path, crop, w, h, aspect, band) or cover_window((), w / h, aspect)
     faces = faces_in_crop(faces_in_crop(faces_of(path), crop), win)
     x0, y0 = int(win[0] * w), int(win[1] * h)
     img = img[y0:y0 + max(1, int(win[3] * h)), x0:x0 + max(1, int(win[2] * w))]
@@ -77,10 +77,11 @@ def _subject(path: str, mtime: float, crop: Optional[tuple[float, ...]],
     return (xs.min() / sw, ys.min() / sh, (xs.max() + 1) / sw, (ys.max() + 1) / sh, 0.0), ()
 
 
-def keep_faces(kb: dict, faces: Sequence[Sequence[float]]) -> tuple[dict, bool]:
+def keep_faces(kb: dict, faces: Sequence[Sequence[float]], band: float = 1.0) -> tuple[dict, bool]:
     """(kb, changed): each end of the move (its window is 1/zoom of the picture around x, y) shifted as little
-    as it can, then widened, until the window holds every face box whole. Zoom 1 shows the whole cover crop,
-    which already keeps every face whole, so every move ends up face safe."""
+    as it can, then widened, until the window's visible band (between the letterbox bars) holds every face box
+    whole. Zoom 1 shows the whole cover crop, which already keeps every face whole, so every move ends up face
+    safe."""
     if not faces:
         return kb, False
     from ..mg.layouts.placement import face_origin
@@ -89,7 +90,7 @@ def keep_faces(kb: dict, faces: Sequence[Sequence[float]]) -> tuple[dict, bool]:
         z = max(1.0, out[zk])
         while True:
             side = 1.0 / z
-            o = face_origin(faces, side, side, (out[xk], out[yk]))
+            o = face_origin(faces, side, side, (out[xk], out[yk]), band)
             if o is not None or z <= 1.0:
                 break
             z = max(1.0, z - 0.05)
@@ -107,7 +108,8 @@ def zoom_cap(iw: int, ih: int, W: int, H: int) -> float:
     return max(1.0, MAX_UPSCALE / cover)
 
 
-def plan(shot: Any, cand: Any, W: int, H: int, intensity: float, framed: bool = False) -> tuple[Optional[dict], str]:
+def plan(shot: Any, cand: Any, W: int, H: int, intensity: float, framed: bool = False,
+         band: float = 1.0) -> tuple[Optional[dict], str]:
     """(Ken Burns params, reason), or (None, reason) to keep the default move. Every face stays whole."""
     p = Path(cand.local_path or "")
     if not p.is_file():
@@ -116,9 +118,9 @@ def plan(shot: Any, cand: Any, W: int, H: int, intensity: float, framed: bool = 
         return {"zoom0": 1.0, "zoom1": 1.05, "x0": 0.5, "y0": 0.5, "x1": 0.5, "y1": 0.5}, \
             "narrow still framed on the house ground: slow push on the whole frame"
     crop = tuple(cand.crop) if cand.crop and len(cand.crop) == 4 else None
-    sub, faces = _subject(str(p), p.stat().st_mtime, crop, W / H)
+    sub, faces = _subject(str(p), p.stat().st_mtime, crop, W / H, round(band, 4))
     kb, why = _move(shot, cand, p, crop, sub, W, H, intensity)
-    kb, changed = keep_faces(kb, faces)
+    kb, changed = keep_faces(kb, faces, band)
     return kb, why + ("; framed wider so every face stays whole" if changed else "")
 
 
