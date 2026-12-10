@@ -36,10 +36,11 @@ def _script_project(settings, tmp_path: Path, pid: str = "p1"):
 
 
 def test_downstream_graph():
-    assert downstream("motion") == {"assembly", "packaging"}
+    # the mix is rebuilt when judge, visuals or motion change the shot list it reads (types, overlays, layouts)
+    assert downstream("motion") == {"mix", "assembly", "packaging"}
     assert downstream("narration") == {"shotlist", "sourcing", "judge", "visuals", "motion", "mix", "assembly",
                                        "packaging"}
-    assert "mix" not in downstream("visuals")
+    assert "mix" in downstream("visuals") and "mix" in downstream("judge")
 
 
 def test_forced_stage_cascades_to_dependants(settings, tmp_path):
@@ -57,14 +58,14 @@ def test_failed_edit_render_then_resume_reruns_later_stages(settings, tmp_path):
     mark_pending(settings, "p1", ["motion", "assembly", "packaging"])
     proj = load_project(settings, "p1")
     assert proj.stages["assembly"].status == StageStatus.pending
-    assert proj.stages["mix"].status == StageStatus.done
+    assert proj.stages["mix"].status == StageStatus.pending  # its shot list changes with motion
     settings.fail_at_stage = "motion"
     with pytest.raises(InjectedFailure):
         run_project(settings, "p1", stages=_stubs([]), force=["motion"], echo=False)
     settings.fail_at_stage = None
     calls: list[str] = []
     run_project(settings, "p1", stages=_stubs(calls), echo=False)  # plain resume, no force
-    assert calls == ["motion", "assembly", "packaging"]
+    assert calls == ["motion", "mix", "assembly", "packaging"]
 
 
 def test_needs_review_when_real_seats_and_mock_used(settings, tmp_path, monkeypatch):
