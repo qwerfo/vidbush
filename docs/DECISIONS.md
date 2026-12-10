@@ -905,3 +905,28 @@ One line each: the decision and why.
 - The alaska_v3 audit runs on 181 of 331 tiles spread evenly (--limit 160 plus 33 kept from a stopped full run): at 0.0076 USD per OpenLux tile the full audit would have broken the 12 USD cap. dunkirk_v3 is not audited for the same reason.
 - The mid-story loop (alaska_v3 300 to 390 s) stops after pass 2: its remaining faults are the picker's and the pool's, and the one code fix it led to (a still keyed by its URL) turns the repeats into black with these pools, so the renders keep the earlier state.
 - Packaging (QA frame check, thumbnails) is not run on the final renders: its vision pass ran over an hour per film and its output is not part of the verdict. The renders stop at assembly, which writes final.mp4 and runs the sound gate.
+
+## Production 2 (main lane, branch prod/main, 2026-12-10)
+
+- The OpenLux floor route work on fable-review (d3f3343) came in by cherry-pick; prod's seat order was kept and the floor prices were carried onto prod's OpenLux entries.
+- origin/v2/fix was merged whole (5 conflicts, about 10 minutes): seat config and its tests keep prod's side; a panel that cannot be placed is rebuilt full frame and its spec says so; both lanes bumped the segment cache to seg-9 for different pixel changes, so it is seg-10.
+- From origin/fable/code the selection rehearsal (cd9c50e) stays and prod's own stills-ahead (judge/ai_prefetch.py) is removed: both together would run the rehearsal inside the dry walk and make stills twice; the rehearsal also reuses judged borrows.
+- origin/fable/prompts is merged with prompt_set default off; its default-text guard tests pin prod's own default prompts, which carry prod's judge and AI still rulings.
+- A provider and model pair serves a role only after the live probe passes (live_probe pairs: system-only instruction, marker at the end of a 40k token input, a test picture on vision roles); passing pairs are tried cheapest measured first; a pair that failed for want of balance is probed again every 10 minutes, so a topped-up relay joins a running render by itself.
+- OpenLux Sonnet 5.5 on the floor route fails the system-only check (it answers "I'm Claude Code ..."): that route replaces the system prompt, so OpenLux Sonnet serves no role.
+- OpenLux Opus 5.5 has no booked price and is refused before sending; the writer has no passing pair until CloseRouter answers (no script is written this session).
+- The direct Anthropic key (Sonnet 5.5, 2.01 USD per million tokens measured) serves director, researcher, picker and auditor, because no relay passed for those roles; each run's cost cap still holds.
+- The editor runs on OpenLux Grok 4.7 floor (passed, 0.058 USD per million tokens measured); it has no stand-in model.
+- Wellflow serves Gemini only and is in no other chain; it stops at 0.30 USD left (options.stop_below_usd, balance read at most once a minute).
+- Judge, vision, cheap_classifier and describer run on Gemini 3.8 Flash only; another model needs live_probe calibrate (20 stored alaska_run3 pictures, median gap to Gemini at most 10 points) before the gate lets it in. None was calibrated: the only passing non-Gemini vision pair is the direct Anthropic key, about 9 USD for one film's judge stage.
+- A sentence declining to choose ("I can't reliably say which frames ...") is the reply {"none": true}, cached and booked, never a provider failure; a refusal on policy grounds is still a refusal.
+- Elevate images wait while the key's hourly image credits plus one image would pass 290 (read from Elevate, so other processes on the key count).
+- Cached replies Wellflow may have given for a non-Gemini model are moved to reply_cache_quarantine: every director, judge, editor, picker and writer reply written on or after 2026-12-03 (the store did not record the provider), and every other role's non-Gemini reply from then; from now on each reply records its provider.
+- A judge with no provider left after its outage waits stops the stage instead of leaving pictures unscored (which let AI stills fill the film); resume rescores from stored replies.
+- Ruling A runs before and after the picture repairs, so a dropped overlay never blocks a repair, and also drops a label of three or more words that repeats the words spoken over the shot.
+- A too-long AI still with a text overlay is trimmed when the overlay stays whole and at least 3 s in the kept seconds.
+- The repeat ruling is hard: before a repeat is kept, another judged take of the shot that breaks no ruling serves, else a new AI still where an AI still is allowed.
+- AI stills with no real candidate, no loosely related real file and no real neighbour in the scene are still kept and flagged ruling_kept; a designed fallback for them is not built.
+- alaska_prod3 is alaska_prod1 copied (work and inputs copied; sources a junction to alaska_prod1's, because hard-linking 20 GB ran at one shot folder a minute on E:), resumed from the judge stage with --cost-cap 3; alaska_prod1's cost report is kept as cost_report_prod1.json so the cap counts this run only.
+- The classic judge default prompt stays: on 40 alaska_run3 shots (16 with different picks) a blind reader preferred the current prompt 5 times, fable1 5 times, tie 5, neither 1. Both noun-match (a dog bowl, Titanic headlines).
+- Wellflow Gemini is booked at its configured 0.5 / 2.0 USD per million tokens, about twice the measured price, so cost caps trip early rather than late.
