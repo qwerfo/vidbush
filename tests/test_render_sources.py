@@ -126,3 +126,13 @@ def test_hdr_clip_renders(tmp_path, settings) -> None:
     shot = _shot(clip, "video", 0.4)
     out = render_segment(shot, StyleProfile(id="t"), [], settings, tmp_path, (0, 12))
     assert count_frames(out) == 12
+
+
+def test_a_tall_still_with_the_pixels_to_cover_the_frame_fills_it(tmp_path, settings) -> None:
+    """A 1920 x 2880 picture covers 1920 x 1080 without enlarging: full frame, never small on a ground."""
+    p = make_still(tmp_path / "tall_big.png", size=(1920, 2880))
+    kb = {"zoom0": 1.0, "zoom1": 1.0, "x0": 0.5, "y0": 0.5, "x1": 0.5, "y1": 0.5}
+    img = _prepare_still(p, None, kb, settings, tmp_path / "cache", 1080).astype(int)
+    edge = img[200:880, 0:150].reshape(-1, 3)
+    stripe = (np.abs(edge - [230, 200, 120]).sum(axis=1) < 60).mean()
+    assert img.shape[:2] == (1080, 1920) and stripe > 0.03, "the picture's own stripes reach the frame edge"

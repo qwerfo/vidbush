@@ -10,9 +10,13 @@ beat, the previous real picture held over it, the next real picture started earl
 meeting inside it; an AI still that is only too long keeps its last AI_HOLD_MAX_S while a neighbour holds the
 rest; last, ruling B's loosely related real picture: the shot's own real candidate whose only fault is
 wrong_subject (no captions, logo, low resolution or anachronism), scored at least LOOSE_MIN. With none of these
-the pick is kept, flagged ruling_kept:<rule> and logged as a warning: a shot is never left blank.
-Last, ruling A on on-screen text (text_ruling): a text overlay that types out a clause, or names a person or
-place the selected picture's own evidence does not name, is dropped and flagged text_dropped:<why>.
+the pick is kept, flagged ruling_kept:<rule> and logged as a warning: a shot is never left blank. The repeat
+ruling is hard (Adam, 2026-12-10): before a repeat is kept, another judged take of the shot that breaks no
+ruling serves, else a new AI still where an AI still is allowed.
+Ruling A on on-screen text (text_ruling) runs first, so a dropped overlay never blocks a picture repair, and again
+last, for the pictures the repairs chose: a text overlay that types out a clause, repeats the words spoken over
+the shot (narration typed over the picture), or names a person or place the selected picture's own evidence does
+not name, is dropped and flagged text_dropped:<why>.
 """
 from __future__ import annotations
 
@@ -31,6 +35,8 @@ KEPT_FLAG = "ruling_kept"
 # below this the judge saw no relation at all (Dunkirk 2026-12-04: a cartoon Viking 0, a NASA wind tunnel 8; the
 # right period beach artwork 35); such a picture is worse than the AI still it would replace
 LOOSE_MIN = 30.0
+ECHO_MIN = 2 / 3  # share of a text's content words spoken around the shot that makes it narration typed out
+ECHO_PAD_S = 3.0  # seconds of narration either side of the shot that count as spoken over it
 
 
 def _pick(s: Shot) -> Optional[Candidate]:
@@ -198,16 +204,19 @@ def fix(shots: list[Shot], i: int, rules: list[str], ctx: Any) -> str:
     if plain and split_between(s, prev, pc, nxt, nc):
         del shots[i]
         return f"{s.id}: {tag}; {prev.id} and {nxt.id} meet inside it"
-    if plain and rules == ["ai_over_4s"]:  # only too long: the still keeps its last seconds
+    if rules == ["ai_over_4s"]:  # only too long: the still keeps AI_HOLD_MAX_S, its text overlay with it
         cut = round(s.end - V.AI_HOLD_MAX_S, 3)
-        if pc is not None and can_cover(pc, prev.start, cut):
+        if pc is not None and _overlay_fits(s, cut, s.end) and can_cover(pc, prev.start, cut):
             _end_at(prev, pc, cut)
+            if s.overlay is not None:
+                s.overlay.start_at = round(s.overlay.start_at - (cut - s.start), 3)
             s.start = cut
             _retime(s)
             s.flags.append("ruling:ai_over_4s:trimmed")
             return f"{s.id}: {tag}; {prev.id} holds to {cut}"
         cut = round(s.start + V.AI_HOLD_MAX_S, 3)
-        if nc is not None and can_cover(nc, cut, nxt.end, earlier=_earlier(nc, nxt.start - cut)):
+        if nc is not None and _overlay_fits(s, s.start, cut) and can_cover(
+                nc, cut, nxt.end, earlier=_earlier(nc, nxt.start - cut)):
             _start_at(nxt, nc, cut)
             s.end = cut
             _retime(s)
@@ -217,9 +226,61 @@ def fix(shots: list[Shot], i: int, rules: list[str], ctx: Any) -> str:
     if c is not None:
         _select(s, c, f"ruling:{tag}:loose_real")
         return f"{s.id}: {tag}; loosely related real {c.id}"
+    if any(r.startswith("repeat") for r in rules):  # hard: another take, else a new AI still where one may stand
+        done = _other_take(shots, i, tag) or _new_still(shots, i, tag, ctx)
+        if done:
+            return done
     s.flags.append(f"{KEPT_FLAG}:{tag}")
     ctx.log.warn("ruling broken, no real picture or neighbour can cover the shot, pick kept", shot=s.id, rules=rules)
     return f"{s.id}: {tag}; nothing else can cover it, kept"
+
+
+def _overlay_fits(s: Shot, start: float, end: float) -> bool:
+    """A shot cut down to [start, end] keeps its text overlay whole: it appears inside the kept span and stays
+    there at least LAYOUT_MIN_S (no overlay: always)."""
+    if s.overlay is None:
+        return True
+    at = s.start + s.overlay.start_at
+    return at >= start - 1e-6 and end - at >= V.LAYOUT_MIN_S - 1e-6
+
+
+def _try_take(shots: list[Shot], i: int, c: Candidate, how: str) -> bool:
+    """Select c for shots[i] when it breaks no ruling there; else leave the pick as it was."""
+    s = shots[i]
+    was = (s.selected, s.judge_score, list(s.flags), s.type)
+    _select(s, c, how)
+    if not ai_breaks(shots, i) and not repeat_break(shots, i):
+        return True
+    s.selected, s.judge_score, s.flags, s.type = was
+    return False
+
+
+def _other_take(shots: list[Shot], i: int, tag: str) -> str:
+    """Another judged candidate of the shot (an AI take made earlier included) that meets the floor and breaks
+    no ruling here."""
+    from .director_loop import _shippable
+    s = shots[i]
+    for c in sorted((c for c in s.candidates if c.id != s.selected and c.local_path and _shippable(c, s)),
+                    key=lambda c: c.score or 0.0, reverse=True):
+        if _try_take(shots, i, c, f"ruling:{tag}:other_take"):
+            return f"{s.id}: {tag}; another take {c.id}"
+    return ""
+
+
+def _new_still(shots: list[Shot], i: int, tag: str, ctx: Any) -> str:
+    """A new AI still for the shot (judged and checked by add_ai) where the AI rulings allow one."""
+    from .director_loop import add_ai, in_opening
+    s = shots[i]
+    if in_opening(s) or needs_readable_text(s):
+        return ""
+    try:
+        c = add_ai(s, ctx)
+    except Exception as e:  # noqa: BLE001  no still: the pick is kept and flagged
+        ctx.log.warn("AI still for a repeat ruling failed", shot=s.id, error=str(e)[:200])
+        return ""
+    if c is not None and _try_take(shots, i, c, f"ruling:{tag}:new_still"):
+        return f"{s.id}: {tag}; new AI still {c.id}"
+    return ""
 
 
 TEXT_FLAG = "text_dropped"
@@ -236,17 +297,33 @@ def picture_evidence(c: Optional[Candidate]) -> str:
     return " ".join(own + [_NEGATED.sub(" ", c.judge_reason)])
 
 
-def text_break(s: Shot) -> str:
-    """Why a shot's text overlay breaks ruling A, else '': a clause (narration typed out), or a name the
-    selected picture's own evidence does not name. Numbers, dates and short labels pass; a lower third's subtitle
-    is a role, so only its title must be named."""
+def echoes(text: str, words: Any, start: float, end: float) -> bool:
+    """The text repeats the narration spoken over the shot: at least ECHO_MIN of its content words (two or
+    more, compared on their first five letters) are spoken within ECHO_PAD_S of the shot."""
+    toks = [w[:5] for w in I.norm_tokens(text) if w not in I.STOP]
+    if len(toks) < 2:
+        return False
+    said = {w[:5] for x in words if x.end >= start - ECHO_PAD_S and x.start <= end + ECHO_PAD_S
+            for w in I.norm_tokens(x.text)}
+    return sum(t in said for t in toks) >= ECHO_MIN * len(toks)
+
+
+def text_break(s: Shot, words: Any = ()) -> str:
+    """Why a shot's text overlay breaks ruling A, else '': a clause (narration typed out), a label of three or
+    more words that repeats the words spoken over the shot, or a name the selected picture's own evidence does
+    not name. Numbers, dates, names and short labels pass; a lower third's subtitle is a role, so only its title
+    must be named."""
     spec = s.overlay
     if spec is None or spec.kind not in I.TEXT_OVERLAY_KINDS:
         return ""
     texts = I.overlay_texts(spec)
     title = texts[:1]
-    if any(I.screen_text_kind(t) == "clause" for t in (title if spec.kind == MotionKind.lower_third else texts)):
+    checked = title if spec.kind == MotionKind.lower_third else texts
+    if any(I.screen_text_kind(t) == "clause" for t in checked):
         return "clause"
+    if any(I.screen_text_kind(t) == "label" and len(t.split()) >= 3 and echoes(t, words, s.start, s.end)
+           for t in checked):
+        return "narration_typed"
     if s.type == ShotType.motion_graphic:  # a designed card is its own picture: no photo to name
         return ""
     evidence = picture_evidence(_pick(s))
@@ -255,12 +332,12 @@ def text_break(s: Shot) -> str:
     return ""
 
 
-def text_ruling(sl: ShotList) -> list[str]:
+def text_ruling(sl: ShotList, words: Any = ()) -> list[str]:
     """Ruling A on the selected shot list: a text overlay that breaks it (text_break) is dropped and the shot
     plays its picture plain. Maps, charts and layouts are not text overlays and are left as they are."""
     notes = []
     for s in sl.shots:
-        why = text_break(s)
+        why = text_break(s, words)
         if why:
             notes.append(f"{s.id}: text {I.overlay_title(s.overlay)!r} dropped, {why}")
             s.overlay, s.overlay_path, s.type = None, "", PLAIN.get(s.type, s.type)
@@ -269,8 +346,11 @@ def text_ruling(sl: ShotList) -> list[str]:
 
 
 def enforce_rulings(sl: ShotList, ctx: Any) -> list[str]:
-    """The AI still rulings, then the repeat ruling, on the selected classic shot list; notes per repair."""
-    notes: list[str] = []
+    """Ruling A on text, the AI still rulings, the repeat ruling, then ruling A again for the pictures the
+    repairs chose, on the selected classic shot list; notes per repair."""
+    from .judge import narration_words
+    words = narration_words(ctx)
+    notes: list[str] = text_ruling(sl, words)
     for check in (ai_breaks, lambda shots, i: [r] if (r := repeat_break(shots, i)) else []):
         i = 0
         while i < len(sl.shots):
@@ -284,7 +364,7 @@ def enforce_rulings(sl: ShotList, ctx: Any) -> list[str]:
                 i += 1
     for k, s in enumerate(sl.shots):
         s.index = k
-    notes += text_ruling(sl)
+    notes += text_ruling(sl, words)
     for n in notes:
         ctx.log.info("ruling enforced", note=n)
     return notes

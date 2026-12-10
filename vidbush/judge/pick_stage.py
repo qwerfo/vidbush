@@ -51,13 +51,15 @@ def scene_plans_from(plan: dict) -> list[dict]:
     return out
 
 
-def _earlier_take(shot: Shot, ctx: Any) -> Optional[Candidate]:
+def _earlier_take(shot: Shot, ctx: Any, tried: Optional[list] = None) -> Optional[Candidate]:
     """A still this shot already has on disk from an earlier run of the stage, checked again with the fixed
     questions (stored replies answer an unchanged check for free): a rerun never pays to make a picture it
-    already made. Newest take first; None when none passes."""
+    already made. Newest take first; None when none passes. tried collects every take made for this brief."""
     from ..models import SourceKind
     from ..util import video_size
+    from ..visuals.ai_images import scene_brief
     from .ai_checks import check_still
+    scene: dict = {}
     files = sorted((Path(ctx.work) / "ai").glob(f"{shot.id}_*.png"),
                    key=lambda f: int(f.stem.rsplit("_", 1)[1]) if f.stem.rsplit("_", 1)[1].isdigit() else 0,
                    reverse=True)
@@ -75,6 +77,18 @@ def _earlier_take(shot: Shot, ctx: Any) -> Optional[Candidate]:
         cand = Candidate(id=f"{shot.id}_ai_image_{n}", source=SourceKind.ai_image, local_path=str(f), media="image",
                          width=w, height=h, licence="AI generated", attribution="AI generated image",
                          title="AI generated still", keyframes=[str(f)])
+        # the same brief the take was checked against when it was made (one stored editor reply), so the check
+        # asks the same question and its stored answer serves; without it the kept take was checked without its
+        # setting and every rerun paid for the check again
+        saved = f.with_suffix(".brief.json")  # the brief this take was checked against when it was made
+        try:
+            cand.brief = json.loads(saved.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            scene = scene or scene_brief(shot, ctx)  # takes made before the brief was saved: saved now, once
+            cand.brief = scene
+            saved.write_text(json.dumps(scene, ensure_ascii=False, default=str), encoding="utf-8")
+        if tried is not None:
+            tried.append(cand.id)
         shot.candidates = [c for c in shot.candidates if c.id != cand.id] + [cand]
         check_still(shot, cand, ctx)
         if not cand.reject_reason:
@@ -88,12 +102,18 @@ def _generate_ai(shot: Shot, ctx: Any) -> Optional[Candidate]:
     from ..visuals.ai_images import generate_ai_candidate
     from .ai_checks import check_still
     retries = int(getattr(ctx.settings.judge, "ai_retries", 2))
-    kept = _earlier_take(shot, ctx)
+    tried: list = []
+    kept = _earlier_take(shot, ctx, tried)
     if kept is not None:
         return kept
+    # takes an earlier run made for this brief count toward the retries: a brief whose takes all failed is not
+    # paid for again on every rerun (it ends as the first run did, on its loose real picture)
+    left = 1 + max(0, retries) - len(tried)
+    if left <= 0:
+        ctx.log.info("AI takes for this brief all failed earlier; no new take", shot=shot.id, takes=len(tried))
     problem = ""
     last = None
-    for take in range(1 + max(0, retries)):
+    for take in range(max(0, left)):
         try:
             cand = generate_ai_candidate(shot, ctx, problem=problem)
         except Exception as e:  # noqa: BLE001 - a failed take leaves the shot to its fallback text
@@ -102,6 +122,8 @@ def _generate_ai(shot: Shot, ctx: Any) -> Optional[Candidate]:
         shot.candidates.append(cand)
         if cand.local_path:
             Path(cand.local_path).with_suffix(".brief.txt").write_text(shot.ai_prompt or "", encoding="utf-8")
+            Path(cand.local_path).with_suffix(".brief.json").write_text(
+                json.dumps(cand.brief or {}, ensure_ascii=False, default=str), encoding="utf-8")
         check_still(shot, cand, ctx)
         last = cand
         if not cand.reject_reason:

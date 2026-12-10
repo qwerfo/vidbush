@@ -38,7 +38,7 @@ MAX_SLOWDOWN = 1.25
 EASE_SHARE = 0.35  # share of smoothstep blended into linear Ken Burns progress
 SLATE = "0x0d0d0d"
 HOLD_WARN_S = 0.25  # a held last frame longer than this is logged and flagged held_frame
-PORTRAIT_ASPECT = 1.2  # display aspect below this gets a blurred fill instead of a cover crop
+PORTRAIT_ASPECT = 1.2  # a still video with display aspect below this gets a blurred fill (stills: _prepare_still)
 MAX_STILL_UPSCALE = 1.5  # a still needing more than this to cover the frame sits whole, framed on a blurred fill
 HDR_TRANSFERS = {"smpte2084", "arib-std-b67"}
 
@@ -332,7 +332,7 @@ def _prepare_still(path: Path, crop: Optional[list[float]], kb: dict[str, float]
     zmax = max(kb["zoom0"], kb["zoom1"], 1.0)
     w, h = int(np.ceil(r.width * zmax)), int(np.ceil(r.height * zmax))
     vis = int(np.ceil((vis_h or r.height) * zmax))
-    key = stable_hash("still-6", content_fingerprint(path), crop, w, h, vis)
+    key = stable_hash("still-7", content_fingerprint(path), crop, w, h, vis)
     cached = cache_dir / f"{key}.png"
     if cached.exists():
         return np.asarray(Image.open(cached).convert("RGB"))
@@ -345,9 +345,11 @@ def _prepare_still(path: Path, crop: Optional[list[float]], kb: dict[str, float]
         im = im.crop((int(x * im.width), int(y * im.height), int((x + cw) * im.width), int((y + ch) * im.height)))
     from .stillmotion import cover_box, is_narrow
     win = cover_box(str(path), crop, im.width, im.height, w / h)
-    if is_narrow(im.width, im.height, w, vis):  # never full screen on blurred bars: framed on the house ground
+    # a still with the pixels to cover the frame, whose cover crop keeps every face whole, fills it whatever its
+    # shape: a tall picture held small and static on a ground read as a dead stretch to the viewer (night 4)
+    if (small or win is None) and is_narrow(im.width, im.height, w, vis):  # framed on the house ground
         im = framed_image(im, w, h, vis)
-    elif im.width / max(im.height, 1) < PORTRAIT_ASPECT or small or win is None:
+    elif small or win is None:
         im = blur_fill_image(im, w, h, vis)
     else:  # the cover crop placed so every face stays whole
         x, y, cw, ch = win

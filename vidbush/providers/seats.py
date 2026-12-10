@@ -17,6 +17,7 @@ and when every provider within that gap is down the call raises CheapSeatDown.
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -28,6 +29,7 @@ from . import llm as llm_mod
 from . import llm_anthropic
 from . import mock
 from . import model_resolve
+from . import pair_probe
 from . import search as search_mod
 from . import tts as tts_mod
 from . import tts_algrow
@@ -35,7 +37,7 @@ from . import tts_elevate
 from . import reply_cache as reply_cache_mod
 from . import video_elevate
 from .base import (HEALTH, PRICE_GAP, CallResult, CheapSeatDown, CostCapReached, CostTracker, ProviderClient,
-                   ProviderError, ProviderSpec, is_placeholder_model)
+                   ProviderError, ProviderSpec, SeatUnavailable, is_placeholder_model)
 
 ROLES = ["researcher", "writer", "director", "judge", "editor", "cheap_classifier", "image", "video",
          "tts", "vision", "search", "auditor", "describer", "picker"]
@@ -101,11 +103,16 @@ class Seats:
         self.reply_cache = reply_cache_mod.ReplyCache(settings.path(folder),
                                                       enabled=settings.reply_cache and not self.force_mock)
         self.cost_cap: Optional[float] = None  # USD for the whole project; checked before every live paid call
+        self._gate_cache: tuple[float, dict[str, Any]] = (-1.0, {})  # (gate file mtime, its pairs)
+        self._probing: set[str] = set()  # pairs being probed again in this process
+        self._balances: dict[str, tuple[float, Optional[float]]] = {}  # provider -> (read at, USD)
 
     # ------------------------------------------------------------ resolution
 
-    def providers_for(self, role: str) -> list[ProviderSpec]:
-        """Ordered real providers for a role (configured or not). Mock is appended by callers."""
+    def providers_for(self, role: str, gated: bool = True) -> list[ProviderSpec]:
+        """Ordered real providers for a role (configured or not). Mock is appended by callers. With
+        seats.yaml probe_gate on, an LLM or vision role keeps only the pairs that passed the live probe, cheapest
+        measured first (gated=False lists every pair, for the probe itself)."""
         if self.force_mock:
             return []
         roles = self.settings.seats.get("roles", {})
@@ -141,7 +148,91 @@ class Seats:
                     spec.base_url or spec.type == "anthropic"):
                 spec.model = model_resolve.resolve(spec, match, self.log)
             out.append(spec)
+        if gated:
+            out = self._gated(role, out)
         return self._preferred_first(out)
+
+    # ------------------------------------------------------------ probe gate (pair_probe.py)
+
+    def gate_on(self) -> bool:
+        return bool(self.settings.seats.get("probe_gate")) and not self.force_mock
+
+    def gate(self) -> dict[str, Any]:
+        """The gate file's pairs, read again whenever the file changes."""
+        path = pair_probe.gate_path(self.settings)
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            return {}
+        if self._gate_cache[0] != mtime:
+            self._gate_cache = (mtime, pair_probe.load(path))
+        return self._gate_cache[1]
+
+    def _gated(self, role: str, specs: list[ProviderSpec]) -> list[ProviderSpec]:
+        """Pairs that passed the probe for this role, cheapest measured first (config order breaks ties and
+        ranks unpriced pairs last). A pair that failed for want of balance is probed again after RETRY_S."""
+        if role not in LLM_ROLES | VISION_ROLES or not self.gate_on():
+            return specs
+        gate, keep = self.gate(), []
+        for s in specs:
+            if not s.configured:
+                continue
+            entry = gate.get(pair_probe.pair_key(s.name, s.model))
+            if pair_probe.balance_failure(entry) and time.time() - float(entry.get("at", 0)) > pair_probe.RETRY_S:
+                entry = self._reprobe(s) or entry
+            if pair_probe.usable(entry, role, s.model):
+                keep.append((entry.get("usd_per_mtok"), s))
+            else:
+                self._log_once("gate_skip", "pair not used for this role: it has not passed the live probe "
+                               "(python -m vidbush.live_probe pairs)", f"{role}:{s.name}:{s.model}")
+        keep.sort(key=lambda x: (x[0] is None, x[0] or 0.0))  # stable: config order among equals
+        return [s for _, s in keep]
+
+    def _reprobe(self, spec: ProviderSpec) -> Optional[dict[str, Any]]:
+        """Probe one pair again in this process (one thread at a time per pair); its cost is booked."""
+        key = pair_probe.pair_key(spec.name, spec.model)
+        with self._lock:
+            if key in self._probing:
+                return None
+            self._probing.add(key)
+        try:
+            vision = any(pair_probe.pair_key(p.name, p.model) == key
+                         for r in VISION_ROLES for p in self.providers_for(r, gated=False))
+            path = pair_probe.gate_path(self.settings)
+            entry = pair_probe.probe_pair(spec, vision, path.parent / "red_circle.png", self._balance_reader(spec))
+            pair_probe.save_entry(path, key, entry)
+            self.client._record("probe", "probe", spec, ok=bool(entry.get("passed")), latency=0.0,
+                                note="live probe of a pair", cost=float(entry.get("booked_usd") or 0))
+            self.log.info("pair probed again", pair=key, passed=entry.get("passed"), error=entry.get("error", ""))
+            return entry
+        finally:
+            with self._lock:
+                self._probing.discard(key)
+
+    def _balance_reader(self, spec: ProviderSpec) -> Optional[Any]:
+        from .. import balances
+        reader = balances.USD_BALANCE.get(spec.name)
+        return (lambda: reader(self.settings)) if reader else None
+
+    def check_balance_floor(self, spec: ProviderSpec) -> None:
+        """options.stop_below_usd: the provider is not used once its balance is under the floor (read at most
+        once a minute; an unreadable balance does not stop it)."""
+        floor = spec.options.get("stop_below_usd")
+        reader = self._balance_reader(spec) if floor is not None else None
+        if reader is None:
+            return
+        now = time.time()
+        with self._lock:
+            at, usd = self._balances.get(spec.name, (0.0, None))
+        if now - at > 60:
+            try:
+                usd = float(reader())
+            except Exception:  # noqa: BLE001  unread balance: the provider's own 402 still stops it
+                usd = None
+            with self._lock:
+                self._balances[spec.name] = (now, usd)
+        if usd is not None and usd < float(floor):
+            raise SeatUnavailable(f"{spec.name} balance {usd:.2f} USD is under its {float(floor):.2f} USD floor")
 
     def _preferred_first(self, specs: list[ProviderSpec]) -> list[ProviderSpec]:
         """Move providers named in VIDBUSH_PREFER_PROVIDER (comma list) to the front, keeping their order.
@@ -227,22 +318,35 @@ class Seats:
         and request is returned at no cost (reply_cache.py); fresh=True asks for a new reply."""
         def live(spec: ProviderSpec) -> CallResult:
             self.check_cap(role, stage)
+            self.check_balance_floor(spec)
             return fn(spec)
 
-        def cached(spec: ProviderSpec) -> CallResult:
+        ns: dict[str, int] = {}
+
+        def ckey(model: str) -> str:
             system, user, options = cache_req
+            return reply_cache_mod.request_key(role, model, system, user, options)
+
+        def cached(spec: ProviderSpec) -> CallResult:
             # shortcut: the key ignores provider options such as max_tokens; clear the reply cache (or run
             # --no-reply-cache) after changing an output cap
-            key = reply_cache_mod.request_key(role, spec.model, system, user, options)
-            n, hit = self.reply_cache.take(role, key, fresh=fresh)
-            if hit is not None:
-                return CallResult(value=hit, provider=spec, mock=False, unit_kind="reply_cache")
+            key = ckey(reply_cache_mod.canonical_model(spec.model))
             res = live(spec)  # a failed occurrence leaves a gap; replay asks live for it again
-            if not res.mock and res.value is not None:
-                self.reply_cache.put(role, spec.model, key, n, res.value, overwrite=fresh)
+            if not res.mock and res.value is not None and key in ns:
+                self.reply_cache.put(role, spec.model, key, ns[key], res.value, overwrite=fresh, provider=spec.name)
             return res
 
         provs = [p for p in self.providers_for(role) if p.configured]
+        if provs and cache_req is not None:
+            # one lookup per request over every provider of the role, before any provider is tried or the cap
+            # checked: a stored reply is served whichever provider is first, up or down tonight
+            keys = [ckey(reply_cache_mod.canonical_model(p.model)) for p in provs]
+            keys += [ckey(p.model) for p in provs]  # replies stored before canonical keys
+            got, hit = self.reply_cache.take_any(role, keys, fresh=fresh)
+            ns.update(got)
+            if hit is not None:
+                self.client._record(role, stage, provs[0], ok=True, latency=0.0, note=note, unit_kind="reply_cache")
+                return CallResult(value=hit, provider=provs[0], mock=False, unit_kind="reply_cache")
         dear: list[ProviderSpec] = []
         if provs and role in CHEAPEST_ROLES:
             provs, dear = self.cheapest(role, provs)
@@ -432,6 +536,7 @@ class Seats:
         cost = self.settings.cost
 
         def fn(spec: ProviderSpec) -> CallResult:
+            self._image_hour_wait(spec)
             est = image_mod.estimate_cost(spec, cost.image_per_image_usd)
             if est > cost.image_ceiling_usd:
                 raise ProviderError(f"{spec.name} cost {est} above ceiling {cost.image_ceiling_usd}")
@@ -444,6 +549,26 @@ class Seats:
 
         res = self._call("image", stage, fn, lambda: mock.mock_image(prompt, out_path), note=note)
         return Path(res.value), res.mock
+
+    def _image_hour_wait(self, spec: ProviderSpec) -> None:
+        """options.max_credits_per_hour (Elevate): wait while the key's hourly image credits, read from the
+        provider (so other processes on the key count), plus this image would pass the limit."""
+        cap = spec.options.get("max_credits_per_hour")
+        if not cap or spec.type != "elevate":
+            return
+        from ..balances import elevate_image_hour
+        per = float(spec.options.get("credits_per_image", 4))
+        while True:
+            try:
+                used, resets = elevate_image_hour(self.settings)
+            except Exception:  # noqa: BLE001  usage unread: the provider's own hourly limit still holds
+                return
+            if used + per <= float(cap):
+                return
+            wait = min(120.0, max(10.0, resets - time.time()))
+            self.log.info("image credits for this hour at the limit, waiting", used=used, limit=cap,
+                          wait_s=round(wait))
+            time.sleep(wait)
 
     # ------------------------------------------------------------ tts
 

@@ -350,7 +350,9 @@ def test_an_outage_that_outlasts_the_waits_leaves_the_candidate_unscored(monkeyp
     log = SimpleNamespace(warn=lambda *a, **k: None, info=lambda *a, **k: None)
     shot = Shot(id="s1", index=0, beat_id="b", start=0, end=4, duration=4, type=ShotType.footage, intent="x")
     cand = Candidate(id="c1", source="youtube", media="video", url="https://y/1")
-    JM.score_many([(shot, cand)], SimpleNamespace(log=log), workers=1)
+    import pytest
+    with pytest.raises(ProviderError, match="unjudged"):  # the stage stops; resume rescores from the cache
+        JM.score_many([(shot, cand)], SimpleNamespace(log=log), workers=1)
     assert cand.score is None and cand.reject_reason is None and "unavailable" in cand.judge_reason
 
 

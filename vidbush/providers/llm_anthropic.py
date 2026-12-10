@@ -39,7 +39,8 @@ import requests
 from .base import (POLICY_WORDS, CallResult, ProviderSpec, RateLimitError, RefusalError, TransportError,
                    http_error_to_exc)
 from .http import USER_AGENT, get_json
-from .llm import CONTINUE_PROMPT, JSON_RETRIES, REFUSAL_RE, BadJSONError, max_tokens_option, parse_json_loose
+from .llm import (CONTINUE_PROMPT, JSON_RETRIES, REFUSAL_RE, BadJSONError, declined, max_tokens_option,
+                  parse_json_loose)
 
 DEFAULT_BASE = "https://api.anthropic.com"
 API_VERSION = "2026-10-21"
@@ -337,6 +338,8 @@ def _build(spec: ProviderSpec, text: str, want_json: bool, tokens: float, cost: 
     value: Any = text
     if want_json:
         value = parse_json_loose(text)
+        if value is None:
+            value = declined(text)
         if value is None:
             if REFUSAL_RE.search(text):
                 raise RefusalError(f"model refused: {text[:160]}")

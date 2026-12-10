@@ -16,9 +16,11 @@ or none (the shot is flagged nothing_fits and the live fill holds a neighbour).
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Callable, Optional
 
+from .. import prompt_set
 from ..models import Candidate, Narration
 from ..plan import anchors as A
 from ..plan import edit as E
@@ -196,6 +198,9 @@ class Ladder:
     def step_restate(self, e, scene_plan, narration, used_before) -> None:
         # a missing document is never restated: no layout stands in for a page (the shot keeps a picture)
         idx = [i for i in open_clauses(e) if not E.needs_document(e["shots"][i]["plan"])]
+        fable1 = prompt_set.active() == "fable1"
+        if fable1:  # Adam: a layout on screen under LAYOUT_MIN_S is never drawn, so it is not asked for
+            idx = [i for i in idx if E.shot_seconds(e["shots"][i]) >= V.LAYOUT_MIN_S - 1e-6]
         if not idx:
             return
         rows = []
@@ -204,19 +209,52 @@ class Ladder:
             r["why_nothing"] = e["picks"][i].get("reason", "")
             rows.append(r)
         real = [(n, c) for n, c in enumerate(e["pool"], 1) if not E.is_ai(c)]
-        pool = [{"n": n, "media": c.media, "shows": e["records"][c.id]["visual"].get("shows", ""),
-                 "title": c.title[:100], "used": E.asset_key(c) in _used(e, used_before)} for n, c in real]
+        if fable1:
+            pool = self._restate_pool_fable1(e, idx, rows, real, _used(e, used_before))
+        else:
+            pool = [{"n": n, "media": c.media, "shows": e["records"][c.id]["visual"].get("shows", ""),
+                     "title": c.title[:100], "used": E.asset_key(c) in _used(e, used_before)} for n, c in real]
         base = PP.restate_prompt(scene_plan.get("scene_purpose", ""), rows, pool)
         prompt = base
+        system = prompt_set.choose(PP.RESTATE_SYSTEM, fable1=PP.RESTATE_SYSTEM_FABLE1)
+        # fable1: a choice made by rules is asked for at the picker's temperature, so two runs can be compared
+        opts = {"temperature": 0.1} if fable1 else {}
         for attempt in range(RESTATE_RETRIES + 1):
-            raw = self.seats.llm_json(RESTATE_SEAT, RESTATE_TASK, PP.RESTATE_SYSTEM, prompt, STAGE)
+            raw = self.seats.llm_json(RESTATE_SEAT, RESTATE_TASK, system, prompt, STAGE, **opts)
             done, errors = self._apply_restate(e, raw, idx, narration, used_before, commit=False)
             e.setdefault("restate_attempts", []).append({"attempt": attempt, "errors": errors})
             if not errors:
                 break
+            if fable1:  # the reply goes back as the JSON it was, with what to return
+                prompt = (base + "\n\nYour previous reply is below, followed by the problems code found in "
+                          "it. Return the whole corrected JSON object; where a problem cannot be fixed, set "
+                          "that clause's kind null.\n\nPrevious reply:\n"
+                          + json.dumps(raw, ensure_ascii=False)[:8000]
+                          + "\n\nProblems:\n" + "\n".join(f"- {x}" for x in errors))
+                continue
             prompt = base + "\n\nYour previous reply and the problems found in it:\n" + str(raw)[:8000] + \
                 "\n\nProblems:\n" + "\n".join(f"- {x}" for x in errors)
         self._apply_restate(e, raw, idx, narration, used_before, commit=True)
+
+    def _restate_pool_fable1(self, e, idx, rows, real, used) -> list[dict]:
+        """The pool rows of prompt set fable1, with the facts the code checks need: only assets no clause
+        shows yet (a used one is refused), what the describer saw of place, period and look (to fit the
+        text by situation), a video's length, and on each clause with a real_thing the assets whose record
+        names it (rows is changed in place)."""
+        free = [(n, c) for n, c in real if E.asset_key(c) not in used]
+        for r, i in zip(rows, idx):
+            rt = e["shots"][i]["plan"].get("real_thing") or {}
+            if rt.get("name"):
+                r["names_it"] = [n for n, c in free if _names(e["records"].get(c.id, {}), rt)]
+        pool = []
+        for n, c in free:
+            vis = e["records"][c.id]["visual"]
+            row = {"n": n, "media": c.media, "shows": vis.get("shows", ""), "place": vis.get("place", ""),
+                   "period": vis.get("period", ""), "look": vis.get("look", ""), "title": c.title[:80]}
+            if c.media == "video":
+                row["clip_s"] = round(c.out_point - c.in_point, 1)
+            pool.append(row)
+        return pool
 
     def _apply_restate(self, e, raw, idx, narration, used_before, commit: bool) -> tuple[int, list[str]]:
         items = raw.get("restated") if isinstance(raw, dict) else None
@@ -264,9 +302,14 @@ class Ladder:
                         errs.append(f"{cid}: a still under text for {dur:.1f} s is over the {V.HOLD_MAX_S:g} s "
                                     f"limit; choose footage.")
                     if rt.get("name") and not _names(e["records"].get(beneath.id, {}), rt):
-                        errs.append(f"{cid}: asset {r.get('beneath')} would be read as {rt['name']} but its record "
-                                    f"does not name it; a look-alike is refused. Choose footage whose record names "
-                                    f"it, or a route_map or date_title over something else.")
+                        errs.append(prompt_set.choose(
+                            f"{cid}: asset {r.get('beneath')} would be read as {rt['name']} but its record "
+                            f"does not name it; a look-alike is refused. Choose footage whose record names "
+                            f"it, or a route_map or date_title over something else.",
+                            # fable1: a date_title over something else fails this same check
+                            fable1=f"{cid}: asset {r.get('beneath')} would be read as {rt['name']} but its "
+                                   f"record does not name it; a look-alike is refused. Choose one of this "
+                                   f"clause's names_it assets, or a route_map, or set kind null."))
             pictures: list = []
             if kind == "split_comparison":
                 pictures = [E._cand_at(e["pool"], n) for n in (r.get("pictures") or [])][:2]
@@ -278,6 +321,9 @@ class Ladder:
             places = [str(x) for x in (r.get("places") or []) if str(x).strip()]
             if kind == "route_map" and not places:
                 errs.append(f"{cid}: route_map needs places.")
+            elif kind == "route_map" and len(places) < 2 and prompt_set.active() == "fable1":
+                errs.append(f"{cid}: route_map needs two or more places the clause names; a map with one pin "
+                            f"shows no route. Choose another kind or set kind null.")
             unknown = [pl for pl in places if not place_resolves(pl)] if kind == "route_map" else []
             if unknown:
                 errs.append(f"{cid}: route_map places {', '.join(unknown)} are not on our map; a map with a "
