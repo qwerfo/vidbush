@@ -50,6 +50,7 @@ def test_split_with_a_missing_picture_is_dropped_and_the_shot_keeps_its_picture(
     assert not any(c.id == "s_layout_1" for c in shot.candidates)
     assert any("not shown" in n and "s_gone not found" in n for n in shot.layout_notes)
     assert not list(tmp_path.glob("mg/layout_*"))
+    assert "layout_not_shown" in shot.flags  # flagged, with the reason in layout_notes
 
 
 def test_full_layout_with_late_words_enters_on_them_over_the_picture(tmp_path):

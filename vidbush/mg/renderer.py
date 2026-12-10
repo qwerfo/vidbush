@@ -129,6 +129,32 @@ def _job(spec_json: str, out: str, alpha: bool, settings_json: str) -> tuple[str
     return str(written), notes[0] if notes else None
 
 
+def unresolved_map(spec: MotionSpec) -> str:
+    """Why a planned map would render empty or partial ('' when it is whole): a shaded region the bundled
+    layers cannot draw, or nothing at all to draw. Such a map is not rendered; the shot keeps its picture."""
+    if spec.kind != MotionKind.map:
+        return ""
+    from .geo import region_name
+    try:
+        pay = spec.typed_payload()
+    except (ValidationError, TypeError, ValueError):
+        return ""  # an invalid payload is reported by prepare_spec
+    bad = [r for r in pay.shaded_regions if r and region_name(r) is None]
+    if bad:
+        return f"map region '{bad[0]}' did not resolve"
+    if not (pay.markers or pay.routes or pay.arrows or pay.shaded_regions):
+        return "map has nothing to draw"
+    return ""
+
+
+def _map_not_shown(shot: Any, why: str, ctx: Any) -> None:
+    from .layouts.stage import NOT_SHOWN_FLAG
+    ctx.log.warn("map not rendered", shot=shot.id, why=why)
+    shot.layout_notes.append(f"map not shown: {why}; the shot's picture stays")
+    if NOT_SHOWN_FLAG not in shot.flags:
+        shot.flags.append(NOT_SHOWN_FLAG)
+
+
 def prepare_spec(spec: MotionSpec, duration: float, shotlist: ShotList,
                  overlay: bool) -> tuple[Optional[MotionSpec], Optional[str]]:
     """Spec retimed to the shot, sized to the shot list; (None, warning) for an invalid payload."""
@@ -151,7 +177,8 @@ def _plan(shotlist: ShotList, ctx: Any, mg_dir: Path) -> list[tuple[Any, MotionS
     for shot in shotlist.shots:
         if shot.layout is not None:  # designed layouts and panels render in layouts.stage
             continue
-        shot.layout_notes = [n for n in shot.layout_notes if not n.startswith("bare ")]
+        shot.layout_notes = [n for n in shot.layout_notes if not n.startswith(("bare ", "map not shown: "))]
+        shot.flags = [f for f in shot.flags if f != "layout_not_shown"]  # stage.NOT_SHOWN_FLAG, set again below
         if shot.type == ShotType.motion_graphic and shot.motion is not None and shot.motion.kind in BARE_TEXT_KINDS:
             real = picture_instead(shot)
             if real is not None:
@@ -161,7 +188,11 @@ def _plan(shotlist: ShotList, ctx: Any, mg_dir: Path) -> list[tuple[Any, MotionS
             shot.layout_notes.append(f"bare {shot.motion.kind.value} card kept: the shot has no picture to show")
         if shot.type == ShotType.motion_graphic and shot.motion is not None:
             spec, warn = prepare_spec(shot.motion, shot.duration, shotlist, False)
-            if spec is None:
+            why = unresolved_map(spec) if spec is not None else ""
+            if why:
+                _map_not_shown(shot, why, ctx)
+                show_picture(shot, ctx)
+            elif spec is None:
                 ctx.log.warn(warn, shot=shot.id)
                 show_picture(shot, ctx)
             else:
@@ -170,7 +201,11 @@ def _plan(shotlist: ShotList, ctx: Any, mg_dir: Path) -> list[tuple[Any, MotionS
         if shot.overlay is not None and shot.type in OVERLAY_SHOT_TYPES:
             # a text overlay starts at its anchor (start_at), so it renders only the rest of the shot
             spec, warn = prepare_spec(shot.overlay, shot.duration - shot.overlay.start_at, shotlist, True)
-            if spec is None:
+            why = unresolved_map(spec) if spec is not None else ""
+            if why:
+                _map_not_shown(shot, why, ctx)
+                spec = None
+            elif spec is None:
                 ctx.log.warn(warn, shot=shot.id)
             else:
                 jobs.append((shot, spec, mg_dir / f"{mg_key(spec, ctx.settings)}.mov", True))

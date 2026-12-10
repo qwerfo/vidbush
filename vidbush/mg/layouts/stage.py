@@ -32,7 +32,7 @@ from .base import FrameProfile, LayoutJob
 from .jobs import make_job
 from .panel import DOCK_S, NEVER, PanelPlan, change_time, large_rect
 
-LAYOUT_RENDER_VERSION = "layouts-10"  # bump when drawing code changes pixels
+LAYOUT_RENDER_VERSION = "layouts-11"  # bump when drawing code changes pixels
 PANEL_HOLD_S = 2.5  # a panel stays this long after its last element is spoken, then leaves
 PANEL_MIN_S = 3.0  # a panel is on screen at least this long from its first word, else it is not shown
 FULL_MIN_S, FULL_MAX_S = 3.0, 7.0  # a full layout lasts at least FULL_MIN_S from its first word to the cut
@@ -40,6 +40,7 @@ FULL_LATE_S = 0.75  # first words later than this after the cut: the layout ente
 DOC_MAX_S = 14.0  # a document read in two or three marked passages needs longer than a card
 SAMPLES = 4  # frames of the underlying picture read for placement
 PANEL_SHRINK = (0.85, 0.72)  # smaller sizes tried when no position clears the picture at the preferred size
+NOT_SHOWN_FLAG = "layout_not_shown"  # Shot.flags: the planned graphic was dropped (why in layout_notes)
 
 
 def frame_profile(profile: StyleProfile) -> FrameProfile:
@@ -135,6 +136,8 @@ def _drop(shot: Shot, spec: Any, why: str, ctx: Any) -> None:
     """The layout is not shown: a render decision only (the spec stays, so a rerun with other timings or
     pictures can show it). The shot shows a real picture of its own."""
     shot.layout_notes.append(f"{spec.kind.value} not shown: {why}; the shot's picture stays")
+    if NOT_SHOWN_FLAG not in shot.flags:
+        shot.flags.append(NOT_SHOWN_FLAG)
     keep_real_picture(shot, ctx)
 
 
@@ -379,6 +382,7 @@ def render_shot_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
 def _reset(shot: Shot) -> None:
     """Undo an earlier render of this shot's layout, so a rerun starts from the shot's own picture."""
     shot.layout_notes = []
+    shot.flags = [f for f in shot.flags if f != NOT_SHOWN_FLAG]
     shot.overlay_path, shot.layout_at = "", 0.0
     lay = next((c for c in shot.candidates if c.id == f"{shot.id}_layout_1"), None)
     if lay is not None:
