@@ -172,6 +172,7 @@ def raw_key(raw: RawResult) -> str:
 
 def shot_queries(shot: Shot, queries: Optional[list[str]] = None) -> list[str]:
     qs = [q.strip() for q in (queries or shot.queries) if q and q.strip()]
+    qs = qs or base.intent_queries(shot.intent, shot.must_show)
     if not qs:
         qs = [" ".join(re.findall(r"[A-Za-z0-9']+", shot.intent)[:8])] if shot.intent else []
     return qs[:QUERIES_PER_SHOT]

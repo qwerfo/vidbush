@@ -42,19 +42,20 @@ class _Ad:
 
 # ---------------------------------------------------------------- archive queries
 
-@pytest.mark.parametrize("q,first", [
-    ("Anchorage Daily Times apology editorial 1958", "Anchorage Daily Times 1958"),
-    ("Leonhard Seppala with lead dog Togo 1925", "Leonhard Seppala Togo 1925"),
-    ("dog sled team crossing ice in the 1920s", "dog sled team 1920s"),
+@pytest.mark.parametrize("q,forms", [
+    ("Anchorage Daily Times apology editorial 1958",
+     ["Anchorage Daily Times apology 1958", "Anchorage Daily Times 1958", "Anchorage Daily Times"]),
+    ("Leonhard Seppala with lead dog Togo 1925",
+     ["Leonhard Seppala lead Togo 1925", "Leonhard Seppala Togo 1925", "Leonhard Seppala Togo"]),
+    ("dog sled team crossing ice in the 1920s", ["dog sled team crossing 1920s", "dog sled team 1920s", "dog sled team"]),
 ])
-def test_archive_query_keeps_subject_and_year(q: str, first: str) -> None:
-    qs = base.archive_queries(q, 3)
-    assert qs[0] == first
-    assert qs[1] == " ".join(base.YEAR_RE.sub("", first).split())  # the plain form is the fallback
+def test_archive_query_keeps_subject_and_year(q: str, forms: list[str]) -> None:
+    # the situation form first, then the classic subject and year, then the classic form without its year
+    assert base.archive_queries(q, 3) == forms
 
 
-def test_archive_query_without_year_is_one_request() -> None:
-    assert base.archive_queries("dog sled team on snow", 3) == ["dog sled team"]
+def test_archive_query_without_year_has_no_plain_form() -> None:
+    assert base.archive_queries("dog sled team on snow", 3) == ["dog sled team snow", "dog sled team"]
 
 
 # ---------------------------------------------------------------- query routing
