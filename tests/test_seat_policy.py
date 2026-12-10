@@ -125,7 +125,8 @@ def test_sonnet_roles_closerouter_resolved_then_wellflow_then_openlux(live) -> N
         openlux = s.providers_for(role)[2]
         assert openlux.base_url == "https://api.openlux.ai/v1" and openlux.api_key == "o"
         assert openlux.options["stream"] is True
-        assert openlux.options["price_per_mtok"] == {"prompt": 0.1765, "completion": 0.8824}
+        assert openlux.options["price_per_mtok"] == {"prompt": 0.35294, "completion": 1.7647, "cache_read": 0.017647,
+                                                    "cache_write_5m": 0.441175}
     resolved = [ln for ln in log.lines if ln[1].startswith("model resolved")]
     assert len([r for r in resolved if r[2]["family"] == "sonnet"]) == 1  # logged once, cached
     assert len([c for c in calls if "closerouter" in c]) == 1

@@ -47,17 +47,18 @@ roles:
   researcher:
     - {provider: closerouter, model_env: LLM_RESEARCHER_MODEL, model_match: {family: sonnet, version: "5.5"}}
     - {provider: wellflow, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.56, completion: 2.8}}}
-    - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.1765, completion: 0.8824}}}
+    - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.35294, completion: 1.7647, cache_read: 0.017647, cache_write_5m: 0.441175}}}
   director:
     - {provider: closerouter, model_env: LLM_DIRECTOR_MODEL, model_match: {family: sonnet, version: "5.5"}}
     - {provider: wellflow, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.56, completion: 2.8}}}
-    - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.1765, completion: 0.8824}}}
+    - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.35294, completion: 1.7647, cache_read: 0.017647, cache_write_5m: 0.441175}}}
   # Editor, Grok 4.7 (revise, rewrite_beat and the AI image prompt safety rewrite). Wellflow measured 0.00083 USD a
   # call against openlux's 0.01 (its own cost field), so Wellflow is second and openlux third.
   editor:
     - {provider: closerouter, model: "x-ai/grok-4.7"}
     - {provider: wellflow, model: "grok-4.7", options: {price_per_mtok: {prompt: 0.25, completion: 0.75}}}
-    - {provider: openlux, model_match: {family: grok, version: "4.7", prefix: ""}}
+    - {provider: openlux, model_match: {family: grok, version: "4.7", prefix: ""},
+       options: {price_per_mtok: {prompt: 0.14706, completion: 0.44118, cache_read: 0.036765}}}
   # Judge, vision, cheap_classifier: Gemini 3.8 Flash on CloseRouter when it answers. While it is down, Wellflow is the
   # only answering provider (OpenRouter's key expired), and on Wellflow Sonnet 5.5 with an image cost 0.00056 USD a
   # call against Gemini's 0.0014 to 0.003 and answered in 15 to 20 s against 12 to 243 s, so Sonnet is the stand-in
@@ -87,13 +88,13 @@ roles:
   picker:
     - {provider: closerouter, model_env: LLM_DIRECTOR_MODEL, model_match: {family: sonnet, version: "5.5"}}
     - {provider: wellflow, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.56, completion: 2.8}}}
-    - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.1765, completion: 0.8824}, extra_body: {reasoning_effort: low}}}
+    - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.35294, completion: 1.7647, cache_read: 0.017647, cache_write_5m: 0.441175}, extra_body: {reasoning_effort: low}}}
   # Auditor (python -m vidbush audit): one Sonnet 5.5 vision call per 2 s tile. openlux stays last: a whole audit
   # (about 330 calls at 0.0006 USD) is far under 1.50 USD.
   auditor:
     - {provider: closerouter, model_match: {family: sonnet, version: "5.5"}, options: {usd_per_call: 0.0009}}
     - {provider: wellflow, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.56, completion: 2.8}, usd_per_call: 0.0006}}
-    - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.1765, completion: 0.8824}, usd_per_call: 0.0006}}
+    - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.35294, completion: 1.7647, cache_read: 0.017647, cache_write_5m: 0.441175}, usd_per_call: 0.0006}}
   # Images: Elevate then Algrow, unchanged.
   image:
     - {provider: image_primary, model_env: IMAGE_MODEL, model: "your-image-model"}
@@ -122,9 +123,14 @@ providers:
                    key_env: WELLFLOW_API_KEY, options: {stream: true, max_concurrency: 6}}  # 6 at once measured fine 2026-12-03
   closerouter:    {type: openai_compat, base_url_env: CLOSEROUTER_BASE_URL, base_url: "https://api.closerouter.dev/v1",
                    key_env: CLOSEROUTER_API_KEY, options: {stream: true, max_concurrency: 8}}
-  # openlux: OpenAI compatible relay; GET /models lists ids (claude-sonnet-5-5, claude-opus-5-5) without prices.
+  # openlux: OpenAI compatible gateway; GET /models lists ids (claude-sonnet-5-5, claude-opus-5-5) without prices.
+  # model_suffix ":floor" (Adam, 2026-11-20): every OpenLux request takes the cheapest route. The client appends
+  # it to every model name; tests/test_openlux_floor.py fails if any OpenLux request could go out without it.
+  # Never change it to :nitro or :stable without Adam's word. See docs/PROVIDER_NOTES.md, OpenLux routing.
+  # require_price: OpenLux replies carry no cost, so an entry without price_per_mtok is refused before sending.
   openlux:        {type: openai_compat, base_url_env: OPENLUX_BASE_URL, base_url: "https://api.openlux.ai/v1",
-                   key_env: OPENLUX_API_KEY, options: {stream: true, max_concurrency: 4}}
+                   key_env: OPENLUX_API_KEY,
+                   options: {stream: true, max_concurrency: 4, model_suffix: ":floor", require_price: true}}
   # Adam's own Anthropic key, native Messages API (vidbush/providers/llm_anthropic.py). Never base_url_env
   # ANTHROPIC_BASE_URL: the process env of a Claude Code session sets it, and process env wins.
   anthropic_direct: {type: anthropic, base_url_env: ANTHROPIC_DIRECT_BASE_URL, base_url: "https://api.anthropic.com",
