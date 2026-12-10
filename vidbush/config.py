@@ -112,6 +112,7 @@ class RenderConfig(BaseModel):
     target_lufs: float = -14.0
     true_peak: float = -1.0
     narration_lufs: float = -16.0
+    gate: bool = True  # the picture gate fails the run (False: it only writes work/render_gate.json)
 
 
 class Settings(BaseModel):

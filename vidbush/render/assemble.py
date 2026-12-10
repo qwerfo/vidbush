@@ -77,6 +77,7 @@ def assemble(shotlist: ShotList, ctx: Any) -> tuple[Path, ShotList]:
         job.shot.render_hash = job.render_hash
         job.shot.render_segment_path = str(job.path)
         flag_held_frames(job, settings)
+    picture_gate(shotlist, jobs, ctx)  # no final.mp4 with a stretch of no picture, a short graphic or a cut face
     intro = _bumper(ctx.brand.intro_path, "intro", settings, seg_dir, ctx.log)
     outro = _bumper(ctx.brand.outro_path, "outro", settings, seg_dir, ctx.log)
     fps = settings.render.fps
@@ -95,6 +96,20 @@ def assemble(shotlist: ShotList, ctx: Any) -> tuple[Path, ShotList]:
     write_json(ctx.work / "assembly.json", report)
     _write_caption_sidecars(lines, ctx, intro_s)
     return final, shotlist
+
+
+def picture_gate(shotlist: ShotList, jobs: list["SegmentJob"], ctx: Any) -> dict[str, Any]:
+    """Run the picture gate (render/gate.py) on the rendered segments; write work/render_gate.json and raise
+    GateError listing every problem with its timestamps. settings.render.gate False only reports."""
+    from . import gate
+    report = gate.check(shotlist, ctx.profile, ctx.settings, gate.segs_from_jobs(jobs, ctx.profile,
+                                                                                  ctx.settings.render.fps))
+    write_json(ctx.work / "render_gate.json", report)
+    if not report["ok"]:
+        ctx.log.warn("picture gate failed", counts=report["counts"])
+        if ctx.settings.render.gate:
+            raise gate.GateError(gate.message(report))
+    return report
 
 
 def _write_caption_sidecars(lines: list[Any], ctx: Any, offset: float) -> None:
