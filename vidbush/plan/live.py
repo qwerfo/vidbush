@@ -457,19 +457,12 @@ def fill_empty_shots(sl: ShotList, *_: Any, film: Optional[list] = None, title: 
         if split_between(s, prev, pc, nxt, nc):
             notes.append(f"{s.id}: {prev.id} holds into it and {nxt.id} starts early, meeting inside it")
             continue
-        alt = setting_match(s, film or [], shots + out)
-        if alt is not None:
-            s.candidates.append(alt)
-            s.selected, s.type = alt.id, picture_type(alt)
-            s.flags.append("filled:setting")
-            notes.append(f"{s.id}: a real picture of the same place and period, {alt.id}")
-            out.append(s)
-            continue
-        halves = setting_pair(s, film or [], shots + out)
-        if halves:
-            out.extend(halves)
-            notes.append(f"{s.id}: two real pictures of the same place and period, "
-                         f"{halves[0].selected} then {halves[1].selected}")
+        # one picture of the place and period, else the shot cut in parts each with its own (a small still
+        # holds 4 s, so a 7 s line takes two)
+        parts = cover(s, lambda part, have: setting_match(part, film or [], shots + out + have), "filled:setting")
+        if parts:
+            out.extend(parts)
+            notes.append(f"{s.id}: real pictures of the same place and period, {', '.join(x.selected for x in parts)}")
             continue
         if closer_view(s, prev, pc):
             notes.append(f"{s.id}: {prev.id}'s still again, a closer view")
@@ -487,7 +480,7 @@ def fill_empty_shots(sl: ShotList, *_: Any, film: Optional[list] = None, title: 
     return notes
 
 
-def cover(s: Any, choose: Any) -> list:
+def cover(s: Any, choose: Any, flag: str = "filled:loose") -> list:
     """The shot covered by real pictures, each inside its own hold limit: one picture, or the shot cut in equal
     parts (at most three) each with its own picture, never the same one twice. choose(part, taken_parts)
     returns a candidate or None. [] when it cannot be covered."""
@@ -512,7 +505,7 @@ def cover(s: Any, choose: Any) -> list:
                 break
             part.candidates.append(alt)
             part.selected, part.type = alt.id, picture_type(alt)
-            part.flags.append("filled:loose")
+            part.flags.append(flag)
             got.append(part)
         if len(got) == len(parts):
             return got  # (a failed single part was never changed; failed parts are copies)

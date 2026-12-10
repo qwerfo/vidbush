@@ -707,7 +707,8 @@ def _previous_note(previous: list[dict]) -> list[dict]:
 def pick_call(seats, scene_purpose: str, shots: list[dict], narration: Narration, pool: list[Candidate],
               recs: dict[str, dict], sheet_dir: Path, scene_id: str, used_before: dict[str, str],
               ai_tail: int, previous: list[dict], log: Optional[Callable] = None,
-              tag: str = "", shown_end: Optional[dict[str, float]] = None) -> tuple[list[dict], list[dict], Any]:
+              tag: str = "", shown_end: Optional[dict[str, float]] = None,
+              retries: int = RETRIES) -> tuple[list[dict], list[dict], Any]:
     """One picker call (and one retry) for these shots over this pool; returns (picks, attempts, raw)."""
     images = []
     for n, c in enumerate(pool, 1):
@@ -725,7 +726,7 @@ def pick_call(seats, scene_purpose: str, shots: list[dict], narration: Narration
     picks: list[dict] = []
     role = picker_role(seats)
     imgs = [i for i in images if i]
-    for attempt in range(RETRIES + 1):
+    for attempt in range(retries + 1):
         raw = seats.vision_json(role, TASK, PP.PICK_SYSTEM, prompt, imgs, STAGE, details=["high"] * len(imgs))
         picks, errors = check(raw, shots, pool, recs, used_before, ai_tail, shown_end)
         attempts.append({"attempt": attempt, "errors": errors})
@@ -772,7 +773,8 @@ def second_look(seats, scene_plan: dict, shots: list[dict], narration: Narration
     if not page:
         return [], []
     new, attempts, _ = pick_call(seats, scene_plan.get("scene_purpose", ""), sub, narration, page, recs, sheet_dir,
-                                 scene_plan["scene"], used, ai_tail, previous, log, tag="_p2", shown_end=shown_end)
+                                 scene_plan["scene"], used, ai_tail, previous, log, tag="_p2", shown_end=shown_end,
+                                 retries=0)  # one call: what is still wrong is removed, the ladder follows
     for i, p in zip(idx, new):
         if p.get("_cand") is not None and not is_ai(p["_cand"]):
             p["second_look"] = True
