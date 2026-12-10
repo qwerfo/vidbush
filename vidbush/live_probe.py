@@ -7,6 +7,8 @@ came back, so a person can check the adapters that were built offline:
     python -m vidbush.live_probe anthropic          # one streamed and one plain call on anthropic_direct
     python -m vidbush.live_probe stream closerouter # one streamed chat on a provider (wellflow_cheap, wellflow)
     python -m vidbush.live_probe openlux            # OpenLux :floor route check per model in use (see PROVIDER_NOTES)
+    python -m vidbush.live_probe pairs [--only p,q:model] # every provider and model pair of every LLM and vision role:
+                                                    # the gate checks (providers/pair_probe.py), table, gate file
     python -m vidbush.live_probe algrow             # one short Algrow narration, then script alignment
     python -m vidbush.live_probe algrow --credits   # Algrow credit balance only, no audio made
     python -m vidbush.live_probe elevate            # one short Elevate narration, then script alignment
@@ -131,6 +133,38 @@ def probe_openlux() -> None:
             print(json.dumps(row, default=str))
 
 
+def probe_pairs(only: str = "") -> None:
+    """Probe every configured pair of every LLM and vision role (or only the named providers), write each
+    result to the gate file and print the table: pair, roles, checks, measured USD per million tokens."""
+    from .providers import pair_probe
+    from .providers.seats import LLM_ROLES, VISION_ROLES
+    seats, _ = _seats()
+    names = {n.strip() for n in only.split(",") if n.strip()}
+    path = pair_probe.gate_path(seats.settings)
+    image = pair_probe._red_circle(path.parent / "red_circle.png")
+    pairs: dict[str, tuple[Any, set[str]]] = {}
+    for role in sorted(LLM_ROLES | VISION_ROLES):
+        for spec in seats.providers_for(role, gated=False):
+            if spec.configured and (not names or spec.name in names or f"{spec.name}:{spec.model}" in names):
+                key = pair_probe.pair_key(spec.name, spec.model)
+                pairs.setdefault(key, (spec, set()))[1].add(role)
+    gate = pair_probe.load(path)
+    for key, (spec, roles) in pairs.items():
+        entry = pair_probe.probe_pair(spec, bool(roles & VISION_ROLES), image, seats._balance_reader(spec))
+        pair_probe.save_entry(path, key, entry)
+        seats.client._record("probe", "probe", spec, ok=bool(entry["passed"]), latency=0.0,
+                             note="live probe of a pair", cost=float(entry.get("booked_usd") or 0))
+        gate[key] = entry
+    print(f"gate file: {path}")
+    print(f"{'pair':44s} {'pass':5s} {'checks':40s} {'USD/Mtok':>9s} {'probe USD':>9s}  roles / error")
+    for key, (spec, roles) in sorted(pairs.items()):
+        e = gate[key]
+        checks = " ".join(f"{k}={'ok' if v else 'FAIL'}" for k, v in e.get("checks", {}).items())
+        print(f"{key:44s} {'yes' if e['passed'] else 'NO':5s} {checks:40s} {str(e.get('usd_per_mtok')):>9s} "
+              f"{e.get('balance_drop_usd') or e.get('booked_usd') or 0:>9.4f}  {','.join(sorted(roles))}"
+              + (f"  [{e.get('error', '')[:120]}]" if not e["passed"] else ""))
+
+
 def probe_tts(provider: str, credits_only: bool) -> None:
     """One short narration on an audio only tts seat (algrow_tts, elevate_tts), then script alignment."""
     from .audio import align
@@ -160,14 +194,17 @@ def probe_tts(provider: str, credits_only: bool) -> None:
 
 def main(argv: Any = None) -> None:
     ap = argparse.ArgumentParser(prog="python -m vidbush.live_probe", description=__doc__.split("\n")[0])
-    ap.add_argument("probe", choices=["seats", "anthropic", "stream", "algrow", "elevate", "openlux"])
+    ap.add_argument("probe", choices=["seats", "anthropic", "stream", "algrow", "elevate", "openlux", "pairs"])
     ap.add_argument("provider", nargs="?", default="closerouter")
     ap.add_argument("--role", default="", help="role whose seat entry to use (default: director, or editor)")
+    ap.add_argument("--only", default="", help="pairs: comma list of providers or provider:model to probe (default: all)")
     ap.add_argument("--credits", action="store_true",
                     help="algrow: only read the credit balance; elevate: only read the tts lane health")
     a = ap.parse_args(argv)
     if a.probe == "seats":
         probe_seats()
+    elif a.probe == "pairs":
+        probe_pairs(a.only)
     elif a.probe == "openlux":
         probe_openlux()
     elif a.probe == "anthropic":

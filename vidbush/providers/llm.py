@@ -62,6 +62,19 @@ _PARAM_RE = re.compile(r'"param"\s*:\s*"([^"]+)"')
 
 _CONTENT_RE = re.compile(r"<content>\s*(.*?)\s*(?:</content>|$)", re.S)
 REFUSAL_RE = re.compile(r"^\s*(i can('|no)t|i'm sorry|i am unable|i won't|sorry, i)", re.I)
+# A sentence declining to choose ("I can't reliably say which frames show ...") is the answer "none", not a
+# refusal and not a provider failure: the model looked and found nothing it could name.
+DECLINE_RE = re.compile(r"\b(can('|no)?t|cannot|unable to|not able to)\b[^.]{0,40}?\b(reliably|say|tell|"
+                        r"determine|identify|confirm|choose|pick|select|find|make out|distinguish|see)\b", re.I)
+DECLINED = "declined"  # key of the reply value that stands for "none" (with "none": true)
+
+
+def declined(text: str) -> Optional[dict[str, Any]]:
+    """The "none" answer for a sentence declining to choose; None for anything else (a policy refusal too)."""
+    low = text.lower()
+    if DECLINE_RE.search(text) and not any(w in low for w in POLICY_WORDS):
+        return {"none": True, DECLINED: text[:300]}
+    return None
 
 
 def _qkey(spec: ProviderSpec) -> tuple[str, str]:
@@ -264,6 +277,8 @@ def _build(spec: ProviderSpec, text: str, want_json: bool, tokens: float, cost: 
     value: Any = text
     if want_json:
         value = parse_json_loose(text)
+        if value is None:
+            value = declined(text)
         if value is None:
             if REFUSAL_RE.search(text):
                 raise RefusalError(f"model refused: {text[:160]}")

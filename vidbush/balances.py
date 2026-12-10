@@ -44,6 +44,35 @@ PROVIDERS: dict[str, tuple[str, str, str, Callable[[str, str], str]]] = {
 }
 
 
+def _base_key(settings: Settings, name: str) -> tuple[str, str]:
+    key_env, base_env, default, _ = PROVIDERS[name]
+    return (settings.key(base_env) or default).rstrip("/"), settings.key(key_env)
+
+
+def wellflow_usd(settings: Settings) -> float:
+    """Wellflow's balance in USD (raises when it cannot be read)."""
+    base, key = _base_key(settings, "wellflow")
+    return float(get_json(f"{base}/balance", headers={"Authorization": f"Bearer {key}"},
+                          timeout=TIMEOUT_S)["balance_cents"]) / 100
+
+
+def elevate_image_hour(settings: Settings) -> tuple[float, float]:
+    """(image credits used this hour on the Elevate key, epoch seconds when the hour resets)."""
+    from datetime import datetime
+    base, key = _base_key(settings, "elevate")
+    data = get_json(f"{base}/v2/media/usage", headers={"Authorization": f"Bearer {key}"}, timeout=TIMEOUT_S)
+    hourly = (((data or {}).get("data", data) or {}).get("image") or {}).get("hourly") or {}
+    try:
+        at = datetime.fromisoformat(str(hourly.get("resets_at") or "").replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        at = 0.0
+    return float(hourly.get("credits_used") or 0), at
+
+
+# provider name in seats.yaml -> USD balance reader, for options.stop_below_usd
+USD_BALANCE: dict[str, Callable[[Settings], float]] = {"wellflow": wellflow_usd}
+
+
 def balances(settings: Settings) -> dict[str, dict[str, Any]]:
     """{provider: {ok, balance}}; ok None = no key set. Error text is cut and never holds the key."""
     out: dict[str, dict[str, Any]] = {}

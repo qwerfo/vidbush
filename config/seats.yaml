@@ -30,71 +30,66 @@
 # An error about the seat itself (401, 402, 403, model_not_in_channel, usage or credit limits) marks that
 # provider:model down until the next probe (10 min); an error about one request falls back for that request.
 
+# Probe gate (Adam, production 2, 2026-12-10): an LLM or vision role uses a provider and model pair only after it
+# passed the live probe (python -m vidbush.live_probe pairs; vidbush/providers/pair_probe.py): an instruction
+# given only in the system message is obeyed, a marker at the end of a long input comes back, and on a vision
+# role a test picture is described correctly. Passing pairs are tried cheapest measured first; the order below
+# only breaks ties. A pair that failed for want of balance is probed again every 10 minutes.
+probe_gate: true
+
 roles:
-  # Production seat policy (Adam, 2026-12-03). Order: CloseRouter whenever it answers (a 402 marks it down until the
-  # next 10 min probe, so it is first again as soon as it has balance), then the Wellflow normal key (streamed),
-  # then openlux. The Wellflow cheap key no longer serves Anthropic models (403 model_not_in_channel) and is out of
-  # every chain. Adam's direct Anthropic key is out: its list price (Sonnet 5.5 2/10, Opus 5.5 4/20 USD per million)
-  # is 3.6 and 4.7 times Wellflow's measured price, over the 3 times limit. OpenRouter's key answered 401 "expired".
-  # Wellflow prices below were measured on 2026-12-03 from its /balance (whole cents) over 12 to 30 calls each:
-  # Sonnet 5.5 with an image 0.00056 USD a call, Gemini 3.8 Flash with an image 0.0014 to 0.003, Grok 4.7 0.00083,
-  # Opus 5.5 under 0.001 for a short reply. They are estimates for the cost tracker, rounded up.
+  # Production 2 (2026-12-10). Wellflow serves Gemini only: it drops the system prompt and the start of long
+  # messages for Sonnet, Opus and Grok (2026-12-04). OpenRouter's key expired; the Wellflow cheap key is in no
+  # chain. Adam's direct Anthropic key is last for the Anthropic roles: it serves only when no relay passes,
+  # inside the run's cost cap (about eight times the relay price).
   writer:
     - {provider: closerouter, model: "anthropic/claude-opus-5.5",
        options: {price_per_mtok: {prompt: 0.205866, completion: 1.029332}}}
-    - {provider: wellflow, model: "claude-opus-5-5", options: {price_per_mtok: {prompt: 0.85, completion: 4.25}}}
     - {provider: openlux, model: "claude-opus-5-5"}
+    - {provider: anthropic_direct, model: "claude-opus-5-5"}
   researcher:
     - {provider: closerouter, model_env: LLM_RESEARCHER_MODEL, model_match: {family: sonnet, version: "5.5"}}
-    - {provider: wellflow, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.56, completion: 2.8}}}
     - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.35294, completion: 1.7647, cache_read: 0.017647, cache_write_5m: 0.441175}}}
+    - {provider: anthropic_direct, model: "claude-sonnet-5-5"}
   director:
     - {provider: closerouter, model_env: LLM_DIRECTOR_MODEL, model_match: {family: sonnet, version: "5.5"}}
-    - {provider: wellflow, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.56, completion: 2.8}}}
     - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.35294, completion: 1.7647, cache_read: 0.017647, cache_write_5m: 0.441175}}}
-  # Editor, Grok 4.7 (revise, rewrite_beat and the AI image prompt safety rewrite). Wellflow measured 0.00083 USD a
-  # call against openlux's 0.01 (its own cost field), so Wellflow is second and openlux third.
+    - {provider: anthropic_direct, model: "claude-sonnet-5-5"}
+  # Editor, Grok 4.7 (revise, rewrite_beat and the AI image prompt safety rewrite): its own model, no stand-in.
   editor:
     - {provider: closerouter, model: "x-ai/grok-4.7"}
-    - {provider: wellflow, model: "grok-4.7", options: {price_per_mtok: {prompt: 0.25, completion: 0.75}}}
     - {provider: openlux, model_match: {family: grok, version: "4.7", prefix: ""},
        options: {price_per_mtok: {prompt: 0.14706, completion: 0.44118, cache_read: 0.036765}}}
-  # Judge, vision, cheap_classifier: Gemini 3.8 Flash on CloseRouter when it answers. While it is down, Wellflow is the
-  # only answering provider (OpenRouter's key expired), and on Wellflow Sonnet 5.5 with an image cost 0.00056 USD a
-  # call against Gemini's 0.0014 to 0.003 and answered in 15 to 20 s against 12 to 243 s, so Sonnet is the stand-in
-  # and Gemini its backup. openlux is not used for these roles: it lists no Gemini 3.8 Flash, and a run's 1,400
-  # judge calls at its Sonnet price (about 0.0013 USD each) come to more than 1.50 USD.
+  # Judge, vision, cheap_classifier and describer run on Gemini 3.8 Flash (Adam: the judge of run 3, the render he
+  # liked). Another model stands in only after it scores 20 stored alaska_run3 pictures within 10 points (median)
+  # of Gemini's stored scores (live_probe calibrate); the gate refuses it until then. openlux lists no Gemini 3.8
+  # Flash (2026-12-03). Wellflow stops at 0.30 USD left (providers.wellflow.options.stop_below_usd).
   judge:
     - {provider: closerouter, model: "google/gemini-3.8-flash"}
-    - {provider: wellflow, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.56, completion: 2.8}}}
     - {provider: wellflow, model: "gemini-3.8-flash", options: {price_per_mtok: {prompt: 0.5, completion: 2.0}}}
   vision:
     - {provider: closerouter, model: "google/gemini-3.8-flash"}
-    - {provider: wellflow, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.56, completion: 2.8}}}
     - {provider: wellflow, model: "gemini-3.8-flash", options: {price_per_mtok: {prompt: 0.5, completion: 2.0}}}
   # Describer, cheap_classifier and auditor run on the cheapest working provider of the seat: options.usd_per_call
   # (USD per call, replaced by the project's own mean after 3 paid calls) ranks them, an entry more than 5 times the
   # cheapest is never used for these roles, and an entry with no price is skipped.
   cheap_classifier:
     - {provider: closerouter, model: "google/gemini-3.8-flash", options: {usd_per_call: 0.0002}}
-    - {provider: wellflow, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.56, completion: 2.8}, usd_per_call: 0.0006}}
     - {provider: wellflow, model: "gemini-3.8-flash", options: {price_per_mtok: {prompt: 0.5, completion: 2.0}, usd_per_call: 0.002}}
   # Describer (clause planner only, vidbush/judge/describe.py): one call per asset, cached by content hash.
   describer:
     - {provider: closerouter, model: "google/gemini-3.8-flash", options: {usd_per_call: 0.0002}}
-    - {provider: wellflow, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.56, completion: 2.8}, usd_per_call: 0.0006}}
     - {provider: wellflow, model: "gemini-3.8-flash", options: {price_per_mtok: {prompt: 0.5, completion: 2.0}, usd_per_call: 0.002}}
   # Picker (clause planner only, vidbush/plan/edit.py): the director's chain.
   picker:
     - {provider: closerouter, model_env: LLM_DIRECTOR_MODEL, model_match: {family: sonnet, version: "5.5"}}
-    - {provider: wellflow, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.56, completion: 2.8}}}
     - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.35294, completion: 1.7647, cache_read: 0.017647, cache_write_5m: 0.441175}, extra_body: {reasoning_effort: low}}}
-  # Auditor (python -m vidbush audit): one Sonnet 5.5 vision call per 2 s tile. openlux stays last: a whole audit
-  # (about 330 calls at 0.0006 USD) is far under 1.50 USD.
+    - {provider: anthropic_direct, model: "claude-sonnet-5-5"}
+  # Auditor (python -m vidbush audit): one Sonnet 5.5 vision call per 2 s tile.
   auditor:
     - {provider: closerouter, model_match: {family: sonnet, version: "5.5"}, options: {usd_per_call: 0.0009}}
-    - {provider: wellflow, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.56, completion: 2.8}, usd_per_call: 0.0006}}
-    - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.35294, completion: 1.7647, cache_read: 0.017647, cache_write_5m: 0.441175}, usd_per_call: 0.0006}}
+    - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 0.35294, completion: 1.7647, cache_read: 0.017647, cache_write_5m: 0.441175}, usd_per_call: 0.0012}}
+    - {provider: anthropic_direct, model: "claude-sonnet-5-5", options: {usd_per_call: 0.006}}
   # Images: Elevate then Algrow, unchanged.
   image:
     - {provider: image_primary, model_env: IMAGE_MODEL, model: "your-image-model"}
@@ -118,9 +113,10 @@ providers:
   # Wellflow cheap key: no longer serves Anthropic models (403 model_not_in_channel, 2026-12-03); in no role.
   wellflow_cheap: {type: openai_compat, base_url_env: WELLFLOW_BASE_URL, base_url: "https://api.wellflow.dev/v1",
                    key_env: WELLFLOW_CHEAP, options: {stream: true, max_concurrency: 4}}
-  # Wellflow normal key: every model. Streamed: Wellflow drops a silent connection near 240 s.
+  # Wellflow normal key: Gemini only (see roles). Streamed: Wellflow drops a silent connection near 240 s. 6 at once
+  # measured fine 2026-12-03. stop_below_usd: not used once its balance is under 0.30 USD (Adam, 2026-12-10).
   wellflow:       {type: openai_compat, base_url_env: WELLFLOW_BASE_URL, base_url: "https://api.wellflow.dev/v1",
-                   key_env: WELLFLOW_API_KEY, options: {stream: true, max_concurrency: 6}}  # 6 at once measured fine 2026-12-03
+                   key_env: WELLFLOW_API_KEY, options: {stream: true, max_concurrency: 6, stop_below_usd: 0.30}}
   closerouter:    {type: openai_compat, base_url_env: CLOSEROUTER_BASE_URL, base_url: "https://api.closerouter.dev/v1",
                    key_env: CLOSEROUTER_API_KEY, options: {stream: true, max_concurrency: 8}}
   # openlux: OpenAI compatible gateway; GET /models lists ids (claude-sonnet-5-5, claude-opus-5-5) without prices.
@@ -137,7 +133,8 @@ providers:
                    key_env: ANTHROPIC_KEY, options: {stream: true, max_concurrency: 4}}
   # Elevate is a subscription (gpt-image-2.5-fast is 4 credits, 3 at once, 200 an hour): no per call charge.
   image_primary:  {type: elevate, base_url_env: IMAGE_BASE_URL, key_env: IMAGE_API_KEY,
-                   options: {cost_per_image: 0.0, max_concurrency: 3, timeout_s: 300, edge_trim: 0.05}}  # sparkle mark bottom right
+                   options: {cost_per_image: 0.0, max_concurrency: 3, timeout_s: 300, edge_trim: 0.05,  # sparkle mark bottom right
+                             max_credits_per_hour: 290, credits_per_image: 4}}  # Adam: under 300 credits an hour
   # Algrow gpt-image-2.5: 0.35 credits at 0.031 USD a credit, jobs can take up to about 7 minutes.
   image_fallback: {type: algrow, base_url_env: IMAGE_FALLBACK_BASE_URL, key_env: IMAGE_FALLBACK_API_KEY,
                    options: {cost_per_image: 0.01085, max_concurrency: 3, timeout_s: 600}}
