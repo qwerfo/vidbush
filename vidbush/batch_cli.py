@@ -1,4 +1,5 @@
-"""Batch subcommands: batch, batch-status, batch-pause, batch-resume (see vidbush/jobs/batch.py)."""
+"""Batch subcommands: batch, batch-status, batch-pause, batch-resume (see vidbush/jobs/batch.py), produce
+(vidbush/jobs/produce.py, docs/PRODUCTION_RUNBOOK.md) and balances (vidbush/balances.py)."""
 from __future__ import annotations
 
 import argparse
@@ -33,6 +34,14 @@ def add_batch_parsers(sub: Any) -> None:
     rs.add_argument("--retry-failed", action="store_true", help="queue failed and capped items again")
     rs.add_argument("--cost-cap", type=float, default=None, help="new USD cap per project run (0 = no cap)")
     rs.add_argument("--quiet", action="store_true")
+    from .jobs.produce import DEFAULT_COST_CAP, DEFAULT_QUEUE
+    pr = sub.add_parser("produce", help="render every script in the queue folder, file it under done or "
+                                        "needs_review, one report line per video (docs/PRODUCTION_RUNBOOK.md)")
+    pr.add_argument("--queue", default=DEFAULT_QUEUE, help=f"folder of .md/.txt scripts (default {DEFAULT_QUEUE})")
+    pr.add_argument("--cost-cap", type=float, default=DEFAULT_COST_CAP, help="USD per video (0 = no cap)")
+    pr.add_argument("--resume", metavar="BATCH_ID", help="continue an interrupted produce batch")
+    pr.add_argument("--quiet", action="store_true")
+    sub.add_parser("balances", help="what is left on Wellflow, CloseRouter, Elevate and Algrow (keys never shown)")
 
 
 def _finish(settings: Settings, state: Any) -> int:
@@ -112,5 +121,36 @@ def cmd_batch_resume(settings: Settings, args: argparse.Namespace) -> int:
     return _finish(settings, state)
 
 
+def cmd_produce(settings: Settings, args: argparse.Namespace) -> int:
+    from pathlib import Path
+    from .jobs import produce
+    try:
+        if args.resume:
+            bid = args.resume
+        else:
+            queue = Path(args.queue)
+            if not queue.is_dir():
+                print(f"queue folder not found: {queue}", file=sys.stderr)
+                return 2
+            state = produce.start(settings, queue, cost_cap=args.cost_cap)
+            bid = state.id
+            todo = sum(1 for i in state.items if i.status == "queued")
+            print(f"batch {bid}: {todo} scripts queued, brand {state.brand}", file=sys.stderr)
+        state = produce.run(settings, bid, echo=not args.quiet, resume=bool(args.resume))
+    except (FileNotFoundError, FileExistsError, ValueError) as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    report = produce.report_path(state)
+    print(f"report: {report}" if report.exists() else "no script was rendered", file=sys.stderr)
+    return 1 if any(i.status in ("failed", "capped", "needs_review") for i in state.items) else 0
+
+
+def cmd_balances(settings: Settings, args: argparse.Namespace) -> int:
+    from .balances import balances
+    out = balances(settings)
+    print(json.dumps(out, indent=2))
+    return 1 if any(v["ok"] is False for v in out.values()) else 0
+
+
 BATCH_COMMANDS = {"batch": cmd_batch, "batch-status": cmd_batch_status, "batch-pause": cmd_batch_pause,
-                  "batch-resume": cmd_batch_resume}
+                  "batch-resume": cmd_batch_resume, "produce": cmd_produce, "balances": cmd_balances}

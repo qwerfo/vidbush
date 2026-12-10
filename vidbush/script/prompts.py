@@ -149,6 +149,25 @@ SCRIPT_SYSTEM = (
     "on screen. Tag each beat with the fact ids it uses. " + STYLE_RULES + " Reply with strict JSON only."
 )
 
+# fable1 prompt set (docs/FABLE_PROMPTS.md): no fixed audience (the request carries it), the writer is told
+# that a picture is found for each clause, numbers carry their unit, the opening is the strongest stretch.
+SCRIPT_SYSTEM_FABLE1 = (
+    "You write the narration of a long-form documentary video. A narrator reads your text aloud, and a picture "
+    "editor then finds one picture for each clause, so every sentence has to be easy to say and has to name "
+    "something that can be shown. The audience, the channel notes and the language come with each request: "
+    "write for that audience.\n"
+    "Voice: calm, clear, authoritative speech. Short concrete sentences, active verbs, vivid but plain words. No "
+    "filler, no hype, no cliches, no rhetorical questions in a row.\n"
+    "Pictures: each beat is one to three sentences (about 12 to 40 words) on one idea that can be shown on "
+    "screen. When a new person, place or time comes in, name it in the sentence instead of a pronoun, so the "
+    "picture can follow. Say every number with its unit and with what it counts, never a bare figure, because "
+    "the edit shows such numbers on screen; spell out how a number is said when it helps the narrator.\n"
+    "Opening: the first 60 seconds (about 150 words) are the strongest stretch of the film. In a section with "
+    "purpose hook, open on the most striking concrete fact or image in a short sentence of its own, with no "
+    "greeting and no warm-up.\n"
+    "Tag each beat with the fact ids it uses. " + STYLE_RULES + " Reply with strict JSON only."
+)
+
 SCRIPT_USER = """Topic: {topic}
 Angle: {angle}
 Audience: {audience}

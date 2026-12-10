@@ -55,6 +55,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterable, NamedTuple, Optional, Union
 
+from .. import prompt_set
 from ..models import FOOTAGE_TYPES, GENERATED_SOURCES, Candidate, RealThing, Shot, ShotList, ShotType, SourceKind
 from . import base, throttle
 from .base import Media, RawResult, SourceAdapter
@@ -160,7 +161,7 @@ def shot_media(shot: Shot) -> Optional[Media]:
 
 
 def asset_key(url: str) -> str:
-    return url.strip()
+    return base.canonical_url(url)
 
 
 def raw_key(raw: RawResult) -> str:
@@ -171,9 +172,40 @@ def raw_key(raw: RawResult) -> str:
 
 def shot_queries(shot: Shot, queries: Optional[list[str]] = None) -> list[str]:
     qs = [q.strip() for q in (queries or shot.queries) if q and q.strip()]
+    if not qs and prompt_set.active() == "fable1":
+        qs = intent_queries_fable1(shot)
     if not qs:
         qs = [" ".join(re.findall(r"[A-Za-z0-9']+", shot.intent)[:8])] if shot.intent else []
     return qs[:QUERIES_PER_SHOT]
+
+
+# Prompt set fable1: a shot without queries. The classic form sends the first eight raw words of the intent
+# ("Wide shot of highway traffic on a long"): the shot size leads and the cut usually removes the subject.
+# Here the query is what the picture shows: the specific words of the intent's first clause, then of
+# must_show, each with the year the intent names.
+SHOT_SIZE_WORDS = {"medium", "establishing", "detail", "extreme", "tight", "overhead", "angle", "tracking",
+                   "static", "slow", "panning", "drone", "portrait", "montage", "sequence"}
+INTENT_QUERY_WORDS = 6
+
+
+def intent_queries_fable1(shot: Shot) -> list[str]:
+    """Up to two queries built from the intent's first clause and from must_show; [] when neither gives
+    two specific words (the caller then keeps the classic form, so a shot with an intent always searches)."""
+    year = base.YEAR_RE.search(shot.intent or "")
+
+    def words_of(text: str) -> str:
+        seen: list[str] = []
+        for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9'\-]*", base.YEAR_RE.sub(" ", text or "")):
+            keep = ((len(w) >= 3 or any(c.isdigit() for c in w) or (len(w) == 2 and w[0].isupper() and seen))
+                    and w.lower() not in base.SKIP_WORDS | SHOT_SIZE_WORDS)  # "No" inside a headline stays
+            if keep and w.lower() not in (s.lower() for s in seen):
+                seen.append(w)
+        if len(seen) < 2:
+            return ""
+        return " ".join(seen[:INTENT_QUERY_WORDS] + ([year.group(0)] if year else []))
+
+    first_clause = re.split(r"[,;.]\s|\bthen\b", shot.intent or "", maxsplit=1)[0]
+    return _clean([words_of(first_clause), words_of(" ".join(shot.must_show))])
 
 
 class QueryPlan(NamedTuple):
@@ -599,10 +631,8 @@ def _fetch_raws(shot: Shot, plan: list[RawResult], adapters: dict[str, SourceAda
     first clip of every asset before any asset's second (run 3: a clip cap let a few videos fill the 8
     slots, a median of 4 distinct assets per shot reached the judge)."""
     out_dir = Path(ctx.project.paths.sources) / shot.id
-    per_asset: list[list[Candidate]] = []
-    for raw in plan:
-        if len(per_asset) >= cap:
-            break
+
+    def one(raw: RawResult) -> Optional[list[Candidate]]:
         t0 = time.monotonic()
         try:
             got = adapters[raw.source].fetch(raw, out_dir, shot, ctx.settings)
@@ -611,16 +641,26 @@ def _fetch_raws(shot: Shot, plan: list[RawResult], adapters: dict[str, SourceAda
         except base.Rejected as e:  # every dropped result is in the run log, with its reason
             ctx.log.info("source result dropped", source=raw.source, shot=shot.id, url=raw.page_url or raw.url,
                          reason=str(e)[:200])
-            continue
+            return None
         except Exception as e:  # noqa: BLE001 - downloads fail all the time on the open web
             ctx.log.warn("source fetch failed", source=raw.source, shot=shot.id, url=raw.page_url or raw.url,
                          error=str(e)[:200])
-            continue
+            return None
         if media == "image":
             got = [_still_from_video(c, out_dir) if c.media == "video" else c for c in got]
         ctx.log.info("source asset fetched", source=raw.source, shot=shot.id, clips=len(got),
                      seconds=round(time.monotonic() - t0, 1))
-        per_asset.append(got)
+        return got
+
+    # Windows of exactly the assets still missing, fetched at once: the same plan entries are fetched and kept
+    # as the one by one walk (it too stops at the cap-th asset that gave a file), in about the slowest fetch's time.
+    per_asset: list[list[Candidate]] = []
+    i = 0
+    with ThreadPoolExecutor(SHOT_FETCH_WORKERS) as pool:
+        while len(per_asset) < cap and i < len(plan):
+            window = plan[i:i + cap - len(per_asset)]
+            i += len(window)
+            per_asset += [g for g in pool.map(one, window) if g is not None]
     return spread_clips(per_asset, cap)
 
 
@@ -783,6 +823,9 @@ def _source_with_plan(shot: Shot, plan: list[RawResult], adapters: list[SourceAd
 
 def _blocklist(ctx: "StageContext") -> Blocklist:
     return Blocklist.from_settings(ctx.settings.sources.blocklist, ctx.brand.blocklist)
+
+
+SHOT_FETCH_WORKERS = 4  # downloads of one shot at once; with _workers() shots, at most 32 in flight
 
 
 def _workers() -> int:

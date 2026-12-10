@@ -144,8 +144,58 @@ live from Vidbush. Check with `python -m vidbush.live_probe seats` and the probe
   `OPENLUX_BASE_URL`. Streamed like the other relays (`options.stream: true`); if it rejects `stream_options` the
   quirk is learned and the stream goes on without the usage request.
 - `GET /models` is free, returns about 328 ids including `claude-sonnet-5-5` and `claude-opus-5-5`, and carries
-  no prices. Sonnet 5.5 costs 0.1765 USD per million prompt tokens and 0.8824 per million completion tokens
-  (CaseFile), recorded as `options.price_per_mtok` on the role entry. One Sonnet request with one image passed.
+  no prices. Prices: see "OpenLux routing" below (the 0.1765 / 0.8824 from CaseFile was a cheaper route than the
+  one `:floor` picks, so it under-booked Sonnet by half). One Sonnet request with one image passed.
+
+### OpenLux routing (operator note, Adam, 2026-11-20): every call takes the floor route
+
+The rules, kept here so later sessions follow them. They do not change the seat order.
+
+1. Every OpenLux call uses the floor route. `config/seats.yaml` sets `model_suffix: ":floor"` once on the
+   `openlux` provider; `vidbush/providers/llm.py` `request_model()` appends it to the model name sent upstream
+   (prices, quirks and `/models` lookups keep the bare id). `tests/test_openlux_floor.py` fails if any OpenLux
+   seat of any LLM or vision role could send a request without it. Never use `:nitro` or `:stable`, or remove the
+   suffix, without Adam's word.
+2. The cheapest route can be weaker. Before a run relies on an OpenLux model, run
+   `python -m vidbush.live_probe openlux`. It checks, per OpenLux model in use, in the project's real request
+   format (streamed, `response_format: json_object`): an instruction given only in the system message is obeyed;
+   a marker at the end of a long input (about 37k to 57k tokens) comes back; and, for a model on a vision role,
+   a test picture (red circle) is described correctly. If the floor route fails a check, skip that seat and tell
+   Adam. Never switch to a dearer route without his word.
+3. Book the real price, never 0 and never a guess. OpenLux replies carry no `usage.cost`. Grok replies carry
+   `usage.cost_in_usd_ticks`, which is xAI's upstream price (about 13 times the floor price) and not what OpenLux
+   charges; the client does not read it. The price is `GET https://api.openlux.ai/api/pricing` (public JSON):
+   USD per million prompt tokens = 2 x `model_ratio` x `group_ratio[route]` (`/api/status` `quota_per_unit`
+   500000 = 1 USD, the new-api convention); completion = prompt x `completion_ratio`; cache read = prompt x
+   `cache_ratio`; cache write 5 min = prompt x `cache_creation_5m_ratio`. The route actually used is the reply
+   header `X-Routing-Group` (`X-Routing-Source: model_suffix`, `X-Routing-Priority: price` confirm the suffix
+   worked). Grok 4.7 above 200k prompt tokens is charged double (`step_ratios`). The price is booked as
+   `options.price_per_mtok` on each OpenLux role entry; the provider sets `require_price: true`, so an entry
+   without one raises `SeatUnavailable` before sending and the role falls back (never a free booking).
+4. Some models on some routes ignore a strict JSON schema. The project sends `response_format: {"type":
+   "json_object"}` (no strict schema) and `parse_json_loose` accepts code fences; the probe's JSON checks ask for
+   exact key names and fail if a model renames them. If one fails, fall back to plain JSON mode with the schema
+   stated in the system message.
+
+Measured 2026-12-03 (`live_probe openlux`, plain requests for headers, billing counter
+`GET /v1/dashboard/billing/usage`, `total_usage` in US cents):
+
+| Model (roles) | Floor route | USD / M prompt | USD / M completion | Cache read | Checks |
+|---|---|---|---|---|---|
+| `claude-sonnet-5-5` (director, researcher) | `Claude-Code-1` (ratio 0.17647), 5 of 5 calls | 0.35294 | 1.7647 | 0.017647 | system only, long input end, JSON keys: pass |
+| `grok-4.7` (editor) | `Cli-Grok-1` (ratio 0.07353), 4 of 4 calls | 0.14706 | 0.44118 | 0.036765 | system only, long input end, JSON keys: pass |
+
+- One isolated Grok call (36,708 prompt, 192 cached, 711 completion) moved the billing counter by 0.569 cents;
+  the formula above gives 0.5691 cents, so the booked price is what OpenLux charges. The counter settles 1 to 2
+  minutes after a call and can step down once (0.6542 then 0.569). The Sonnet counter check was not isolated
+  (a probe ran in the same window; the counter pre-charges, jumped to 10.3 cents, then fell to 4.79 against 5.13
+  expected for all calls), so the Sonnet price rests on `/api/pricing` and the route header, not the counter.
+- The cheapest Sonnet group listed is `Kiro-Claude-1` (ratio 0.08824), but `:floor` routed to `Claude-Code-1`
+  every time, so the booked price is the route used, not the cheapest listed. If `X-Routing-Group` changes,
+  re-price from `/api/pricing`.
+- `gemini-3.8-flash` is no longer in OpenLux's `/models` (2026-12-03), so the judge, vision and cheap_classifier
+  OpenLux seats resolve to nothing and are skipped with one warning; no OpenLux model currently reads pictures.
+  When it comes back, the probe's picture check runs for it before a run relies on it.
 - Not known: whether openlux lists Grok 4.7 and Gemini 3.8 Flash and under which ids, and whether its Gemini takes
   images. Those entries use `model_match` (grok 4.7, gemini 3.8-flash, `prefix: ""`), so an unlisted family leaves
   the seat unconfigured with one warning and Wellflow serves.
@@ -344,3 +394,11 @@ Video models (`POST /v2/media {type: video, model, prompt, operation, source_ima
   (queue plus download); two of five Creative Commons results were 480p at best and are rejected after download
   (the 0.0002 USD is spent: the service shows no formats beforehand); one file link was cut off mid download
   ("Response ended prematurely"), now fetched once more on the same paid job.
+
+## Production probe (2026-12-03, prod/main)
+
+- CloseRouter: HTTP 402 `insufficient_balance` on every call; `GET /models` still answers.
+- OpenRouter (`OPENROUTER_API_KEY`): HTTP 401 "API key expired" on `/key` and `/credits`.
+- Wellflow cheap key (`WELLFLOW_CHEAP`): HTTP 403 `model_not_in_channel (cheap)` for `claude-opus-5-5` too, so it no longer serves Anthropic models. Taken out of every seat chain.
+- Wellflow normal key (`WELLFLOW_API_KEY`): serves `claude-opus-5-5`, `claude-sonnet-5-5`, `gemini-3.8-flash`, `deepseek-v4.1-flash` and `grok-4.7`, streamed. `GET /v1/balance` returns `{balance_cents, total_input_tokens, total_output_tokens}` (whole cents); `GET /v1/usage` returned a per-call log with `cost_cents` once, then HTTP 500 "Failed to fetch usage" for the rest of the morning. Prices measured from the balance drop: Sonnet 5.5 with an image 0.00056 USD a call (an image adds only about 300 prompt tokens), Gemini 3.8 Flash with an image 0.0014 to 0.003 (reasoning tokens on every call), Grok 4.7 0.00083, Opus 5.5 and DeepSeek under a cent for 12 to 18 calls. Six concurrent calls are accepted; Gemini under that load took 12 to 243 s, Sonnet 12 to 21 s.
+- openlux: lists `claude-sonnet-5-5`, `claude-opus-5-5`, `grok-4.7`, `deepseek-v4.1-flash`, no `gemini-3.8-flash` (only `gemini-3.8-flash-tts`). Grok 4.7 replies carry `usage.cost_in_usd_ticks` (1e-10 USD): one short call cost 0.01 USD, mostly reasoning tokens.

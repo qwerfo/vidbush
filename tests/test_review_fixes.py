@@ -260,6 +260,7 @@ def test_apply_planned_change_type_does_not_reselect_old_pick(settings, monkeypa
 
 def test_apply_planned_change_type_with_mock_judge(settings, monkeypatch, tmp_path):
     """The real offline judge: the rejected pick is ranked last and never selected again."""
+    monkeypatch.setattr("vidbush.plan.vocab.AI_OPENING_S", 0.0)  # shots at 3 s; the opening rule: test_classic_rulings
     from test_editor_helpers import PID as EPID, build_edit_project, load_shotlist
     from vidbush.editor.ops import apply_ops
     work = build_edit_project(settings)

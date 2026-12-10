@@ -16,6 +16,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from .. import prompt_set
 from ..judge import describe as DS
 from ..judge import pick_prompts as PP
 from ..models import Candidate, Narration, ShotList, SourceKind
@@ -280,8 +281,11 @@ def time_problem(c: Candidate, rec: dict, start: Any, seconds: float) -> tuple[O
         t = ranges[0]["from"] if ranges else c.in_point
         t = min(t, c.out_point - seconds)  # a late usable range still leaves the shot inside the clip
     if t < c.in_point - 0.05 or t + seconds > c.out_point + 0.05:
-        return None, (f"start {t:.1f} s plus {seconds:.1f} s is outside the clip "
-                      f"({c.in_point:.1f} to {c.out_point:.1f} s)")
+        why = (f"start {t:.1f} s plus {seconds:.1f} s is outside the clip "
+               f"({c.in_point:.1f} to {c.out_point:.1f} s)")
+        if prompt_set.active() == "fable1":  # the range that works, so the picker need not do the sum
+            why += f"; a start from {c.in_point:.1f} to {c.out_point - seconds:.1f} s fits"
+        return None, why
     return round(max(c.in_point, t), 3), None
 
 
@@ -416,9 +420,17 @@ def check(raw: Any, shots: list[dict], pool: list[Candidate], recs: dict[str, di
         # known only after the ladder, so every open clause names one (night 3: a third AI in a row left black)
         if (p.get("pick") is None and p.get("fitting") is None and p.get("loose") is None
                 and (needs_pick(s["plan"]) or doc_open)):
-            errors.append(f"{cid}: no pick, fitting, hold or loose, and no AI still may fill it; name the loose "
-                          f"real asset that best keeps the viewer in the story (its place, its people, its "
-                          f"subject), unless every asset would show the viewer something false.")
+            errors.append(prompt_set.choose(
+                f"{cid}: no pick, fitting, hold or loose, and no AI still may fill it; name the loose "
+                f"real asset that best keeps the viewer in the story (its place, its people, its "
+                f"subject), unless every asset would show the viewer something false.",
+                # fable1: the old text claimed no AI still may fill, false for most clauses, and put loose
+                # before AI; loose is the last resort (Adam's fill order)
+                fable1=f"{cid}: no pick, fitting or loose is named for this clause. If a real asset fits its "
+                       f"situation, name it in fitting. If none does, name in loose the real asset that best "
+                       f"keeps the viewer in the story (its place, its people, its subject): it is shown only "
+                       f"as the last resort, after a held neighbour and an AI still, and neither of those is "
+                       f"certain. Leave both empty only if every asset would show the viewer something false."))
         if ai_here:
             run += 1
             if run > V.AI_RUN_MAX:
@@ -435,6 +447,12 @@ def check(raw: Any, shots: list[dict], pool: list[Candidate], recs: dict[str, di
             except (TypeError, ValueError, AttributeError):
                 k = -1
             if ec is None or not 0 <= k < n_els:
+                if prompt_set.active() == "fable1":
+                    if isinstance(ep, dict) and ep.get("pick") is None:
+                        continue  # 'no asset for this element' is an answer, not a problem to send back
+                    errors.append(f"{cid}: an element pick names no element of this layout or no asset "
+                                  f"number; leave the entry out when no asset fits the element.")
+                    continue
                 errors.append(f"{cid}: element pick {ep} names no element of this layout or no asset.")
                 continue
             if is_ai(ec) and (rt.get("kind") in NO_AI_KINDS or s["plan"]["treatment"] == "name_card"

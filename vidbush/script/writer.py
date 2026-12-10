@@ -23,6 +23,7 @@ from __future__ import annotations
 import re
 from typing import Any, Optional
 
+from .. import prompt_set
 from ..models import (Beat, Brand, Brief, Emphasis, FactCard, Outline, OutlineSection, Research, Scene,
                       ScenePurpose, Script, VideoFormat)
 from ..providers.base import ProviderError
@@ -173,7 +174,8 @@ def _ask(seats: Any, brief: Brief, brand: Brand, outline: Outline, sections: lis
                                       language=prompts.language_line(brand.language),
                                       facts="\n".join(fact_lines[:150]) or "none", continuity=continuity)
     try:
-        return seats.llm_json("writer", "script", prompts.SCRIPT_SYSTEM, user, stage="script")
+        system = prompt_set.choose(prompts.SCRIPT_SYSTEM, fable1=prompts.SCRIPT_SYSTEM_FABLE1)
+        return seats.llm_json("writer", "script", system, user, stage="script")
     except ProviderError:
         raise  # every real provider failed: the stage fails, resume retries
     except Exception:  # a malformed answer falls back to the heuristic writer

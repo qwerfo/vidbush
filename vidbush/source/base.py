@@ -29,10 +29,11 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Literal, Optional, Protocol, runtime_checkable
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, unquote, urlencode, urlparse
 
 from pydantic import Field
 
+from .. import prompt_set
 from ..config import Settings
 from ..models import Candidate, Model, Shot, SourceKind
 from ..providers import http as provider_http
@@ -170,11 +171,14 @@ def keyword_query(query: str, words: int) -> str:
 YEAR_RE = re.compile(r"\b(1[5-9]\d\d|20\d\d)s?\b")
 
 
-def archive_query(query: str, words: int) -> str:
+def archive_query(query: str, words: int, _classic: bool = False) -> str:
     """The query an archive engine that needs every word gets: the subject (proper names first, then other
     specific words, at most `words`, in the query's order) plus the first year or decade it names. Run 3
     evidence: the first-three-words form dropped the year and often the name, and 67 to 97 percent of
-    those cached searches were empty. The query is kept when it has no specific word."""
+    those cached searches were empty. The query is kept when it has no specific word.
+    Prompt set fable1 sends archive_query_fable1 instead (_classic asks for this form under any set)."""
+    if not _classic and prompt_set.active() == "fable1":
+        return archive_query_fable1(query, words)
     year = YEAR_RE.search(query or "")
     tokens: list[str] = []
     for w in re.findall(r"[A-Za-z][A-Za-z'\-]*[A-Za-z]|[A-Za-z]", query or ""):
@@ -191,10 +195,103 @@ def archive_query(query: str, words: int) -> str:
 
 def archive_queries(query: str, words: int) -> list[str]:
     """archive_query, then the same without its year: an adapter sends the second only when the first
-    finds nothing (a year in the text is a strong filter on engines that need every word)."""
-    first = archive_query(query, words)
+    finds nothing (a year in the text is a strong filter on engines that need every word).
+    Prompt set fable1: the situation form leads and these two follow it, each sent only when the one
+    before it finds nothing."""
+    first = archive_query(query, words, _classic=True)
     plain = " ".join(YEAR_RE.sub("", first).split())
-    return [first] if not plain or plain == first else [first, plain]
+    classic = [first] if not plain or plain == first else [first, plain]
+    if prompt_set.active() == "fable1":
+        return list(dict.fromkeys([archive_query_fable1(query, words), *classic]))
+    return classic
+
+
+# Prompt set fable1 (vidbush/prompt_set.py): the situation form of an archive query. What changed and why:
+# the classic form fills its three slots with capitalised words first, so "empty New York City streets" is
+# sent as "New York City" and four different situations at one place become one search. Here a name is kept
+# whole, a month or a lone capitalised common word is not a name, a token with a digit stays ("49-star",
+# "Interstate 10"), and at least one word that is not a name (the action or the setting) is sent with the
+# name and the year. The classic forms stay as the fallback (archive_queries), so an empty answer costs one
+# more request and nothing found today is lost.
+_TOKEN_RE = re.compile(r"[A-Za-z0-9]+(?:['\-][A-Za-z0-9]+)*")
+MONTHS = {"january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+          "november", "december"}
+NAME_JOINERS = {"of", "the", "de", "la", "del", "du", "von", "van", "and", "for", "in", "on", "to", "no"}
+LINK_WORDS = {"across", "along", "around", "behind", "beside", "between", "near", "toward", "towards", "onto",
+              "against", "among", "back", "away", "seen", "showing", "shown", "next"}  # never the situation word
+
+
+def archive_query_fable1(query: str, words: int) -> str:
+    """Names (the first whole, always; later ones while the names fit in `words` + 1, a longer one cut to its
+    head), then the next specific words in the query's order until `words` + 1 are kept, never fewer than one
+    of them, then the first year."""
+    year = YEAR_RE.search(query or "")
+    toks = _TOKEN_RE.findall(query or "")
+
+    def dated(i: int) -> bool:  # a year, or a month next to a year or day ("May 1940", "4 June")
+        if YEAR_RE.fullmatch(toks[i]):
+            return True
+        near = [toks[j] for j in (i - 1, i + 1) if 0 <= j < len(toks)]
+        return toks[i].lower() in MONTHS and any(t.isdigit() or YEAR_RE.fullmatch(t) for t in near)
+
+    def starts_name(t: str) -> bool:
+        return t[0].isupper() and (len(t) >= 3 or t.isupper() and len(t) >= 2 or any(c.isdigit() for c in t))
+
+    def specific(t: str) -> bool:
+        if any(c.isdigit() for c in t):
+            return len(t) >= 2
+        return len(t) >= 3 and t.lower() not in SKIP_WORDS
+
+    names: list[tuple[int, list[str]]] = []
+    plain: list[tuple[int, list[str]]] = []
+    i = 0
+    while i < len(toks):
+        if dated(i):
+            i += 1
+            continue
+        if starts_name(toks[i]):
+            j = i + 1
+            while j < len(toks) and not dated(j):
+                if toks[j][0].isupper() or (toks[j].isdigit() and len(toks[j]) <= 3):
+                    j += 1  # "Texas No Longer Largest", "Interstate 10"
+                    continue
+                k = j
+                while k < len(toks) and k - j < 2 and toks[k].lower() in NAME_JOINERS:
+                    k += 1
+                if j < k < len(toks) and toks[k][0].isupper() and not dated(k):
+                    j = k + 1  # "National Atlas of the United States"
+                    continue
+                break
+            run = toks[i:j]
+            while run and run[0].lower() in ("the", "a", "an"):
+                run = run[1:]
+            if len(run) == 1 and run[0].lower() in SKIP_WORDS:
+                run = []  # a sentence start, not a name: "Historic", "Wide", "Aerial"
+            if run:
+                names.append((i, run))
+            i = j
+            continue
+        if specific(toks[i]):
+            plain.append((i, [toks[i]]))
+        i += 1
+    kept = names[:1]
+    for at, run in names[1:]:
+        left = words + 1 - sum(len(r) for _, r in kept)
+        if len(run) > left:  # too long to keep whole: its first two words, unless that cuts at a joiner
+            run = [] if any(w.lower() in NAME_JOINERS for w in run[:2]) else run[:2]
+        if run and len(run) <= left:  # the second name is often the place ("Churchill ... House of Commons")
+            kept.append((at, run))
+    room = max(1, words + 1 - sum(len(r) for _, r in kept))
+    seen = {w.lower() for _, r in kept for w in r}
+    for item in plain:
+        if room > 0 and item[1][0].lower() not in seen and item[1][0].lower() not in LINK_WORDS:
+            seen.add(item[1][0].lower())
+            kept.append(item)
+            room -= 1
+    subject = " ".join(w for _, r in sorted(kept) for w in r)
+    if not subject:
+        return query
+    return f"{subject} {year.group(0)}" if year else subject
 
 
 def relevance(query: str, raw: "RawResult") -> float:
@@ -604,3 +701,25 @@ class BaseAdapter:
 
     def timeout(self, settings: Settings) -> float:
         return settings.sources.timeout_s
+
+
+_TRACKING = re.compile(r"^(utm_[a-z]+|fbclid|gclid|ref|ref_src)$", re.I)
+_WM_THUMB = re.compile(r"/wikipedia/commons/thumb/[0-9a-f]/[0-9a-f]{2}/([^/]+)/[^/]+$")
+_WM_FILE = re.compile(r"/wikipedia/commons/[0-9a-f]/[0-9a-f]{2}/([^/]+)$")
+
+
+def canonical_url(url: str) -> str:
+    """One key per picture whatever link found it: tracking parameters dropped, host lowercased, a Wikimedia
+    upload (original or thumbnail) keyed by its file name (Dunkirk 2026-12-04: one Commons photo reached two
+    shots 3 s apart through links that differed only in utm_source)."""
+    u = (url or "").strip()
+    if "://" not in u:
+        return u
+    p = urlparse(u)
+    host = p.netloc.lower()
+    if host == "upload.wikimedia.org":
+        m = _WM_THUMB.search(p.path) or _WM_FILE.search(p.path)
+        if m:
+            return "wikimedia:" + unquote(m.group(1)).replace(" ", "_")
+    q = urlencode([(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if not _TRACKING.match(k)])
+    return p._replace(netloc=host, query=q, fragment="").geturl()

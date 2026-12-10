@@ -301,7 +301,11 @@ class NumberCard(CompBase):
 # ---------------------------------------------------------------- panel overlays (lower third, callout)
 
 class PanelOverlay(CompBase):
-    """Accent bar plus a panel that wipes open, with text items fading in; reverses on exit."""
+    """Accent bar plus a panel that wipes open with its text, and closes over it on exit.
+
+    The box is never on screen without its words: text items are opaque whenever the wipe shows them (a short
+    slide in only), the bar opens and closes with the panel, and the close ends at the clip's end, never after.
+    """
 
     own_exit = True
     axis = "x"  # wipe direction
@@ -324,30 +328,37 @@ class PanelOverlay(CompBase):
         layer = np.zeros((self.ph + 2 * s, self.pw + 2 * s, 4), np.uint8)
         blit(layer, self.panel, s, s)
         for k, (spr, x, y) in enumerate(self.items):
-            # text reveals with the wipe itself, so the box is never on screen empty (V2 layouts rule)
-            o = ez.ease_out_cubic(ez.progress(e_in, 0.1 + 0.06 * k, 0.45 + 0.06 * k))
-            o *= 1 - ez.progress(e_out, 0, 0.45)
+            # text is revealed by the wipe itself and leaves with it, so the box is never on screen empty
+            o = ez.ease_out_cubic(ez.progress(e_in, 0.0, 0.45 + 0.06 * k))
             dx = self.px(26) * (1 - o) * (1 if self.right else -1) if self.axis == "x" else 0
             dy = self.px(18) * (1 - o) if self.axis == "y" else 0
-            blit(layer, spr, s + self.pad[0] + x + dx, s + self.pad[1] + y + dy, o)
+            blit(layer, spr, s + self.pad[0] + x + dx, s + self.pad[1] + y + dy)
         return with_shadow(layer, radius=self.px(18), offset=self.px(6), opacity=0.35)
+
+    @staticmethod
+    def opening(e_in: float, e_out: float) -> tuple[float, float]:
+        """(panel wipe, bar height) 0..1: both start and end together, so no bare bar or empty box shows."""
+        close = 1 - ez.ease_in_out_cubic(ez.progress(e_out, 0.0, 1.0))
+        wipe = ez.ease_out_cubic(ez.progress(e_in, 0.0, 0.6)) * close
+        return wipe, ez.ease_out_cubic(ez.progress(e_in, 0.0, 0.35)) * close
 
     def draw(self, frame: np.ndarray, t: float) -> None:
         e_in, e_out = ez.envelope(t, self.dur, 1.0, 0.7)
-        wipe = ez.ease_out_cubic(ez.progress(e_in, 0.12, 0.7))
-        wipe *= 1 - ez.ease_in_out_cubic(ez.progress(e_out, 0.25, 0.95))
-        bar = ez.ease_out_cubic(ez.progress(e_in, 0.0, 0.35)) * (1 - ez.ease_in_cubic(ez.progress(e_out, 0.7, 1.0)))
+        wipe, bar = self.opening(e_in, e_out)
         s = self.px(30)
         layer = self._layer(e_in, e_out)
         px_x = self.x0 + (0 if self.right else self.bar)
+        # the wipe starts at the words, past the padding, so its first and last strip is never bare box
+        lead = (self.pad[0] if self.axis == "x" else self.pad[1]) + self.items[0][0].h * 0.5
+        span = self.pw if self.axis == "x" else self.ph
+        keep = int(s + lead + (span - lead) * wipe)
         if self.axis == "x":
-            keep = int(s + self.pw * wipe)
             if self.right:
                 layer[:, : max(0, layer.shape[1] - keep)] = 0
             else:
                 layer[:, keep:] = 0
         else:
-            layer[int(s + self.ph * wipe):] = 0
+            layer[keep:] = 0
         if wipe > 0.002:
             blit(frame, layer, px_x - s, self.y0 - s)
         if bar > 0.002:

@@ -20,6 +20,7 @@ After every selection sync_type leaves shot.type consistent with the pick.
 """
 from __future__ import annotations
 
+import copy
 import inspect
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -27,10 +28,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
+from .. import prompt_set
 from ..providers.base import ProviderError
-from ..models import OVERLAY_TYPES, Candidate, Script, Shot, ShotList, ShotType, SourceKind
+from ..models import GENERATED_SOURCES, OVERLAY_TYPES, Candidate, Script, Shot, ShotList, ShotType, SourceKind
 from ..visuals.ai_images import needs_readable_text
-from .judge import (AI_PHOTO, DESIGNED, GRAPHIC, JUDGE_MOCK_FLAG, JUDGE_WORKERS, candidate_branding, is_real,
+from .judge import (AI_PHOTO, DESIGNED, GRAPHIC, JUDGE_MOCK_FLAG, candidate_branding, is_real,
                     picture_kind, score_many, source_value)
 from .prefilter import apply_prefilter
 
@@ -54,6 +56,7 @@ SHOT_FLAGS = {"mock", "low_res", "small_archival", "nc_nd", "anachronism", "no_m
               "standard_youtube_licence", NEEDS_MOTION_FLAG, BELOW_FLOOR_FLAG, BORROWED_FLAG, DESIGNED_FLAG,
               UNJUDGED_FLAG}
 MAX_QUERIES = 6
+NAMED_PERSON_REJECT = "ai ruling: the moment is about a named real person"
 
 REQUERY_SYSTEM = (
     "You are the director of a long-form documentary. Stock and archive searches for one shot found nothing "
@@ -61,6 +64,56 @@ REQUERY_SYSTEM = (
     "Prefer broader, concrete nouns: the place, the subject, the action. Drop styling words. Be concise. "
     'Reply with strict JSON only: {"queries": ["query", ...]} with 3 to 6 short queries.'
 )
+# Prompt set fable1 (vidbush/prompt_set.py). Same reply shape. What changed and why: the classic text asks
+# for "broader, concrete nouns", which returns any picture of the noun from any place and year, and gives
+# the seat no narration, film, medium or rejected titles, so it invented the period ("1944 troops advancing"
+# for a 1940 film). This one says who reads the queries, that only the first three are sent, asks for the
+# same moment by its situation and then for the same place and period at another moment, and forbids a year,
+# place or name the input does not give. The user text gains the fields it explains (requery_user_fable1).
+REQUERY_SYSTEM_FABLE1 = (
+    "You write search queries for the picture researcher of a long-form documentary. The first searches for "
+    "one shot found nothing the judge could accept. Yours is the last search before the shot falls back to a "
+    "generated still, so a real picture that fits is the aim. Your queries go unchanged to film archives and "
+    "encyclopedias, which match titles and catalogue words, and to web video and stock libraries, which match "
+    "descriptions. Only the first three are sent, so put the best first.\n\n"
+    "What you get:\n"
+    "- Film: the title. It usually names the subject, place and period of the whole film; when it is only a "
+    "line of narration, take it as one more line of context.\n"
+    "- Scene: the chapter title, a rough hint only. When it names something the narration does not, follow "
+    "the narration.\n"
+    "- Narration: the words spoken over this shot. The picture must fit this moment.\n"
+    "- Shot: what the director wanted to see. Wanted as: film or still.\n"
+    "- Real thing: the named person, place, document, object or event the shot is about, when there is one.\n"
+    "- Must show, Must avoid: the judge's checklist.\n"
+    "- Queries tried: already sent. Do not repeat one or only reorder its words.\n"
+    "- Found and rejected: titles the tried queries returned, each with its source and the judge's reason.\n\n"
+    "How to write the queries:\n"
+    "1. Queries 1 and 2 ask for the same moment by its situation: who or what, doing what, where, and when "
+    "(the year or decade, and the season or time of day when the input gives one). A picture fits by its "
+    "situation, not by a noun it shares with the narration. A query of one or two bare nouns returns any "
+    "picture of that noun from any place and year, which is what failed.\n"
+    "2. Query 3 asks for the same place and period at another moment: the people, street, ship, building or "
+    "landscape around this event, in that year. A real picture that fits loosely is the second best result.\n"
+    "3. Take every year, place and name from the input. When the input gives no year, write none. Do not "
+    "guess a period and do not move the shot to a better known event.\n"
+    "4. Read the rejection reasons. A reason about the picture (wrong subject, wrong period, wrong place) "
+    "means the tried words attracted it: change those words. A reason about the copy (watermark, logo, "
+    "captions, low resolution) means the subject words were right: keep them and change the other words (the "
+    "medium word, the word for the action), so that another copy of the same thing is found.\n"
+    "5. Each query is 3 to 7 plain search words, no quotes, not a sentence. No styling words such as "
+    "cinematic or dramatic. Use a medium word (newsreel, photograph, front page) only when it narrows the "
+    "search to what the shot wants.\n\n"
+    "Example (film: the 1906 San Francisco earthquake; narration: By noon the fire had reached Market "
+    "Street; tried: fire, San Francisco earthquake; rejected: a modern wildfire, wrong subject):\n"
+    '{"queries": ["Market Street San Francisco fire 1906", "San Francisco 1906 crowd watching '
+    'buildings burn", "San Francisco 1906 refugees ruins street"]}\n'
+    "Example (film: deep sea fishing today; narration: The crew haul the nets before dawn; tried: fishing "
+    "boat; rejected: a harbour postcard, wrong subject):\n"
+    '{"queries": ["trawler crew hauling nets on deck night", "fishermen pulling net trawler deck dawn", '
+    '"trawler at sea crew working on deck"]}\n\n'
+    'Reply with strict JSON only: {"queries": ["query", ...]} with 3 or 4 queries, best first.'
+)
+REJECTED_TITLES = 4  # distinct rejected titles shown to the fable1 requery seat
 _STOP = {
     "archival", "archive", "historic", "historical", "vintage", "old", "ancient", "modern", "black", "white",
     "colour", "color", "aerial", "wide", "close", "closeup", "detail", "dramatic", "beautiful", "busy", "huge",
@@ -90,10 +143,12 @@ def judge_and_select(shotlist: ShotList, ctx: Any) -> ShotList:
     with ThreadPoolExecutor(max_workers=RESOLVE_WORKERS) as pool:
         notes = dict(zip([s.id for s in failing], pool.map(
             lambda s: _resolve(s, ctx, threshold, _beat_siblings(shotlist.shots, s)), failing)))
-    _select_all(shotlist, ctx, threshold, notes)
+    _select_all(shotlist, ctx, threshold, notes)  # stills the walk will ask for are made ahead inside
     for s in active:
         if s.type == ShotType.ai_video:
             _finish_ai_video(s, ctx)
+    from .classic_rulings import enforce_rulings
+    enforce_rulings(shotlist, ctx)  # Adam's AI and repeat rulings, the final check before render
     ok = sum(1 for s in active if (s.judge_score or 0) >= threshold)
     ctx.log.info("judge done", shots=len(active), passed=ok, reworked=len(failing),
                  no_match=sum(1 for s in active if "no_match_accepted" in s.flags))
@@ -102,7 +157,7 @@ def judge_and_select(shotlist: ShotList, ctx: Any) -> ShotList:
 
 # ---------------------------------------------------------------- helpers: scoring state
 
-def _prefilter_and_score(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: int = JUDGE_WORKERS) -> None:
+def _prefilter_and_score(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: Optional[int] = None) -> None:
     """Local pre-filter first (hard rejects get score 0), then the vision judge on what is still unscored."""
     apply_prefilter([c for _, c in pairs], ctx.settings, ctx.log)
     score_many([(s, c) for s, c in pairs if c.score is None], ctx, workers=workers)
@@ -138,7 +193,8 @@ def _ranked(shot: Shot) -> list[Candidate]:
 
 def asset_key(c: Candidate) -> str:
     """Identity of the underlying asset: canonical URL first, since files are copied per shot."""
-    return c.url or c.local_path or c.id
+    from ..source.base import canonical_url
+    return canonical_url(c.url) if c.url else (c.local_path or c.id)
 
 
 # ---------------------------------------------------------------- AI shots
@@ -175,6 +231,9 @@ def add_ai(shot: Shot, ctx: Any, prompt: Optional[str] = None) -> Optional[Candi
         _prefilter_and_score([(shot, cand)], ctx, workers=1)
         from .ai_checks import check_still; check_still(shot, cand, ctx)  # noqa: E702 fixed-question still check
         takes.append(cand)
+        if (cand.brief or {}).get("people"):  # Adam: never an AI still of a named real person
+            cand.reject_reason = "; ".join(x for x in (cand.reject_reason, NAMED_PERSON_REJECT) if x)
+            break
         if _ok(cand, shot, threshold) or JUDGE_MOCK_FLAG in cand.flags:
             break
         problem = "; ".join(x for x in (cand.reject_reason, cand.judge_reason) if x)[:300] or "judged below threshold"
@@ -187,6 +246,12 @@ def add_ai(shot: Shot, ctx: Any, prompt: Optional[str] = None) -> Optional[Candi
 
 
 # ---------------------------------------------------------------- attempts 2 and 3+
+
+def in_opening(shot: Shot) -> bool:
+    """Adam: no AI still in the first AI_OPENING_S seconds."""
+    from ..plan.vocab import AI_OPENING_S
+    return shot.start < AI_OPENING_S - 1e-6
+
 
 def _resolve(shot: Shot, ctx: Any, threshold: float, siblings: Sequence[Shot] = ()) -> list[str]:
     """Run further attempts on a failing shot. Returns notes for judge_notes.
@@ -210,6 +275,9 @@ def _resolve(shot: Shot, ctx: Any, threshold: float, siblings: Sequence[Shot] = 
                 break
             if not any(_shippable(c, shot) for c in shot.candidates) and _beat_real(shot, siblings):
                 notes.append("a real candidate of the same beat will be borrowed, no AI still")
+                break
+            if in_opening(shot):
+                notes.append("no AI still in the opening seconds, kept the best sourced candidate")
                 break
             if shot.type not in AI_TYPES:
                 if needs_readable_text(shot):
@@ -241,8 +309,11 @@ def requery_queries(shot: Shot, ctx: Any, reasons: list[str]) -> list[str]:
     user = (f"Shot intent: {shot.intent}\nMust show: {', '.join(shot.must_show) or 'nothing specific'}\n"
             f"Must avoid: {', '.join(shot.must_avoid) or 'nothing specific'}\n"
             f"Queries tried: {'; '.join(shot.queries) or 'none'}\nJudge reasons: {'; '.join(reasons) or 'none'}")
+    if prompt_set.active() == "fable1":
+        user = requery_user_fable1(shot, ctx)
     try:
-        raw = ctx.seats.llm_json("director", "requery", REQUERY_SYSTEM, user, ctx.stage or "judge")
+        raw = ctx.seats.llm_json("director", "requery", prompt_set.choose(REQUERY_SYSTEM, fable1=REQUERY_SYSTEM_FABLE1),
+                                 user, ctx.stage or "judge")
     except ProviderError as e:  # BadJSON and transport failures included
         if "all providers failed" in str(e):
             raise  # an outage, not a bad answer: no outage-time queries are written (as in judge.score_many)
@@ -257,8 +328,74 @@ def requery_queries(shot: Shot, ctx: Any, reasons: list[str]) -> list[str]:
     return heuristic_queries(shot, _scene_title(shot, ctx))
 
 
+def requery_user_fable1(shot: Shot, ctx: Any) -> str:
+    """User text of the fable1 requery: the fields REQUERY_SYSTEM_FABLE1 explains, in its order. The film,
+    scene and narration come from the script (left out when there is none); each rejected title is listed
+    once with its reason, best candidate first."""
+    title, scene, narration = _film_context(shot, ctx)
+    rt = shot.real_thing
+    thing = ""
+    if rt is not None:
+        extra = ", ".join(x for x in (rt.kind, rt.date, rt.place) if x)
+        thing = f"{rt.name} ({extra})" if extra else rt.name
+    rejected: dict[str, str] = {}
+    for c in _ranked(shot):
+        reason = c.reject_reason or c.judge_reason
+        if reason and len(rejected) < REJECTED_TITLES and c.source not in GENERATED_SOURCES:
+            rejected.setdefault((c.title or "untitled")[:80], f"{source_value(c)}: {reason[:160]}")
+    lines = [f"Film: {title}" if title else "", f"Scene: {scene}" if scene else "",
+             f"Narration: {narration}" if narration else "", f"Shot: {shot.intent}",
+             f"Wanted as: {'still' if shot.type in (ShotType.image, ShotType.image_overlay) else 'film'}",
+             f"Real thing: {thing}" if thing else "",
+             f"Must show: {', '.join(shot.must_show) or 'nothing specific'}",
+             f"Must avoid: {', '.join(shot.must_avoid) or 'nothing specific'}",
+             f"Queries tried: {'; '.join(shot.queries) or 'none'}",
+             "Found and rejected:" + ("".join(f"\n- {t} ({r})" for t, r in rejected.items()) or " nothing was found")]
+    return "\n".join(x for x in lines if x)
+
+
+def _film_context(shot: Shot, ctx: Any) -> tuple[str, str, str]:
+    """(film title, scene title, beat narration) of a shot from the script; "" for what is missing."""
+    try:
+        script = ctx.maybe_load("script", Script)
+    except Exception:  # noqa: BLE001  no script (or a test context): the requery runs without it
+        script = None
+    if not script:
+        return "", "", ""
+    for scene in script.scenes:
+        for beat in scene.beats:
+            if beat.id == shot.beat_id:
+                return str(script.title or ""), scene.title, beat.text
+    return str(script.title or ""), "", ""
+
+
+def heuristic_queries_fable1(shot: Shot) -> list[str]:
+    """Requery fallback under prompt set fable1: nothing is broadened to a bare noun. Each tried query
+    without its styling words, the must_show terms together, and the intent's subject; each carries the
+    year the shot names, and a query with fewer than two specific words is not sent. The scene title is
+    left out: a chapter name is often not what the shot shows."""
+    year = re.compile(r"(1[0-9]\d\d|20\d\d)s?")
+    era = next((t for q in [*shot.queries, shot.intent] for t in re.findall(r"[A-Za-z0-9']+", q) if year.fullmatch(t)), "")
+
+    def build(text: str, limit: int = 7) -> str:
+        words = [t for t in re.findall(r"[A-Za-z0-9'&\-]+", text)
+                 if t.lower() not in _STOP and (len(t) >= 3 or not t.islower())]  # "No" of a headline stays
+        from ..source.base import GENERIC_WORDS
+        if sum(1 for t in words if not year.fullmatch(t) and t.lower() not in GENERIC_WORDS) < 2:
+            return ""  # a noun and a medium word ("people film") is still a bare noun
+        dated = any(year.fullmatch(t) for t in words[:limit])
+        return " ".join(words[:limit] + ([era] if era and not dated else []))
+
+    out = [build(q) for q in shot.queries]
+    out += [build(" ".join(shot.must_show)), build(_LEADING.sub("", shot.intent, count=1))]
+    tried = {q.lower() for q in shot.queries}
+    return [q for q in _dedupe(out, MAX_QUERIES * 2) if q.lower() not in tried][:MAX_QUERIES]
+
+
 def heuristic_queries(shot: Shot, scene_title: str = "") -> list[str]:
     """Broaden: drop adjectives and era words, must_show terms alone, the scene subject."""
+    if prompt_set.active() == "fable1":
+        return heuristic_queries_fable1(shot)
     out: list[str] = []
     for q in shot.queries:
         words = _content_words(q)
@@ -344,6 +481,7 @@ class _Pick:
     index: int
     scene_id: str
     cand: Candidate
+    end: float = -1.0  # shot end; -1 when unknown (the start then stands for it)
 
 
 SEGMENT_REPEAT_FLAG = "segment_repeat"  # no allowed option was left, a banned segment was kept
@@ -411,14 +549,37 @@ class _Usage:
                 p += CROSS_SCENE_SEGMENT_PENALTY  # stills may repeat with a new framing; a video needs a new segment
         return p
 
-    def banned(self, c: Candidate, scene_id: str) -> bool:
-        """Same segment as a neighbouring shot, or as any other shot of this scene."""
+    def banned(self, c: Candidate, scene_id: str, shot: Optional[Shot] = None) -> bool:
+        """Same segment as a neighbouring shot, or as any other shot of this scene; with shot, also an asset
+        that would break the repeat ruling there (repeats)."""
         if any(same_segment(c, p.cand) for p in self.neighbours()):
+            return True
+        if shot is not None and self.repeats(c, shot):
             return True
         return any(p.scene_id == scene_id and same_segment(c, p.cand) for p in self._all())
 
-    def add(self, c: Candidate, at: float, scene_id: str = "", index: int = -1) -> None:
-        self.picks.append(_Pick(at, index, scene_id, c))
+    def repeats(self, c: Candidate, shot: Shot) -> bool:
+        """Adam: one asset serves at most REPEAT_RUN_MAX consecutive shots and is never shown again within
+        REPEAT_GAP_S. True when c at shot would break it against the picks before (and fixed shots after)."""
+        from ..plan.vocab import REPEAT_GAP_S, REPEAT_RUN_MAX
+        key, run, idx = asset_key(c), set(), shot.index
+        for p in reversed(self.picks):
+            if p.index != idx - 1 or asset_key(p.cand) != key:
+                break
+            run.add(p.index)
+            idx -= 1
+        if len(run) + 1 > REPEAT_RUN_MAX:
+            return True
+        for p in self._all():
+            if asset_key(p.cand) != key or p.index in run:
+                continue
+            gap = shot.start - (p.end if p.end >= 0 else p.at) if p.at <= shot.start else p.at - shot.end
+            if gap < REPEAT_GAP_S:
+                return True
+        return False
+
+    def add(self, c: Candidate, at: float, scene_id: str = "", index: int = -1, end: float = -1.0) -> None:
+        self.picks.append(_Pick(at, index, scene_id, c, end))
 
 
 def _context_usage(context: ShotList, shot: Shot) -> _Usage:
@@ -430,7 +591,8 @@ def _context_usage(context: ShotList, shot: Shot) -> _Usage:
             continue
         c = other.selected_candidate() if other.type != ShotType.motion_graphic else None
         if c is not None:
-            (usage.picks if before else usage.ahead).append(_Pick(other.start, other.index, other.scene_id, c))
+            (usage.picks if before else usage.ahead).append(_Pick(other.start, other.index, other.scene_id, c,
+                                                                  other.end))
     return usage
 
 
@@ -439,15 +601,75 @@ def _beat_siblings(shots: list[Shot], shot: Shot) -> list[Shot]:
 
 
 def _select_all(shotlist: ShotList, ctx: Any, threshold: float, notes: dict[str, list[str]]) -> None:
-    """Pick one candidate per shot: segment rule first, then reuse penalties anywhere in the video."""
+    """Pick one candidate per shot: segment rule first, then reuse penalties anywhere in the video.
+
+    Selection is serial, each pick depends on the picks before it, and an AI still it asks for (a floor slot
+    whose borrow is refused, a shot whose usable candidates all repeat a segment, an empty shot) takes minutes:
+    made one after another they were three quarters of the stage's wall clock. So the loop runs twice. A
+    rehearsal on a copy starts each still in the background the moment it is asked for and puts a passing
+    stand-in in its place; the real pass is the same serial loop and takes each finished still when it asks.
+    The picks are those of one serial pass: a still the rehearsal did not foresee is made on the spot, one it
+    foresaw wrongly (a still upstream failed, so the picks after it moved) is left unused."""
+    with ThreadPoolExecutor(max_workers=RESOLVE_WORKERS) as pool:
+        ahead = _Ahead(pool, ctx)
+        _select_pass(shotlist.model_copy(deep=True), _quiet(ctx), threshold, {}, ahead)
+        ahead.rehearsal = False
+        _select_pass(shotlist, ctx, threshold, notes, ahead)
+        for unused in ahead.stills.values():
+            unused.cancel()
+
+
+def _select_pass(shotlist: ShotList, ctx: Any, threshold: float, notes: dict[str, list[str]],
+                 ahead: "_Ahead") -> None:
     usage = _Usage()
     for shot in shotlist.shots:
         if shot.type == ShotType.motion_graphic:
             continue
-        _ensure_usable(shot, ctx)
-        pick, accepted, repeat, below = _choose(shot, usage, threshold, ctx, _beat_siblings(shotlist.shots, shot))
+        _ensure_usable(shot, ctx, ahead)
+        pick, accepted, repeat, below = _choose(shot, usage, threshold, ctx, _beat_siblings(shotlist.shots, shot),
+                                                ahead)
         _apply(shot, pick, accepted, notes.get(shot.id, []), repeat, below)
-        usage.add(pick, shot.start, shot.scene_id, shot.index)
+        usage.add(pick, shot.start, shot.scene_id, shot.index, shot.end)
+
+
+class _Ahead:
+    """What the rehearsal of selection hands to the real pass (_select_all): the AI stills it started and the
+    judged copy of every borrow it had re-judged, so no paid call is made twice."""
+
+    def __init__(self, pool: ThreadPoolExecutor, ctx: Any) -> None:
+        self.pool, self.ctx, self.rehearsal = pool, ctx, True
+        self.stills: dict[str, Any] = {}  # shot id -> future of (best take, every take)
+        self.judged: dict[tuple[str, str], Candidate] = {}  # (shot id, asset) -> the borrowed copy as judged
+
+    def add_ai(self, shot: Shot) -> Optional[Candidate]:
+        """add_ai for selection. Rehearsal: start the still on a twin of the shot, hand back a stand-in that
+        passes. Real pass: the still started for this shot (or what making it raised), else made now."""
+        if self.rehearsal:
+            twin = shot.model_copy(deep=True)
+            had = len(twin.candidates)
+            self.stills[shot.id] = self.pool.submit(lambda: (add_ai(twin, self.ctx), twin.candidates[had:]))
+            stand_in = Candidate(id=f"{shot.id}_ai_image_ahead", source=SourceKind.ai_image, media="image",
+                                 licence="AI generated", score=100.0)
+            shot.candidates.append(stand_in)
+            return stand_in
+        made = self.stills.pop(shot.id, None)
+        if made is None:
+            return add_ai(shot, self.ctx)
+        best, takes = made.result()
+        shot.candidates.extend(takes)
+        return best
+
+
+class _NoLog:
+    def __getattr__(self, name: str) -> Any:
+        return lambda *a, **k: None
+
+
+def _quiet(ctx: Any) -> Any:
+    """ctx with a silent log for the rehearsal, whose notes the real pass writes again."""
+    quiet = copy.copy(ctx)
+    quiet.log = _NoLog()
+    return quiet
 
 
 def enforce_segment_rule(context: ShotList, shot: Shot, ctx: Any) -> bool:
@@ -458,7 +680,7 @@ def enforce_segment_rule(context: ShotList, shot: Shot, ctx: Any) -> bool:
     """
     pick = shot.selected_candidate()
     usage = _context_usage(context, shot)
-    if pick is None or pick.source == SourceKind.upload or not usage.banned(pick, shot.scene_id):
+    if pick is None or pick.source == SourceKind.upload or not usage.banned(pick, shot.scene_id, shot):
         return False
     _ensure_usable(shot, ctx)
     new, accepted, repeat, below = _choose(shot, usage, float(ctx.settings.judge.threshold), ctx,
@@ -467,8 +689,8 @@ def enforce_segment_rule(context: ShotList, shot: Shot, ctx: Any) -> bool:
     return True
 
 
-def _choose(shot: Shot, usage: _Usage, threshold: float, ctx: Any,
-            siblings: Sequence[Shot] = ()) -> tuple[Candidate, bool, bool, bool]:
+def _choose(shot: Shot, usage: _Usage, threshold: float, ctx: Any, siblings: Sequence[Shot] = (),
+            ahead: Optional["_Ahead"] = None) -> tuple[Candidate, bool, bool, bool]:
     """(pick, accepted below threshold, repeats a banned segment, below floor), the segment ban and the
     floor applied before the threshold.
 
@@ -479,8 +701,8 @@ def _choose(shot: Shot, usage: _Usage, threshold: float, ctx: Any,
     pinned = shot.selected_candidate()
     if pinned is not None and pinned.source == SourceKind.upload:
         return pinned, False, False, False
-    allowed = _allowed_usable(shot, usage) or _borrow(shot, usage, siblings, ctx)
-    if not allowed and _try_ai(shot, ctx):
+    allowed = _allowed_usable(shot, usage) or _borrow(shot, usage, siblings, ctx, ahead)
+    if not allowed and _try_ai(shot, ctx, ahead):
         allowed = _allowed_usable(shot, usage)
     if allowed:
         if any(is_real(c) and (c.score or 0.0) >= REAL_BAR for c in allowed):
@@ -502,7 +724,7 @@ def _shippable(c: Candidate, shot: Shot) -> bool:
 
 
 def _allowed_usable(shot: Shot, usage: _Usage) -> list[Candidate]:
-    return [c for c in _ranked(shot) if _shippable(c, shot) and not usage.banned(c, shot.scene_id)]
+    return [c for c in _ranked(shot) if _shippable(c, shot) and not usage.banned(c, shot.scene_id, shot)]
 
 
 def _beat_pool(shot: Shot, siblings: Sequence[Shot]) -> list[tuple[Shot, Candidate]]:
@@ -529,12 +751,13 @@ def _avoids_covered(shot: Shot, donor: Shot) -> bool:
     return norm(shot.must_avoid) <= norm(donor.must_avoid)
 
 
-def _borrow(shot: Shot, usage: _Usage, siblings: Sequence[Shot], ctx: Any) -> list[Candidate]:
+def _borrow(shot: Shot, usage: _Usage, siblings: Sequence[Shot], ctx: Any,
+            ahead: Optional["_Ahead"] = None) -> list[Candidate]:
     """A real candidate of another shot in the same beat (see _beat_pool), not a banned segment here and not
     shown in the last minute, copied into shot, best first. Its score carries over when the donor's brief
     covered this shot's must_avoid; otherwise the copy is judged for this shot (one vision call, cheaper than
     a generated still) and must reach the floor."""
-    pool = [(o, c) for o, c in _beat_pool(shot, siblings) if not usage.banned(c, shot.scene_id)
+    pool = [(o, c) for o, c in _beat_pool(shot, siblings) if not usage.banned(c, shot.scene_id, shot)
             and usage.penalty(c, shot.start) < DIVERSITY_GAP + RECENT_PENALTY]  # not shown in the last minute
     pool.sort(key=lambda oc: (oc[1].score or 0.0) - usage.penalty(oc[1], shot.start), reverse=True)
     for donor, best in pool[:BORROW_TRIES]:
@@ -549,23 +772,30 @@ def _borrow(shot: Shot, usage: _Usage, siblings: Sequence[Shot], ctx: Any) -> li
         added = add_candidates(shot, [best.model_copy(deep=True, update=update)])
         if not added:
             continue
-        copy = added[0]
+        got = added[0]
         if rejudge:
-            _prefilter_and_score([(shot, copy)], ctx, workers=1)
-            if not _shippable(copy, shot):
+            seen = ahead.judged.get((shot.id, asset_key(best))) if ahead and not ahead.rehearsal else None
+            if seen is not None:  # the rehearsal asked the judge this question: its answer, not a second call
+                got = seen.model_copy(deep=True, update={"id": got.id})
+                shot.candidates[-1] = got
+            else:
+                _prefilter_and_score([(shot, got)], ctx, workers=1)
+                if ahead and ahead.rehearsal:
+                    ahead.judged[(shot.id, asset_key(best))] = got
+            if not _shippable(got, shot):
                 continue
         ctx.log.info("no own candidate meets the floor, real candidate borrowed from the beat", shot=shot.id,
-                     candidate=copy.id, origin=best.id, score=copy.score, rejudged=rejudge)
-        return [copy]
+                     candidate=got.id, origin=best.id, score=got.score, rejudged=rejudge)
+        return [got]
     return []
 
 
-def _try_ai(shot: Shot, ctx: Any) -> bool:
+def _try_ai(shot: Shot, ctx: Any, ahead: Optional["_Ahead"] = None) -> bool:
     """Generate an AI still (never a segment) unless one was already tried. True when one was added."""
-    if _ai_tried(shot) or needs_readable_text(shot):
+    if _ai_tried(shot) or needs_readable_text(shot) or in_opening(shot):
         return False
     try:
-        if add_ai(shot, ctx) is None:
+        if (ahead.add_ai(shot) if ahead else add_ai(shot, ctx)) is None:
             return False  # no take could be judged: the least bad judged candidate stays the fallback
     except Exception as e:  # noqa: BLE001  generation failure falls back to the least penalised repeat
         ctx.log.warn("AI still for a repeated segment failed", shot=shot.id, error=str(e)[:300])
@@ -574,7 +804,7 @@ def _try_ai(shot: Shot, ctx: Any) -> bool:
     return True
 
 
-def _ensure_usable(shot: Shot, ctx: Any) -> None:
+def _ensure_usable(shot: Shot, ctx: Any, ahead: Optional["_Ahead"] = None) -> None:
     """Never empty: generate an AI still when there is no candidate at all (a failure raises).
 
     Candidates that only fail the floor are handled by _choose, which borrows from the beat first.
@@ -582,7 +812,7 @@ def _ensure_usable(shot: Shot, ctx: Any) -> None:
     if shot.candidates:
         return
     ctx.log.info("no candidate, generating AI image", shot=shot.id)
-    add_ai(shot, ctx)
+    ahead.add_ai(shot) if ahead else add_ai(shot, ctx)
 
 
 def _diverse(pool: list[Candidate], usage: _Usage, shot: Shot, ctx: Any = None) -> Candidate:
@@ -594,7 +824,7 @@ def _diverse(pool: list[Candidate], usage: _Usage, shot: Shot, ctx: Any = None) 
     def net(c: Candidate) -> float:
         return (c.score or 0.0) - usage.penalty(c, shot.start)
 
-    allowed = [c for c in pool if not usage.banned(c, shot.scene_id)]
+    allowed = [c for c in pool if not usage.banned(c, shot.scene_id, shot)]
     if allowed:
         return max(allowed, key=net)
     near = [p.cand for p in usage.neighbours()]
