@@ -55,6 +55,9 @@ roles:
   director:
     - {provider: closerouter, model_env: LLM_DIRECTOR_MODEL, model_match: {family: sonnet, version: "5.5"}}
     - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 1.36, completion: 4.85}}}
+    # Adam's key last: used only when no relay passes the live probe (2026-12-10: CloseRouter out of balance,
+    # openlux answers as another assistant without the system prompt)
+    - {provider: anthropic_direct, model: "claude-sonnet-5-5"}
   # Editor, Grok 4.7: a text only role (revise, rewrite_beat and the AI image prompt safety rewrite), the
   # role that must not refuse or water down a prompt. openlux and Wellflow grok ids are unverified.
   editor:
@@ -88,6 +91,7 @@ roles:
     - {provider: closerouter, model_env: LLM_DIRECTOR_MODEL, model_match: {family: sonnet, version: "5.5"}}
     - {provider: openlux, model: "claude-sonnet-5-5", options: {price_per_mtok: {prompt: 1.36, completion: 4.85},
                                                              extra_body: {reasoning_effort: low}}}
+    - {provider: anthropic_direct, model: "claude-sonnet-5-5"}
   # Auditor (python -m vidbush audit): one vision call per 2 s tile of a finished video. Sonnet 5.5 agreed
   # best with the reference tile rows on probe slices (2026-11-17); Gemini 3.8 Flash and Opus 5.5 were
   # further off, and wellflow_cheap answers images with server_error. Same order as director.

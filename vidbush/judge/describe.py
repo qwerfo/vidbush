@@ -263,6 +263,18 @@ def describe_one(seats, c: Candidate, root: Path) -> Optional[dict[str, Any]]:
         except (OSError, ValueError):
             vis = None
     cached = vis is not None
+    if vis is not None and not all(Path(f.get("path", "")).exists() for f in vis.get("frames") or [{}]):
+        # records store absolute frame paths: a moved cache would leave every card unseeable and the pool empty
+        # without a word; look beside the record first, else draw the frames again from the asset (free)
+        here = [{"t": f.get("t", 0.0), "path": str(root / "frames" / Path(str(f.get("path", ""))).name)}
+                for f in vis.get("frames") or []]
+        if here and all(Path(f["path"]).exists() for f in here):
+            vis["frames"] = here
+        else:
+            got = frames_for(c, key, root)
+            if got:
+                vis["frames"] = [{"t": t, "path": p} for t, p in got]
+        _write_atomic(path, json.dumps(vis, ensure_ascii=False, indent=1))
     if vis is None:
         frames = frames_for(c, key, root)
         if not frames:
@@ -345,6 +357,7 @@ def describe_pool(seats, pool: list[Candidate], settings: Any = None, log: Optio
     out: dict[str, dict[str, Any]] = {}
     lock = threading.Lock()
     stopped: list[str] = []  # the describe step stopped (Adam: never on a provider over 5x the cheapest)
+    errors: list[Exception] = []
 
     def one(c: Candidate) -> None:
         try:
@@ -352,6 +365,7 @@ def describe_pool(seats, pool: list[Candidate], settings: Any = None, log: Optio
         except (CheapSeatDown, CostCapReached) as e:  # stored records still serve; a new asset is not offered
             with lock:
                 stopped.append(str(e)[:200])
+                errors.append(e)
             return
         except Exception as e:  # noqa: BLE001 - one broken asset never sinks the pool; it is simply not offered
             if log:
@@ -382,4 +396,6 @@ def describe_pool(seats, pool: list[Candidate], settings: Any = None, log: Optio
         if stopped:
             log(f"describe stopped (cheap seat down or cost cap): {len(stopped)} assets not described and not offered "
                 f"({stopped[0]})")
+    if errors:  # every stored record was served and every new one written; a thinned pool never ends "done"
+        raise errors[0]
     return out

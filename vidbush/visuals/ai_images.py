@@ -479,7 +479,9 @@ def scene_brief(shot: Shot, ctx: Any) -> dict[str, Any]:
         + ([f"Beat narration (context): {beat}"] if beat else [])
         + ([f"Video title (context for the place): {title}"] if title else [])
         + ([] if stub else [f"Director intent (secondary): {shot.intent}"]
-           + ([f"Must show (secondary): {'; '.join(shown)}"] if shown else [])))
+           + ([f"Must show (secondary): {'; '.join(shown)}"] if shown else []))
+        + ([f"Planned setting (binding: the place, period, season and circumstance the picture is in): "
+            f"{setting_text(shot)}"] if setting_text(shot) else []))
     try:
         raw = ctx.seats.llm_json("editor", "ai_scene_brief", BRIEF_SYSTEM, user, ctx.stage or "judge",
                                  temperature=0.2)
@@ -496,6 +498,22 @@ def scene_brief(shot: Shot, ctx: Any) -> dict[str, Any]:
     brief["moment"] = one_moment(brief["moment"])
     brief["stub"] = stub
     return brief
+
+
+def setting_text(shot: Shot) -> str:
+    """The clause's planned setting (V2 shots carry it as the flag setting:place|period|season, and the brief
+    with the circumstance as ai_prompt): the night 3 snow under the word summer came from a brief that never
+    saw it."""
+    tag = next((f for f in shot.flags if f.startswith("setting:")), "")
+    parts = [x for x in tag[len("setting:"):].split("|") if x and x != "any"] if tag else []
+    return "; ".join(x for x in [shot.ai_prompt or "", ", ".join(parts)] if x)
+
+
+def season_lock(shot: Shot) -> str:
+    """'Season: summer.' from the planned setting, added after the name removal like place and period."""
+    tag = next((f for f in shot.flags if f.startswith("setting:")), "")
+    season = (tag[len("setting:"):].split("|") + ["", "", ""])[2].strip() if tag else ""
+    return f"Season: {season}." if season and season != "any" else ""
 
 
 def _brief_prompt(brief: dict[str, Any], shown: list[str]) -> str:
@@ -542,7 +560,7 @@ def generate_ai_candidate(shot: Shot, ctx: Any, prompt: Optional[str] = None, pr
                                                     narration_by_beat(ctx).get(shot.beat_id, "")) if x))
     text = safe_prompt(text, ctx, keep=list(shot.must_show) + setting_words(shot.ai_prompt or ""),
                        narration=narration, problem=problem, names=brief["people"])
-    lock = _lock(brief)
+    lock = " ".join(x for x in (_lock(brief), season_lock(shot)) if x)
     if lock and lock not in text:
         text = f"{text.rstrip()} {lock}"
     n = next_ai_index(shot, ctx.work)

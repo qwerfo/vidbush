@@ -55,7 +55,8 @@ PICK_RULES = [
     "refused, because a viewer who knows the subject sees the substitution and stops trusting the film. For "
     "every pick of a clause with a real_thing, copy into identity the exact words of the record that show "
     "it is that thing, and name the record field they come from (title, description, page_url, date, "
-    "text_in_frame, ocr_text). Code checks that the words are in that field.",
+    "text_in_frame, ocr_text). Code checks that the record names it (its proper names, not every word of the "
+    "clause's description of it).",
     "The moment matters as much as the name: a picture of the named place or object in another period "
     "(a modern photograph of a place the clause shows in a war, a ruin for a working building) is related, "
     "not the thing at the moment it is said, because the viewer sees the wrong time. Use the record's period, "

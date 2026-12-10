@@ -562,3 +562,43 @@ def test_a_re_sourced_ai_pick_is_checked_against_its_real_neighbours(pool, recs)
     assert "AI stills in a row" in lad._neighbour_problem(e, 2, 0)
     e["picks"][2]["_cand"] = pool[0]
     assert lad._neighbour_problem(e, 2, 0) == ""
+
+
+# ---------------------------------------------------------------- what the picker is offered
+
+
+def test_a_short_exact_title_beats_a_long_caption_in_the_shortlist(pool, recs):
+    long = Candidate(id="long", source=SourceKind.youtube, url="https://x/long", local_path=pool[0].local_path,
+                     title="Alaska travel vlog", description="celebrations parade crowd flags statehood day fun "
+                     "anchorage downtown summer music celebration people street")
+    short = Candidate(id="short", source=SourceKind.wikimedia, url="https://x/short", local_path=pool[0].local_path,
+                      title="Statehood celebration in Anchorage, 1958")
+    other = Candidate(id="other", source=SourceKind.youtube, url="https://x/other", local_path=pool[0].local_path,
+                      title="Crowd", description="statehood celebrations parade crowd flags downtown street people")
+    rows = [{"subject": "statehood celebrations in a downtown street", "words": "At the statehood celebrations in "
+             "Anchorage, people crowded the street", "real_thing": {"name": "Statehood celebration, Anchorage"}}]
+    kept, dropped = E.shortlist([long, other, short], {}, rows, limit=1)
+    assert [c.id for c in kept] == ["short"]
+
+
+def test_the_record_the_picker_reads_starts_with_the_source_title_uncut(pool, recs):
+    recs["real1"]["source_facts"]["title"] = "Dunkirk (2017) official trailer " + "x" * 300
+    e = E.prompt_record(1, pool[0], recs["real1"], {})
+    assert list(e)[:2] == ["n", "title"] and e["title"].startswith("Dunkirk (2017) official trailer")
+    assert e["title"].endswith("...") and "title" not in e["facts"]
+
+
+def test_clauses_left_empty_get_one_second_look_at_the_next_page(pool, recs, monkeypatch):
+    """The picker said nothing fits from the first page; the second call sees what the shortlist left out and
+    the neighbours' unused assets, and its real pick replaces the empty one."""
+    monkeypatch.setattr(E.DS, "describe_pool", lambda seats, cs, *a, **k: {c.id: recs[c.id] for c in cs})
+    monkeypatch.setattr(E.SH, "asset_card", lambda n, rec, d, tag: rec["frames"][0]["path"])
+    sh = shots([3.0, 3.0])
+    first, _ = E.check(picks(1, None), sh, pool[:1], recs, {}, 0)
+    first = E.resolve(first, sh, 0, recs, {}, pool[:1])
+    seats = FakeSeats(vision=[picks(None, 1)])
+    added, att = E.second_look(seats, {"scene": "s01"}, sh, narration(sh), pool[:1], recs, first,
+                               [pool[0], pool[2], pool[1]], None, {}, 0, [])
+    assert [c.id for c in added] == ["real2"]  # the used asset and the AI still are never offered again
+    assert first[0]["_cand"].id == "real1" and first[1]["_cand"].id == "real2" and first[1]["second_look"]
+    assert len(seats.vision_calls) == 1 and att[0]["step"] == "second_look"

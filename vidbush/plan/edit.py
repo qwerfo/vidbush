@@ -28,6 +28,7 @@ PICK_KEYS = frozenset(PP.PICK_OUTPUT["picks"][0]) | {"reason"}
 SEAT, FALLBACK_SEAT, TASK, STAGE = "picker", "vision", "plan_pick", "judge"
 FRAME_POS = {"a": 0.2, "b": 0.5, "c": 0.8}  # keyframe letters of source/keyframes.py, kept for old replays
 NO_AI_KINDS = ("person", "document")  # Adam: anonymous figures in a real event may be an AI illustration
+SECOND_LOOK = True  # clauses left without a pick see the next page and the neighbours' unused assets once
 MAX_ASSETS = 40  # assets per picker call (one image each): a larger pool is shortlisted before description
 # by how many clause words its sourcing text shares, and the rest are logged; a cost and image-count cap
 OPEN_LICENCE = re.compile(r"public domain|\bcc0\b|\bcc[- ]by\b(?!.*\bn[cd]\b)|creative commons|no known copyright",
@@ -278,28 +279,45 @@ def shortlist(pool: list[Candidate], recs: dict[str, dict], rows: list[dict],
     of one call needs, not a judgement of quality); returns (kept, dropped) keeping pool order."""
     if len(pool) <= limit:
         return pool, []
-    want = set()
+    want, proper = set(), set()
     for r in rows:
         want |= set(content_words(r.get("subject", "") + " " + r.get("words", "") + " "
                                   + str((r.get("real_thing") or {}).get("name", ""))))
+        proper |= set(distinguishing(str((r.get("real_thing") or {}).get("name", "") or "")))
+        toks = _TOKEN.findall(r.get("words", ""))  # names spoken in the clause (a sentence's first word is not one)
+        proper |= {w for t in toks[1:] if t[0].isupper() for w in content_words(t)} - KIND_WORDS - _STOP
+    proper.discard("")
 
-    def score(c: Candidate) -> int:
+    def score(c: Candidate) -> tuple[int, int]:
         rec = recs.get(c.id)
         if rec is None:  # before description: what sourcing knows
             f = DS.source_facts(c)
             txt = " ".join(str(f.get(k, "")) for k in ("title", "description", "query", "page_url"))
+            title = str(f.get("title", ""))
         else:
             txt = record_text(rec) + " " + rec.get("visual", {}).get("shows", "")
-        return len(want & set(content_words(txt)))
+            title = record_field(rec, "title")
+        # a short exact title naming the thing beats a long caption sharing many words (fable eyes, cause A)
+        return len(proper & set(content_words(title))), len(want & set(content_words(txt)))
 
     ranked = sorted(pool, key=score, reverse=True)
     keep = {c.id for c in ranked[:limit]}
     return [c for c in pool if c.id in keep], [c for c in pool if c.id not in keep]
 
 
+def cut_words(s: str, n: int) -> str:
+    """At most n characters, cut at a word boundary (a word cut in half reads as another word)."""
+    s = " ".join(str(s or "").split())
+    return s if len(s) <= n else s[:n].rsplit(" ", 1)[0] + " ..."
+
+
 def prompt_record(n: int, c: Candidate, rec: dict, used_before: dict[str, str]) -> dict:
     vis = rec.get("visual", {})
-    e: dict[str, Any] = {"n": n, "media": c.media, "ai": is_ai(c), "open_licence": open_licence(c),
+    sf = rec.get("source_facts", {})
+    # the source's own title first: it names the ship, the year or the event, and it can reverse fitness (a
+    # feature film, a broadcast) where the description of the frames cannot (fable eyes: 39 of 50 assets)
+    e: dict[str, Any] = {"n": n, "title": cut_words(sf.get("title") or c.title, 200), "media": c.media,
+                         "ai": is_ai(c), "open_licence": open_licence(c),
                          "shows": vis.get("shows", ""), "people": vis.get("people", {}),
                          "place": vis.get("place", ""), "period": vis.get("period", ""), "look": vis.get("look", "")}
     if vis.get("text_in_frame"):
@@ -312,9 +330,8 @@ def prompt_record(n: int, c: Candidate, rec: dict, used_before: dict[str, str]) 
         e["clip"] = [round(c.in_point, 2), round(c.out_point, 2)]
         e["frame_times"] = [f["t"] for f in rec.get("frames", [])]
         e["usable"] = vis.get("usable", [])
-    sf = rec.get("source_facts", {})
-    e["facts"] = {k: (v[:160] if isinstance(v, str) else v) for k, v in sf.items()
-                  if k in ("title", "source", "date", "description", "page_url", "licence", "size")}
+    e["facts"] = {k: (cut_words(v, 300) if isinstance(v, str) else v) for k, v in sf.items()
+                  if k in ("source", "date", "description", "page_url", "licence", "size")}
     if asset_key(c) in used_before:
         e["used_earlier_at"] = used_before[asset_key(c)]
     return e
@@ -702,10 +719,61 @@ def pick_call(seats, scene_purpose: str, shots: list[dict], narration: Narration
     return resolve(picks, shots, ai_tail, recs, used_before, pool), attempts, raw
 
 
+def second_look(seats, scene_plan: dict, shots: list[dict], narration: Narration, pool: list[Candidate],
+                recs: dict[str, dict], picks: list[dict], rest: list[Candidate], sheet_dir: Path,
+                used_before: dict[str, str], ai_tail: int, previous: list[dict], log=None, *, settings: Any = None,
+                shown_end: Optional[dict[str, float]] = None) -> tuple[list[Candidate], list[dict]]:
+    """Once, before the ladder: the clauses the picker left without a pick are offered the next page of the
+    pool (the best of what the shortlist left out) and the neighbouring scenes' unused real assets, in one more
+    call. A real pick found there replaces the empty one; an alternate found there fills an empty alternate.
+    Returns (the assets added to the scene's pool, the second call's attempts)."""
+    idx = [i for i, (p, s) in enumerate(zip(picks, shots)) if needs_pick(s["plan"]) and p.get("_cand") is None]
+    if not idx or not rest:
+        return [], []
+    have = {asset_key(c) for c in pool}
+    used = dict(used_before)
+    for p in picks:
+        for c in [p.get("_cand"), p.get("_doc")] + [ep["_cand"] for ep in p.get("element_picks", [])]:
+            if c is not None:
+                used.setdefault(asset_key(c), p["clause"])
+    sub = [shots[i] for i in idx]
+    rows = [clause_row(s, narration) for s in sub]
+    fresh, seen = [], set(have)
+    for c in rest:
+        k = asset_key(c)
+        if k in seen or k in used or is_ai(c):
+            continue
+        seen.add(k)
+        fresh.append(c)
+    page, _ = shortlist(fresh, {}, rows)
+    if not page:
+        return [], []
+    got = DS.describe_pool(seats, page, settings, log)
+    recs.update(got)
+    page = [c for c in page if c.id in got and not DS.blocked(got[c.id]) and seeable(got[c.id])]
+    if not page:
+        return [], []
+    new, attempts, _ = pick_call(seats, scene_plan.get("scene_purpose", ""), sub, narration, page, recs, sheet_dir,
+                                 scene_plan["scene"], used, ai_tail, previous, log, tag="_p2", shown_end=shown_end)
+    for i, p in zip(idx, new):
+        if p.get("_cand") is not None and not is_ai(p["_cand"]):
+            p["second_look"] = True
+            picks[i] = p
+            continue
+        for k in ("_fit", "_kept", "_loose"):
+            if not picks[i].get(k) and p.get(k):
+                picks[i][k] = p[k]
+    if log:
+        log(f"{scene_plan['scene']} second look: {len(idx)} open clauses, {len(page)} more assets, "
+            f"{sum(1 for i in idx if picks[i].get('second_look'))} picked")
+    return page, [dict(a, step="second_look") for a in attempts]
+
+
 def edit_scene(seats, scene_plan: dict, clauses: list[Clause], narration: Narration, old: ShotList,
                sheet_dir: Path, used_before: dict[str, str], ai_tail: int, log=None, *,
                settings: Any = None, extra: Optional[list] = None, previous: Optional[list[dict]] = None,
-               ladder: Optional[Callable] = None, shown_end: Optional[dict[str, float]] = None) -> dict:
+               ladder: Optional[Callable] = None, shown_end: Optional[dict[str, float]] = None,
+               near: Optional[list[tuple[float, float]]] = None) -> dict:
     shots = shots_of(scene_plan["clauses"], clauses)
     lo, hi = clauses[0].start, clauses[-1].end
     pool_all = scene_pool(old, lo, hi, extra)
@@ -719,6 +787,12 @@ def edit_scene(seats, scene_plan: dict, clauses: list[Clause], narration: Narrat
     picks, attempts, raw = pick_call(seats, scene_plan.get("scene_purpose", ""), shots, narration, pool, recs,
                                      sheet_dir, scene_plan["scene"], used_before, ai_tail, previous or [], log,
                                      shown_end=shown_end)
+    if SECOND_LOOK and not (isinstance(raw, dict) and raw.get("_mock")):
+        rest = list(dropped) + [c for a, b in (near or []) for c in scene_pool(old, a, b, extra)]
+        added, more = second_look(seats, scene_plan, shots, narration, pool, recs, picks, rest, sheet_dir,
+                                  used_before, ai_tail, previous or [], log, settings=settings, shown_end=shown_end)
+        pool = pool + added
+        attempts += more
     out = {"scene": scene_plan["scene"], "pool": pool, "picks": picks, "attempts": attempts, "records": recs,
            "pool_all": len(pool_all), "blocked": [c.id for c in blocked], "shortlist_dropped": [c.id for c in dropped],
            "mock": bool(isinstance(raw, dict) and raw.get("_mock")), "shots": shots}
@@ -757,10 +831,12 @@ def edit_all(seats, scene_plans: list[dict], clauses: list[Clause], narration: N
     shown_end: dict[str, float] = {}
     ai_tail = 0
     previous: list[dict] = []
-    for sp in scene_plans:
+    for j, sp in enumerate(scene_plans):
         cl = [c for c in clauses if c.scene == sp["scene"]]
+        near = [(cs[0].start, cs[-1].end) for k in (j - 1, j + 1) if 0 <= k < len(scene_plans)
+                for cs in [[c for c in clauses if c.scene == scene_plans[k]["scene"]]] if cs]
         e = edit_scene(seats, sp, cl, narration, old, sheet_dir, used, ai_tail, log, settings=settings,
-                       extra=extra, previous=previous, ladder=ladder, shown_end=shown_end)
+                       extra=extra, previous=previous, ladder=ladder, shown_end=shown_end, near=near)
         for c, cid in _used_after(e):
             used.setdefault(asset_key(c), cid)
         for p, s in zip(e["picks"], e["shots"]):
