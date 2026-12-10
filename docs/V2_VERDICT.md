@@ -129,3 +129,28 @@ What stands in the way, by screen time damaged (estimated from the viewer rows):
 - The picks ran on older fill code; the refill used a smaller pool than the pick had.
 - 5 alaska assets were never described (CloseRouter down, the cheapest rule refused Wellflow).
 - The production lane shares the reply cache and the Wellflow key; its Sonnet replies through Wellflow may carry the same dropped system prompt. Not checked.
+
+## 8. Picking pass (parallel1, 2026-12-10, branch v2/fix)
+
+Brief: stop V2 throwing away good pictures, never show black. Spend 0.78 USD (anthropic_direct picker and director 0.74, wellflow describer 0.04).
+
+What changed (each with its test in tests/test_picker.py or tests/test_plan_live.py):
+- Identity check passes on the distinguishing proper names of the thing (kind words like port, map, destroyer do not count), a date alone never passes, a named person needs the surname and no clashing given name.
+- A pick removed by the identity check stays available as a fill (ladder rung removed_pick).
+- A quote that belongs to exactly one other card moves the pick to that card.
+- Shortlist: exact proper names in the title rank before word overlap; the record the picker reads leads with the source title.
+- Second look: when the picker leaves clauses open, one more call offers the next page of the pool and the neighbour scenes' unused assets before the ladder.
+- Never black: the last fill steps are the best described loose asset of the whole film, then a designed card in house style. A held setting covers its shot in parts.
+- The pick stage fails, not "done", when a cost cap or a down describer thinned the pools; the clause setting reaches the AI still brief; small stills on a dark fill are held at most 4 s; the repeat rule sees pictures inside layouts; describe records survive a moved cache.
+
+Before and after. The stored v3 picks cannot be replayed on today's code (pools differ, the title field changes every request) and a live re-pick cost 0.12 USD a picker call and took 35 minutes for two scenes, so v4 is the stored v3 pick run through today's post-pick code. The identity, quote and second-look fixes are therefore proven by tests and two live scenes, not by the v4 films.
+
+| screen seconds | alaska v3 | alaska v4 | dunkirk v3 | dunkirk v4 |
+|---|---|---|---|---|
+| black | 8.2 | 0 | 0 | 0 |
+| real pick (incl. holds) | 390.3 | 446.7 | 209.2 | 233.2 |
+| layout drawn | 122.1 | 77.1 | 54.9 | 21.5 |
+| setting picture | 77.0 | 42.0 | 105.0 | 43.3 |
+| loose (film pool) | 0 | 20.2 | 0 | 8.2 |
+| designed card | 0 | 17.5 | 0 | 68.2 |
+| AI still | 42.7 | 42.7 | 53.5 | 57.0 |
