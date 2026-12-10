@@ -6,12 +6,14 @@
 2. the director restates the clause as a layout, kept only when the layout is complete (a number or a date
    over a real picture, two real pictures side by side, a map whose places all resolve);
 3. hold or extend a neighbouring real picture the picker said still fits, up to HOLD_FILL_MAX_S in total;
+3b. the picker's own pick that the identity check removed, plain (its record does not name the thing, so it
+   carries no label; it is still the picture the picker chose by eye);
 4. an AI still where Adam's rulings allow it (never a named real person or a document, never in the opening
    15 s, at most two in a row, at most 4 s each);
 5. the picker's loosely related real picture, plain.
 
 The narration's words are never typed over a picture in place of the missing one (Adam). Every clause
-records which step filled it in pick["filled_by"]: pick, resource, fitting, restate, hold, ai_still, loose,
+records which step filled it in pick["filled_by"]: pick, resource, fitting, restate, hold, removed_pick, ai_still, loose,
 or none (the shot is flagged nothing_fits and the live fill holds a neighbour).
 """
 from __future__ import annotations
@@ -113,6 +115,8 @@ class Ladder:
             self.step_restate(e, scene_plan, narration, used_before)
         for i in open_clauses(e):
             self.step_hold(e, i)
+        for i in open_clauses(e):
+            self.step_alternate(e, i, "_kept", "removed_pick", used_before, ai_tail)
         for i in open_clauses(e):
             self.step_ai(e, i, ai_tail)
         for i in open_clauses(e):

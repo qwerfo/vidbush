@@ -159,22 +159,93 @@ def _norm(s: str) -> str:
     return " ".join(words(s))
 
 
+_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9'\-]*")
+_TITLES = set("mr mrs ms dr sir lord lady president general gen captain capt colonel col lieutenant lt major admiral "
+              "adm sergeant sgt private pvt king queen prince princess saint st governor gov senator sen judge "
+              "father reverend rev commander cdr chief".split())
+
+
+# words that name a kind of thing, not which one: 'Juneau Harbour' is told apart by Juneau, never by Harbour
+KIND_WORDS = set("""port harbour harbor bay river lake sea ocean beach coast island mount mountain peak glacier valley
+creek falls street road avenue square bridge station pier mole quay dock wharf fort castle palace tower church
+cathedral capitol state city town village county district province region north south east west northern southern
+eastern western upper lower old new great little national federal royal united ship destroyer boat steamer liner
+ferry train locomotive plane aircraft airport airfield car truck parade float celebration ceremony festival
+procession march meeting rally map atlas chart photo photograph portrait film footage newspaper headline page
+front document letter treaty act law bill flag building house hall hotel school university hospital museum mine
+camp base airbase barracks harbourside waterfront park monument statue memorial""".split())
+
+
+def distinguishing(name: str) -> list[str]:
+    """The words that tell this real thing from others of its kind: the proper nouns of its name that are not
+    kind words ('Port of Dunkirk' -> dunkirk; 'Juneau Harbour' -> juneau; 'Statehood parade float' ->
+    statehood), else all its capitalised words, else its content words. Digits never count: a date alone
+    identifies nothing."""
+    toks = [t for t in _TOKEN.findall(name or "") if not t[0].isdigit()]
+    caps = [w for t in toks if t[0].isupper() for w in content_words(t) if w not in _STOP and not w.isdigit()]
+    out = [w for w in caps if w not in KIND_WORDS] or caps
+    if not out:
+        words_ = [w for w in content_words(name) if not w.isdigit()]
+        out = [w for w in words_ if w not in KIND_WORDS] or words_
+    return list(dict.fromkeys(out))
+
+
+def _person_named(text: str, name: str) -> Optional[str]:
+    """A named person needs the name: the surname, and no other given name directly before it (one shared
+    surname is not the person). None when the text names this person, else the problem."""
+    toks = [t for t in _TOKEN.findall(name or "") if t[0].isupper() and t.lower() not in _TITLES]
+    if not toks:
+        return "the person has no name to check"
+    sur = toks[-1].lower().split("'")[0]
+    given = {t.lower() for t in toks[:-1]}
+    found = False
+    for m in re.finditer(r"([A-Za-z][A-Za-z.'\-]*)?\s*\b" + re.escape(sur) + r"\b", text or "", re.I):
+        found = True
+        before = (m.group(1) or "").rstrip(".").lower()
+        if (m.group(1) or "")[:1].isupper() and given and before not in given and before not in _TITLES \
+                and len(before) > 1 and before not in _STOP:
+            return f"the record names {m.group(1)} {toks[-1]}, another person"
+    return None if found else f"the record does not name {name}"
+
+
 def identity_supported(rec: dict, real_thing: dict, quote: str, field: str) -> Optional[str]:
-    """None when the quoted words are in the named record field and name the real thing; else the problem."""
-    if field not in IDENTITY_FIELDS:
-        return f"identity_field must be one of {', '.join(IDENTITY_FIELDS)}"
-    q = _norm(quote)
-    if not q or q not in _norm(record_field(rec, field)):
-        return f"the identity words are not in the record's {field}"
-    name = set(content_words(real_thing.get("name", "")))
-    date = set(_WORD.findall(str(real_thing.get("date", ""))))
-    have = set(content_words(quote))
-    if not name and not date:
+    """None when the picture's record supports the distinguishing proper nouns of the real thing the plan asked
+    for, else the problem. The picker's quote must be in the record (any identity field: the field it names is
+    a hint, not a test) and holds most of the distinguishing words; a named person needs the name. A date
+    alone never passes. When the quote does not decide it, the record's own identity text may."""
+    name = str(real_thing.get("name", "") or "")
+    want = distinguishing(name)
+    if not want:
         return "the real thing has no name to check"
-    # every word of the name (one shared surname is not the person), or the full date
-    if not ((name and name <= have) or (date and date <= have)):
-        return f"the identity words do not name {real_thing.get('name', 'the real thing')}"
-    return None
+    q = _norm(quote)
+    whole = _norm(record_text(rec))
+    texts = [quote] if q and q in whole else []
+    texts.append(record_text(rec, ("title", "description", "text_in_frame", "ocr_text")))
+    problem = "the identity words are not in the record" if not texts[:-1] else ""
+    for t in texts:
+        if real_thing.get("kind") == "person":
+            why = _person_named(t, name)
+            if why is None:
+                return None
+            problem = why
+            continue
+        have = set(content_words(t))
+        hit = sum(w in have for w in want)
+        if hit and hit * 2 >= len(want):
+            return None
+        problem = problem or f"the identity words do not name {name or 'the real thing'}"
+    return problem
+
+
+def quote_card(pool: list[Candidate], recs: dict[str, dict], n: Any, quote: str) -> Optional[int]:
+    """The card number whose record holds the picker's quote when the card it numbered does not (the picker
+    writes card 17 for card 22): the one other card holding it, else None."""
+    q = _norm(quote)
+    c = _cand_at(pool, n)
+    if len(q.split()) < 3 or c is None or q in _norm(record_text(recs.get(c.id, {}))):
+        return None
+    hits = [i for i, o in enumerate(pool, 1) if q in _norm(record_text(recs.get(o.id, {})))]
+    return hits[0] if len(hits) == 1 else None
 
 
 def passages_found(rec: dict, passages: list[str]) -> list[bool]:
@@ -300,7 +371,7 @@ def ai_may_fill(s: dict, t0: float) -> bool:
 
 
 def alternate(p: dict, field: str, pool: list[Candidate], recs: dict[str, dict], seconds: float,
-              taken: Any, still_max: float = V.HOLD_MAX_S) -> Optional[tuple[Candidate, Any]]:
+              taken: Any, still_max: float = V.HOLD_MAX_S, stand_in: bool = True) -> Optional[tuple[Candidate, Any]]:
     """The picker's fitting or loose asset for a clause, (candidate, start), when it is real, clean and plays
     long enough; taken(key) refuses an asset by key. Whether showing it repeats a picture too soon is decided
     on the final shot list (live.enforce_repeats and the fill), where every shot's time is known."""
@@ -310,7 +381,7 @@ def alternate(p: dict, field: str, pool: list[Candidate], recs: dict[str, dict],
     vis = recs.get(c.id, {}).get("visual", {})
     # a stand-in is a plain photograph or film: a page reads as the document the line names, a drawing
     # clashes with the archive around it, and a small picture sits tiny on its fill (night 3 viewer check)
-    if vis.get("look") in STAND_IN_REFUSED_LOOKS or "low_resolution" in vis.get("quality", []):
+    if stand_in and (vis.get("look") in STAND_IN_REFUSED_LOOKS or "low_resolution" in vis.get("quality", [])):
         return None
     t, why = time_problem(c, recs.get(c.id, {}), p.get(f"{field}_start"), seconds)
     if why or (c.media != "video" and seconds > still_max + 1e-6):
@@ -348,6 +419,11 @@ def check(raw: Any, shots: list[dict], pool: list[Candidate], recs: dict[str, di
         dur = shot_seconds(s)
         rt = s["plan"].get("real_thing") or {}
         n = p.get("pick")
+        moved = quote_card(pool, recs, n, str(p.get("identity") or "")) if n is not None else None
+        if moved is not None:
+            p["_moved"] = f"pick {n} read as {moved}: the quoted words are in card {moved}'s record"
+            p["pick"] = n = moved
+            p.pop("start", None)  # the time given was read off the other card
         cand = _cand_at(pool, n) if n is not None else None
         if n is not None and cand is None:
             errors.append(f"{cid}: pick {n} is not an asset number.")
@@ -524,6 +600,7 @@ def resolve(picks: list[dict], shots: list[dict], ai_tail: int, recs: dict[str, 
                 drop(p, f"pick {p.get('pick')} removed: the same asset within a minute or a third shot in a row")
             elif not is_ai(cand) and rt.get("name") and identity_supported(
                     rec, rt, str(p.get("identity") or ""), str(p.get("identity_field") or "")):
+                p["kept"], p["kept_start"] = p.get("pick"), p.get("start")  # stays available as a fill
                 drop(p, f"pick {p.get('pick')} removed: the record does not show it is {rt['name']}")
             cand = p.get("_cand")
             if cand is not None:
@@ -567,6 +644,9 @@ def resolve(picks: list[dict], shots: list[dict], ai_tail: int, recs: dict[str, 
         top = V.HOLD_MAX_S if s["plan"]["treatment"] in ("picture", "hold") else V.LAYOUT_HOLD_MAX_S
         p["_fit"] = alternate(p, "fitting", pool or [], recs, shot_seconds(s), lambda k: False, top)
         p["_loose"] = alternate(p, "loose", pool or [], recs, shot_seconds(s), lambda k: False, top)
+        # the picker's own choice the identity check removed: unnamed, it is still the picture it chose
+        p["_kept"] = alternate(p, "kept", pool or [], recs, shot_seconds(s), lambda k: False, top,
+                               stand_in=False) if p.get("kept") is not None else None
     return picks
 
 

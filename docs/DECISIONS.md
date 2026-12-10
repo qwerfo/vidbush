@@ -871,3 +871,14 @@ One line each: the decision and why.
 - The alaska_v3 audit runs on 181 of 331 tiles spread evenly (--limit 160 plus 33 kept from a stopped full run): at 0.0076 USD per OpenLux tile the full audit would have broken the 12 USD cap. dunkirk_v3 is not audited for the same reason.
 - The mid-story loop (alaska_v3 300 to 390 s) stops after pass 2: its remaining faults are the picker's and the pool's, and the one code fix it led to (a still keyed by its URL) turns the repeats into black with these pools, so the renders keep the earlier state.
 - Packaging (QA frame check, thumbnails) is not run on the final renders: its vision pass ran over an hour per film and its output is not part of the verdict. The renders stop at assembly, which writes final.mp4 and runs the sound gate.
+
+## V2: picking (parallel1, 2026-12-10, branch v2/fix)
+
+- The "before" count replays the stored replies through the code at fb31648 (the commit the alaska_v3 pick ran on), because the current code builds different pools (assets keyed by URL since b96d250), so most stored picker requests miss on today's code; the "after" count replays the same way on the fixed code, and a miss is counted, never paid.
+- The identity check passes when the record supports the distinguishing words of the plan's name: its proper nouns minus kind words (port, harbour, destroyer, parade, map...), at least half of them, from the picker's quote or the record's own title, description or visible text. The quote's field is a hint, not a test.
+- A date alone never identifies anything: digits are never distinguishing words (reverses the earlier test that accepted a date for a place).
+- A named person needs the surname, and a different given name right before it refuses the record (Constance Seppala is not Leonhard Seppala); a title (Mrs., Captain) before it does not.
+- When the picker's quote is in exactly one other card's record and not in the card it numbered, code takes that card (three or more quoted words, one match only, the start time cleared).
+- A pick the identity check removes stays on the clause as the alternate `alt:removed_pick` and is the ladder's rung after hold and before an AI still: it is the picture the picker chose by eye, shown plain with no label. It may be a page or a drawing (the stand-in look rule is for stand-ins).
+- The fill's last real rung is the film pool's best described loose asset: it must share a word with the shot's subject or real thing, or name the setting's town; with a period in the setting its record agrees or it is timeless. A long shot is cut into two or three parts, each its own picture.
+- The fill's final rung is a designed card (the date title on the house ground): the setting's year large and its town beneath, else the film's title. Never the narration's words. Black is no longer an outcome of the fill.
