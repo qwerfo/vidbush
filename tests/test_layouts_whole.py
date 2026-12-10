@@ -96,3 +96,32 @@ def test_still_move_is_widened_so_every_face_stays_whole():
     side = 1 / held["zoom0"]
     assert changed and held["x0"] - side / 2 <= face[0] and held["x0"] + side / 2 >= face[2]
     assert keep_faces(kb, []) == (kb, False)
+
+
+def test_panel_with_no_clear_position_is_shown_full_frame_for_the_whole_shot(tmp_path, monkeypatch):
+    """A panel that finds no clear place over its picture is shown full frame, timed and sized like any full
+    layout (not with the panel's trimmed window), and the planner's spec is left as it was."""
+    from vidbush.mg.layouts import placement, stage
+    monkeypatch.setattr(stage, "underlying_frames", lambda *a, **k: [np.zeros((90, 160, 3), np.uint8)] * 4)
+    monkeypatch.setattr(placement, "choose", lambda *a, **k: placement.Placement(None, None, "no clear position", {}))
+    seen = {}
+
+    def fake_full(job, out, alpha=False):
+        seen.update(duration=job.duration, appear=[c.appear for c in job.cues], pres=job.spec.presentation)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"x")
+        return 0.0
+    monkeypatch.setattr(stage, "render_full", fake_full)
+    own = Candidate(id="s_pic", source="wikimedia", local_path=_still(tmp_path / "own.png"))
+    spec = LayoutSpec(kind="table", presentation="panel", elements=[
+        LayoutElement(role="row", text="the sea route", anchor="sea route"),
+        LayoutElement(role="row", text="Alaska", anchor="Alaska")])
+    shot = Shot(id="s", beat_id="b", start=0, end=7, duration=7.0, type="image", intent="x", layout=spec,
+                candidates=[own], selected="s_pic")
+    ctx = _ctx(tmp_path, Narration(audio_path="", duration=10, words=_words(0.2)))  # "sea" at 0.5 s
+    render_shot_layouts(ShotList(project_id="p", duration=7, shots=[shot]), ctx)
+    assert any("shown full screen" in n for n in shot.layout_notes)
+    assert shot.selected == "s_layout_1"  # the full clip is the shot's picture
+    assert seen["duration"] == 7.0  # to the cut, not the panel's window
+    assert min(seen["appear"]) == 0.0 and max(seen["appear"]) > 0.5  # still timed on the narration
+    assert seen["pres"] == "full" and spec.presentation == "panel"  # a render decision: the spec stays

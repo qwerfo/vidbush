@@ -12,7 +12,8 @@ For every shot carrying a LayoutSpec (Shot.layout, written by the planner):
   alpha overlay entering on its first words over the shot's own picture, so no bare ground is ever held;
 - a panel presentation is placed from the shot's own picture (placement.py) and renders to an alpha
   overlay that starts when its first element is spoken (Shot.layout_at) and ends when its content stops
-  being relevant (last element plus PANEL_HOLD_S), not at the cut. With no clear position it is dropped.
+  being relevant (last element plus PANEL_HOLD_S), not at the cut. With no clear position it is shown as a
+  full layout instead (timed and sized as one, to the cut).
 Every decision goes into Shot.layout_notes. Clips are cached by a hash of everything that changes pixels.
 """
 from __future__ import annotations
@@ -310,7 +311,10 @@ def render_shot_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
                 continue
             plan, why = _plan_panel(shot, job, pres, previous, ctx)
             if plan is None:  # no room over the picture: the graphic carries the words full screen, never dropped
-                spec.presentation = "full"
+                # a fresh job from a full copy: the panel trimmed the old one to its window; the planner's spec stays
+                spec = spec.model_copy(update={"presentation": "full"})
+                job = make_job(spec, words, shot.start, shot.duration, pool, frame, house, r.width, r.height, r.fps,
+                               extra)
                 shot.layout_notes.append(f"panel had no room ({why[:120]}); shown full screen")
                 pres = "full"
                 shot.type = ShotType.motion_graphic
