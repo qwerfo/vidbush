@@ -13,7 +13,7 @@ from test_render_helpers import make_clip, make_still
 from vidbush.judge import director_loop as dl
 from vidbush.judge import judge as J
 from vidbush.models import MotionKind, MotionSpec, Narration, ShotType, SourceKind, Word
-from vidbush.render.segment import MAX_STILL_UPSCALE, _prepare_still
+from vidbush.render.segment import _prepare_still, framed_scale
 
 
 def ai_cand(shot_id: str, n: int, image: int) -> Any:
@@ -265,18 +265,21 @@ def test_small_public_domain_archival_still_is_accepted_stock_is_not():
     assert "too small" in J.local_reject(pd.model_copy(update={"licence": "CC BY-SA 4.0"}))
 
 
-def test_small_still_renders_whole_on_a_blurred_fill_never_over_1_5x(tmp_path, settings):
-    # 700 x 460 at 1.5x is 1050 px wide, over half the frame: whole on a blurred fill (a narrower still is
-    # framed on the house ground instead, see test_narrow_still_is_framed_never_on_blurred_bars)
+def test_small_still_renders_whole_in_its_frame_at_a_readable_size(tmp_path, settings):
+    # a still too small to cover the frame sits whole in its designed frame on the house ground, fitted to 0.8
+    # of the visible height (enlarged up to 2.5x), never tiny on a blurred fill
     p = make_still(tmp_path / "small.png", size=(700, 460))
     kb = {"zoom0": 1.0, "zoom1": 1.0, "x0": 0.5, "y0": 0.5, "x1": 0.5, "y1": 0.5}
     img = _prepare_still(p, None, kb, settings, tmp_path / "cache", 1080).astype(int)
     assert img.shape[:2] == (1080, 1920)
-    fw, fh = int(700 * MAX_STILL_UPSCALE), int(460 * MAX_STILL_UPSCALE)  # 1050 x 690, centred
-    x0, y0 = (1920 - fw) // 2, (1080 - fh) // 2
-    inside, outside = img[y0 + 10:y0 + fh - 10, x0 + 10:x0 + fw - 10], img[y0:y0 + fh, 20:x0 - 20]
-    assert np.abs(np.diff(inside, axis=1)).mean() > 2 * np.abs(np.diff(outside, axis=1)).mean(), "sharp centre"
-    assert outside.mean() < inside.mean(), "darkened fill"
+    s = framed_scale(700, 460, 1920, 1080)
+    fw, fh = int(700 * s), int(460 * s)  # 1314 x 864, centred
+    assert fw > 700 * 1.5
+    from PIL import Image
+
+    from vidbush.render.segment import framed_image, to_8bit_rgb
+    ref = np.asarray(framed_image(to_8bit_rgb(Image.open(p)), 1920, 1080, 1080)).astype(int)
+    assert np.abs(img - ref).mean() < 1, "framed on the house ground, not on a blurred fill"
     big = _prepare_still(make_still(tmp_path / "big.png", size=(1600, 1000)), None, kb, settings,
                          tmp_path / "cache", 1080).astype(int)
     assert np.abs(np.diff(big[100:900, 20:300], axis=1)).mean() > 2, "a large still still covers the frame"

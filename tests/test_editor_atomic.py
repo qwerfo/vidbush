@@ -90,7 +90,7 @@ def test_apply_ops_marks_forced_stages_pending(settings, work):
     assert res.force == ["motion", "assembly", "packaging"]
     stages = load_project(settings, PID).stages
     assert stages["motion"].status == stages["assembly"].status == StageStatus.pending
-    assert stages["mix"].status == StageStatus.done
+    assert stages["mix"].status == StageStatus.pending  # the mix reads the shot list motion changes
     assert read_json(work / "edit_plan.json")["job_id"] == 41
 
 
