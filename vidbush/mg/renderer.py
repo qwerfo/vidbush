@@ -30,7 +30,7 @@ from ..util import ToolError, run, stable_hash, write_json
 
 OVERLAY_SHOT_TYPES = {ShotType.footage_overlay, ShotType.image_overlay, ShotType.ai_image, ShotType.ai_video}
 REMOTION_DIR = "renderer"
-MG_RENDER_VERSION = "mg-8"  # mg-8: a failed or invalid spec renders nothing, never a text overlay of its title
+MG_RENDER_VERSION = "mg-9"  # mg-9: a lower third or callout box never shows without its full text
 # Bare full-frame text cards (title card, text card, callout) are not rendered (V2 layouts): run 1's beige text
 # cards restating the caption were the most noticed fault. A shot planned as one shows its best real picture.
 BARE_TEXT_KINDS = {MotionKind.title_card, MotionKind.text_overlay, MotionKind.callout}

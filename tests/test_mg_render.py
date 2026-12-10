@@ -193,3 +193,20 @@ def test_remotion_title_card_when_installed(settings, tmp_path: Path) -> None:
     from vidbush.mg.renderer import render_remotion
     out = render_remotion(small(specs()["title_card"]), tmp_path / "rm.mp4", False, settings)
     assert probe_frames(out)[:3] == (30, W, H)
+
+
+@pytest.mark.parametrize("make", [lambda: b.lower_third_spec("Theodore Roosevelt", "26th President"),
+                                  lambda: b.callout_spec("The French lost 22,000 workers", "Yellow fever")])
+def test_panel_box_never_shows_without_its_full_text(make) -> None:
+    """Every visible pixel of a lower third or callout box, entering and leaving, is the fully open box with
+    its full text: the text is never faded or missing while any of the box is on screen."""
+    spec = small(make(), 3.0)
+    comp = build_comp(spec, True)
+    n = round(spec.duration * spec.fps)
+    full = comp.render(n // 2)
+    x0 = int(comp.x0 + (0 if comp.right else comp.bar)) + 1  # past the accent bar's anti-aliased edge
+    box = (slice(int(comp.y0), int(comp.y0) + comp.ph), slice(x0, x0 + comp.pw - 2))
+    for i in range(n):
+        f = comp.render(i)
+        seen = f[box][..., 3] > 0
+        assert np.array_equal(f[box][seen], full[box][seen]), f"frame {i}: box visible with partial text"

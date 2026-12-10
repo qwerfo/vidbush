@@ -301,7 +301,7 @@ class NumberCard(CompBase):
 # ---------------------------------------------------------------- panel overlays (lower third, callout)
 
 class PanelOverlay(CompBase):
-    """Accent bar plus a panel that wipes open, with text items fading in; reverses on exit."""
+    """Accent bar plus a panel that wipes open with its text already in it; reverses on exit."""
 
     own_exit = True
     axis = "x"  # wipe direction
@@ -319,18 +319,17 @@ class PanelOverlay(CompBase):
         self.x0, self.y0 = self.anchor(self.pw + self.bar, self.ph, position, inset)
         self.panel = round_rect(self.pw, self.ph, self.px(4), self.pal.rgb("panel"), 0.93)
 
-    def _layer(self, e_in: float, e_out: float) -> np.ndarray:
-        s = self.px(30)
-        layer = np.zeros((self.ph + 2 * s, self.pw + 2 * s, 4), np.uint8)
-        blit(layer, self.panel, s, s)
-        for k, (spr, x, y) in enumerate(self.items):
-            # text reveals with the wipe itself, so the box is never on screen empty (V2 layouts rule)
-            o = ez.ease_out_cubic(ez.progress(e_in, 0.1 + 0.06 * k, 0.45 + 0.06 * k))
-            o *= 1 - ez.progress(e_out, 0, 0.45)
-            dx = self.px(26) * (1 - o) * (1 if self.right else -1) if self.axis == "x" else 0
-            dy = self.px(18) * (1 - o) if self.axis == "y" else 0
-            blit(layer, spr, s + self.pad[0] + x + dx, s + self.pad[1] + y + dy, o)
-        return with_shadow(layer, radius=self.px(18), offset=self.px(6), opacity=0.35)
+    def _layer(self) -> np.ndarray:
+        """Panel with its text at full opacity, built once: the text is part of the box, so the wipe that
+        reveals and hides the box reveals and hides the text with it, and the box never shows empty."""
+        if getattr(self, "_full_layer", None) is None:
+            s = self.px(30)
+            layer = np.zeros((self.ph + 2 * s, self.pw + 2 * s, 4), np.uint8)
+            blit(layer, self.panel, s, s)
+            for spr, x, y in self.items:
+                blit(layer, spr, s + self.pad[0] + x, s + self.pad[1] + y)
+            self._full_layer = with_shadow(layer, radius=self.px(18), offset=self.px(6), opacity=0.35)
+        return self._full_layer.copy()
 
     def draw(self, frame: np.ndarray, t: float) -> None:
         e_in, e_out = ez.envelope(t, self.dur, 1.0, 0.7)
@@ -338,7 +337,7 @@ class PanelOverlay(CompBase):
         wipe *= 1 - ez.ease_in_out_cubic(ez.progress(e_out, 0.25, 0.95))
         bar = ez.ease_out_cubic(ez.progress(e_in, 0.0, 0.35)) * (1 - ez.ease_in_cubic(ez.progress(e_out, 0.7, 1.0)))
         s = self.px(30)
-        layer = self._layer(e_in, e_out)
+        layer = self._layer()
         px_x = self.x0 + (0 if self.right else self.bar)
         if self.axis == "x":
             keep = int(s + self.pw * wipe)
@@ -373,7 +372,7 @@ class LowerThird(PanelOverlay):
 
 
 class Callout(PanelOverlay):
-    """Key phrase box with an accent bar; unfolds from the top, lines fade up in turn."""
+    """Key phrase box with an accent bar; unfolds from the top, revealing its lines as it opens."""
 
     axis = "y"
 
