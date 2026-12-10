@@ -25,6 +25,7 @@ from typing import Any, Optional
 
 from pydantic import ValidationError
 
+from .. import prompt_set
 from ..mg import builders as b
 from ..models import (Brand, ChartPayload, MapLabel, MapMarker, MapPayload, MapRoute, MotionKind, MotionSpec,
                       Research, Scene, Script, StyleProfile, VisualIdea)
@@ -99,6 +100,79 @@ DIRECTOR_RULES = [
     "No em dashes. Concise strings. Use payload keys exactly as in motion_spec_schema.",
 ]
 
+# Prompt set fable1 (vidbush/prompt_set.py). Same reply shape. What changed and why: the seat is told it
+# never sees the chosen picture, so a name or date label is given only where the queries ask for that named
+# thing; on-screen text is a number, date, label or source and never the narration in other words; a graphic
+# gets 3 s or is not planned; one picture serves at most two shots in a row; queries carry the situation.
+DIRECTOR_RULES_FABLE1 = [
+    "What your ideas are used for: researchers search stock libraries and archives with your queries, a "
+    "judge model compares the pictures found with intent, must_show and must_avoid and picks one per shot, "
+    "and code draws maps, charts and cards from your payloads. You never see the pictures, so any text you "
+    "put on screen must be true whichever picture is chosen.",
+    "For every beat give exactly 1 footage idea, 1 still idea and at most 1 motion idea.",
+    "footage and still ideas: intent (what is on screen, no purpose clauses), must_show, must_avoid, 2 to 4 "
+    "search queries and anchor. Queries go most specific first and carry the period, season and setting the "
+    "narration gives, because a picture fits by its situation, not by a shared noun. Example (invented): a "
+    "summer harbour does not illustrate a winter storm. Example (invented): a modern motorway does not "
+    "illustrate a road journey of the 1930s. The last query is broad enough that a real picture of that "
+    "situation surely exists. anchor is the exact narration words the picture illustrates, because the picture is "
+    "placed on those words; the two ideas of one beat anchor different words.",
+    "Optional overlay: a MotionSpec of an overlay kind, with anchor set to the exact narration words it "
+    "belongs to: it appears the moment the narrator says them.",
+    "Text on screen is only one of these: a number with its unit, a date, a short place or role label, a "
+    "unit conversion, a source. Never a sentence, and never the narration's point in its own or in other "
+    "words, because the viewer is already hearing it. Code deletes a callout or text overlay that copies two "
+    "or more narration words in a row, so a figure the narrator speaks is not typed again in those words: "
+    "show it as a number_card, or add what is not spoken (the figure in another unit, the date, the source). "
+    "With nothing of that kind to add, give no overlay: the shot stays plain footage.",
+    "A lower third or label that names a person or place is true only when the chosen picture shows that "
+    "person or place. So give one only when must_show holds that same name and the queries ask for that "
+    "named thing itself; when must_show is an object, a crowd or a general scene, give none. A date label "
+    "follows the same test: only on a picture asked for from that date and place.",
+    "A map or chart rides as an overlay over the footage or still (it is drawn as an inset panel): that is "
+    "the default, because the picture keeps the viewer in the scene while the graphic orients them. A full "
+    "screen card is the exception, for the moment the graphic itself is what the beat is about, at most one "
+    "per full_screen_card_spacing_s seconds, the opening included, because a run of cards reads as a "
+    "slideshow and loses the viewer. A graphic is shown whole for at least 3 seconds or not at all: plan a "
+    "map, chart or card only on a beat of 3 s or more (end minus start) and anchor it in the first half of "
+    "the beat.",
+    "Stay on a subject while the narration develops it, and ask for a new view of it each time (other "
+    "framing, other queries): the viewer follows one thing, but one picture serves at most two shots in a "
+    "row and is not shown again within a minute. Read previous_ideas and visual_anchors_so_far and continue "
+    "the subjects the story is still on.",
+    "Vary framing between consecutive shots (wide, medium, close detail) and say it in the intent: two shots "
+    "in a row with the same framing read as a jump cut, while a change of framing on the same subject reads "
+    "as continuity. A person is framed head and shoulders or wider, never so close that the frame cuts the "
+    "face.",
+    "intent and must_show state the counts and relationships the narration gives: who pulls, rides, carries "
+    "or holds what, and how many. Example (invented): 'a team of oxen pulling a loaded wagon with the driver "
+    "walking beside it', not 'a driver and an ox'. Example (invented): 'two divers carrying a third between "
+    "them', not 'three divers'. Put the defining relationship into must_show as one item and keep it in "
+    "frame at every framing, because a picture without it tells a different story.",
+    "The first 60 seconds are the strongest stretch of the film: prefer footage with real activity (people "
+    "working, machines, water, traffic), because movement holds attention while the hook is made, and ask "
+    "there for things that surely exist as real footage, since no AI picture is used in the first 15 "
+    "seconds. opening_safe true only for footage with real activity, people or movement.",
+    "Plan a map wherever the narration describes a journey or a distance between named places (from X to Y, "
+    "as far as X then on to Y, N miles from X to Y), with the endpoints as from_place and to_place and the "
+    "mode as via, because the viewer follows geography on a map (a route with no line data still shows both "
+    "endpoints); a beat that only names one place gets no map. The code writes the map title from what is "
+    "drawn.",
+    "A map names places: markers by place, routes by from_place, to_place and via, never a coordinate for a "
+    "marker or a route. The code looks up every place, draws a route only along real rail, road or river "
+    "lines (sea and air as a dashed arc, line tries rail then road), checks distances and drops anything it "
+    "cannot find, so name real towns, countries, states or provinces, never a description. Example "
+    "(invented): 'the westernmost point' is not a place name. Example (invented): 'a village near the border' "
+    "is not one either. center and zoom are the rough middle of the area and how close the map is: code uses "
+    "them to choose between towns that share a name and reframes the map when the places do not fit.",
+    "Use a chart only when two or more comparable numbers appear in the beat or its facts, and only with "
+    "numbers from the facts with a source_note: a single number is a number card or a callout, not a chart.",
+    "next_beat is the narration that follows this chunk: plan the last beat's visuals so the cut into it is "
+    "natural (same subject, or a matching place or movement).",
+    "No maps, lower thirds or number cards on subscribe or call to action beats.",
+    "No em dashes. Concise strings. Use payload keys exactly as in motion_spec_schema.",
+]
+
 
 @dataclass
 class DirectorContext:
@@ -147,6 +221,50 @@ MOTION_SCHEMA: dict[str, Any] = {
     "overlay_kinds": ["map", "bar_chart", "line_chart", "lower_third", "callout", "text_overlay"],
     "_overlay_note": "a map or chart overlay is drawn as an inset panel over the footage or still",
 }
+
+# fable1: placeholders in place of one filled subject (every value was the same canal). The map keeps center
+# and zoom, as placeholders with their purpose stated: verify_map picks between towns of one name by that
+# view (in_own_view), so a map without it draws the best known homonym wherever it lies.
+MOTION_SCHEMA_FABLE1: dict[str, Any] = {
+    "spec": MOTION_SCHEMA["spec"],
+    "kinds": {
+        "map": {"center": ["<latitude of the middle of the area, a number>", "<longitude, a number>"],
+                "zoom": "<a number: 1 the world, 4 a country, 6 a region; +1 doubles the scale>",
+                "markers": [{"place": "<real town or city>", "label": "<its name or a short label>"}],
+                "routes": [{"from_place": "<town>", "to_place": "<town>",
+                            "via": "road|rail|river|sea|trail|air|line", "label": "<route name, or empty>"}],
+                "shaded_regions": ["<country, state or province>"],
+                "_note": "markers and routes by place name only, the code adds their coordinates; center and "
+                         "zoom tell towns of the same name apart; a distance label is checked against the "
+                         "drawn line"},
+        "bar_chart": {"title": "<what is compared>", "labels": ["<item>", "<item>"],
+                      "series": [{"name": "<unit>", "values": [0, 0]}], "units": "<unit>",
+                      "_note": "values are numbers, only ones that appear in the facts"},
+        "line_chart": {"title": "<what changes>", "labels": ["<year>", "<year>", "<year>"],
+                       "series": [{"values": [0, 0, 0]}]},
+        "number_card": {"number": "<the figure in digits>", "label": "<what it counts>",
+                        "sublabel": "<period or source, or empty>",
+                        "_note": "label required: a bare number says nothing"},
+        "title_card": {"title": "<chapter title>", "subtitle": ""},
+        "lower_third": {"title": "<the name of the person or place the picture is asked to show>",
+                        "subtitle": "<a person's role, or empty>"},
+        "callout": {"title": "<2 to 6 words: a number with its unit, a date, a place or role label, a unit "
+                             "conversion or a source; never a sentence>",
+                    "subtitle": ""},
+        "text_overlay": {"title": "<a year or a date>", "subtitle": "", "position": "upper_left",
+                         "_note": "like callout"},
+    },
+    "motion_kinds": MOTION_SCHEMA["motion_kinds"],
+    "overlay_kinds": MOTION_SCHEMA["overlay_kinds"],
+    "_overlay_note": MOTION_SCHEMA["_overlay_note"],
+}
+
+OUTPUT_EXAMPLE_FABLE1 = {"ideas": [{
+    "beat_id": "b001", "family": "footage|still|motion", "intent": "...", "must_show": ["<what must be in frame>"],
+    "must_avoid": [], "queries": [], "anchor": "<exact narration words>",
+    "overlay": "null, or a spec of an overlay kind as in motion_spec_schema.spec",
+    "motion": "null for footage and still; for motion a spec of a motion kind",
+    "priority": 1.0, "opening_safe": True}]}
 
 
 # ---------------------------------------------------------------- chunks
@@ -370,14 +488,17 @@ def director_prompt(script: Script, spans: dict[str, tuple[float, float]], resea
         "title": script.title, "format": script.format.value, "channel_notes": brand.niche_notes,
         "script_summary": ctx.summary, "previous_ideas": ctx.previous, "visual_anchors_so_far": ctx.anchors,
         "beats": beats, "next_beat": ctx.next_beat, "facts": facts[:40], "anchors": anchors[:12],
-        "full_screen_card_spacing_s": profile.pacing.card_spacing_s, "motion_spec_schema": MOTION_SCHEMA,
-        "rules": DIRECTOR_RULES,
+        "full_screen_card_spacing_s": profile.pacing.card_spacing_s,
+        "motion_spec_schema": prompt_set.choose(MOTION_SCHEMA, fable1=MOTION_SCHEMA_FABLE1),
+        "rules": prompt_set.choose(DIRECTOR_RULES, fable1=DIRECTOR_RULES_FABLE1),
         "output": {"ideas": [{"beat_id": "b001", "family": "footage|still|motion", "intent": "...",
                               "must_show": ["Colon"], "must_avoid": [], "queries": [], "anchor": "reached Colon",
                               "overlay": {"kind": "lower_third", "payload": {"title": "Colon", "subtitle": ""},
                                           "anchor": "reached Colon"},
                               "motion": None, "priority": 1.0, "opening_safe": True}]},
     }
+    if prompt_set.active() == "fable1":
+        brief["output"] = OUTPUT_EXAMPLE_FABLE1
     return json.dumps(brief, ensure_ascii=False)
 
 

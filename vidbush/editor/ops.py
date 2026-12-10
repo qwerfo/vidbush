@@ -29,6 +29,7 @@ from typing import Any, Callable, Optional
 
 from pydantic import ValidationError
 
+from .. import prompt_set
 from ..config import Settings
 from ..models import (STAGES, CaptionStyle, Candidate, EditOp, EditOpName, EditResult, MotionKind, MotionSpec,
                       Narration, Project, Script, Shot, ShotList, ShotType, SourceKind, StyleTokens, TextPayload,
@@ -697,6 +698,27 @@ REWRITE_SYSTEM = ("You rewrite one beat of documentary voiceover. Follow the ins
                   "em dashes. Reply with strict JSON only: {\"text\": \"<new beat text>\"}.")
 
 
+# fable1 prompt set (docs/FABLE_PROMPTS.md): the language of the beat, a length target, same reply shape.
+REWRITE_SYSTEM_FABLE1 = (
+    "You rewrite one beat of a documentary voiceover for the editor of the film. The narrator speaks your text "
+    "in place of the old beat and the pictures over it are retimed to its length, so stay close to the old "
+    "length unless the instruction asks for shorter or longer. You get the instruction, the beat before, the "
+    "beat to rewrite with its word count, and the beat after. The neighbours are there so your text flows from "
+    "one into the other; do not rewrite them or repeat what they say. Follow the instruction. Keep every fact, "
+    "name, date and number the instruction does not ask you to remove, and say each number with its unit. Write "
+    "in the language of the beat, as plain speech in one to three sentences, with no lists and no em dash or "
+    "double hyphen. Reply with strict JSON only: {\"text\": \"<new beat text>\"}.")
+
+
+def rewrite_user(instruction: str, prev: str, text: str, nxt: str) -> str:
+    """User text for the rewrite seat; the fable1 set adds the word count the length rule needs."""
+    if prompt_set.active() == "fable1":
+        return (f"Instruction: {instruction}\nPrevious beat: {prev or '(none)'}\n"
+                f"Beat to rewrite ({len(text.split())} words): {text}\nNext beat: {nxt or '(none)'}")
+    return (f"Instruction: {instruction}\nPrevious beat: {prev}\nBeat to rewrite: {text}\n"
+            f"Next beat: {nxt}\nReturn concise JSON.")
+
+
 def rewrite_text(sess: EditSession, beat_id: str, instruction: str) -> str:
     """New beat text from the editor seat (task rewrite_beat), else the heuristic."""
     script = sess.script()
@@ -704,9 +726,9 @@ def rewrite_text(sess: EditSession, beat_id: str, instruction: str) -> str:
     i = next(k for k, b in enumerate(beats) if b.id == beat_id)
     prev = beats[i - 1].text if i else ""
     nxt = beats[i + 1].text if i + 1 < len(beats) else ""
-    user = (f"Instruction: {instruction}\nPrevious beat: {prev}\nBeat to rewrite: {beats[i].text}\n"
-            f"Next beat: {nxt}\nReturn concise JSON.")
-    res = sess.ctx().seats.llm_json("editor", "rewrite_beat", REWRITE_SYSTEM, user, stage="edit")
+    res = sess.ctx().seats.llm_json("editor", "rewrite_beat",
+                                    prompt_set.choose(REWRITE_SYSTEM, fable1=REWRITE_SYSTEM_FABLE1),
+                                    rewrite_user(instruction, prev, beats[i].text, nxt), stage="edit")
     if isinstance(res, dict) and isinstance(res.get("text"), str) and 2 <= len(res["text"].split()) <= 120:
         return no_em_dash(" ".join(res["text"].split()))
     return heuristic_rewrite(beats[i].text, instruction)

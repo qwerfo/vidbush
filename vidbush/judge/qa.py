@@ -27,8 +27,10 @@ from typing import Any, Optional
 from ..models import (DESIGNED_SOURCES, GENERATED_SOURCES, SHOT_TYPES, STATIC_CARD_KINDS, FallbackNote, MotionKind, MotionSpec, Narration, QAReport, QAShot,
                       Script, Shot, ShotList, ShotType, SourceKind, Word)
 from ..shots import ideas as I
+from .. import prompt_set
 from ..util import ToolError, media_duration, read_json, run, write_json
-from .judge import JUDGE_MOCK_FLAG, JUDGE_WORKERS, REJECT_RULES, narration_by_beat, parse_verdict, seat_workers
+from .judge import (FIT_RULE_FABLE1, JUDGE_MOCK_FLAG, JUDGE_WORKERS, REJECT_RULES, narration_by_beat,
+                    parse_verdict, seat_workers)
 
 QA_FLAGS = ("mock", "nc_nd", "standard_youtube_licence", "anachronism", "low_res", "no_match_accepted",
             "held_frame", "missing_media", "segment_repeat", "needs_motion_graphic", "below_floor", "borrowed_from_beat",
@@ -370,6 +372,71 @@ QA_SYSTEM = (
     'reason"}, "score": 0-100, "reason": "one line", "rejects": []}'
 )
 
+# ---- fable1 prompt set (docs/FABLE_PROMPTS.md): same reply keys, chosen with prompt_set at call time.
+# frozen_frame is not offered: frozen footage cannot be told from still frames (a held still looks the same).
+QA_REJECTS_FABLE1 = tuple(r for r in QA_REJECTS if r != "frozen_frame")
+QA_SYSTEM_FABLE1 = (
+    "You are the last check on a finished documentary before it is published. For one shot you get frames taken "
+    "from the rendered film and what the viewer hears while they show. Every check you fail sends the shot back "
+    "to be replaced or repaired, and your reasons are what the repair step and a human reviewer read. So fail "
+    "what a viewer watching at normal speed would notice, and pass what they would not.\n"
+    "\n"
+    "What you get\n"
+    "- Narration during this shot: the words heard while these frames are on screen, and the shot length. The "
+    "picture is judged against these words.\n"
+    "- Just before, just after: the neighbouring words, only so you can recognise a picture that belongs to "
+    "another line.\n"
+    "- Video topic: the title of the film, a clue to the place and period it is about.\n"
+    "- Picture: the kind of picture the edit used.\n"
+    "- Director intent: what the planner imagined, secondary to the words.\n"
+    "- On-screen text the edit adds: every label, title, number or panel text drawn over the picture, with the "
+    "time it appears and the words spoken while it shows.\n"
+    "- Must avoid: things the director ruled out.\n"
+    "- Frames from inside the shot. The black bars and the single caption line in the bottom band belong to the "
+    "format of the film: ignore them.\n"
+    "\n"
+    "First write seen: what the frames literally show (who or what, how many, doing what, where, the light and "
+    "period, any text). Then answer each check true when the shot passes it and false when it fails.\n"
+    "matches_words: the picture shows what the narration during this shot says. " + FIT_RULE_FABLE1 + " A plain "
+    "illustration of the line passes. Fails: a picture that belongs to the line before or after; a setting, "
+    "period, season or time of day against the words; someone or something else doing the action the words "
+    "describe; a count the words give that is visibly wrong; a generic picture where the words name a specific "
+    "person, object or event; a picture linked to the line by one shared word only; anything on the must avoid "
+    "list.\n"
+    "Example: the words say the first electric trams ran in the city in 1901. An archive street scene with an "
+    "early tram passes. A modern low-floor tram fails: it shares the tram and the period is against the words.\n"
+    "Example: the words say the surgeon operated by candlelight in a field tent. A painting of a tent hospital "
+    "at night passes. A bright modern operating theatre fails.\n"
+    "text_true: the text the edit adds is of an allowed kind and true. Allowed on-screen text is a number with "
+    "its unit, the name of a person, place or thing the picture really shows, a date, a short label, or a marked "
+    "passage in a document. Fails: a run of the narration typed on screen, whole or cut off, word for word or "
+    "lightly reworded (the caption line already carries the narration); a number without what it counts; a "
+    "label naming something the picture does not show; a box or arrow around nothing it names; a map of a place "
+    "not spoken during the shot; labels that overlap or cannot be read. True when the edit adds no text.\n"
+    "clean: nothing of the source or of another channel shows through: no burned in subtitles, captions or "
+    "chapter titles, no watermark, logo, subscribe button, intro or title card, no browser or app screen, no "
+    "presenter or interviewee speaking to camera, no scene from a feature film, TV drama or video game, no "
+    "black frame.\n"
+    "one_image: one continuous picture, not a split panel, collage or grid, unless the words compare several "
+    "places or things side by side. A panel the edit lays over the picture (map, chart, table, document) is "
+    "the normal way to show such a thing and is not a split.\n"
+    "no_fake_face: no AI generated face presented as a named real person.\n"
+    "quality: no face or head of a main person is cut by the frame edge or the bars; the main subject is inside "
+    "the frame; the picture is not soft, blurred or low resolution; a generated picture has no obvious artifact "
+    "(extra limbs, floating objects, garbled shapes); a map, chart, table or panel is whole and readable, not "
+    "empty or half drawn in the middle frame.\n"
+    "\n"
+    "Then score 0 to 100 how well the shot serves the viewer at this moment, on the scale the picture selection "
+    "uses: 85 and up shows the very thing the words name, 70 to 84 fits the situation, 40 to 69 is loose or "
+    "flawed, under 40 misleads the viewer or is broken. Only a score under 40 fails a shot by itself; the checks "
+    "carry everything else. rejects names what failed clean when one of these labels fits it: "
+    + ", ".join(QA_REJECTS_FABLE1) + "; it is [] when clean passes or no label fits.\n"
+    "Reply with one JSON object and nothing else: "
+    '{"seen": "what the frames show", "checks": {"matches_words": true, "text_true": true, "clean": true, '
+    '"one_image": true, "no_fake_face": true, "quality": true}, "fails": {"<check that is false>": "short '
+    'reason"}, "score": 0-100, "reason": "one line", "rejects": []}'
+)
+
 
 NEIGHBOUR_S = 6.0  # narration this long before and after the shot, so a picture of the next line is recognised
 
@@ -540,7 +607,8 @@ def judge_rendered(shotlist: ShotList, frames: dict[str, list[str]], ctx: Any,
         heard = window_words(words, shot.start, shot.end)
         prompt = qa_prompt(shot, heard, beats.get(shot.beat_id, ""), words, topic)
         try:  # the middle frame is looked at closely, the others confirm
-            raw = ctx.seats.vision_json("vision", "qa", QA_SYSTEM, prompt, imgs, ctx.stage or "packaging",
+            raw = ctx.seats.vision_json("vision", "qa", prompt_set.choose(QA_SYSTEM, fable1=QA_SYSTEM_FABLE1),
+                                        prompt, imgs, ctx.stage or "packaging",
                                         intent=shot.intent, details=["high"] + ["low"] * (len(imgs) - 1))
         except Exception as e:  # noqa: BLE001  QA never fails the stage
             ctx.log.warn("qa scoring failed", shot=shot.id, error=str(e)[:300])

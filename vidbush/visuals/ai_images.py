@@ -15,6 +15,7 @@ from typing import Any, Optional
 
 from PIL import Image
 
+from .. import prompt_set
 from ..models import Candidate, Shot, SourceKind
 from ..util import no_em_dash
 
@@ -36,6 +37,46 @@ def house_style(ratio: Optional[float] = DEFAULT_LETTERBOX) -> str:
 
 
 HOUSE_STYLE = house_style()
+
+# ---- fable1 prompt set (docs/FABLE_PROMPTS.md). The style is added after the safety rewrite, so it
+# reaches the image model word for word; it names no object (the old "vehicles and architecture" drew them
+# into empty land) and states the frame for all four edges, the wording that passed on retries.
+_STYLE_FABLE1 = ("{look}, available light, realistic detail, everything in the picture true to its period, 35mm "
+                 "lens. One single continuous photograph of one moment, one unbroken picture from edge to edge. "
+                 "{frame} People appear only as anonymous figures, never as the likeness of a named real person.")
+_BAND_FABLE1 = ("Composed for a wide cinematic {ratio}:1 frame that shows only the middle of the picture height: "
+                "every head and the main subject from top to bottom sit inside the middle half of the picture "
+                "height, with open space above the highest point. Every figure is wholly inside the picture with "
+                "clear margin at the left and right edges; a crowd is seen from far enough back that every figure "
+                "in it is whole. A tall subject is complete, with open space above its top.")
+_FULL_FABLE1 = ("Wide 16:9 composition: every head and the main subject from top to bottom are inside the picture "
+                "with open space above the highest point. Every figure is wholly inside the picture with clear "
+                "margin at the left and right edges; a crowd is seen from far enough back that every figure in it "
+                "is whole. A tall subject is complete, with open space above its top.")
+_PEOPLE_FABLE1 = "Every person is small in the picture, far off or seen from behind."
+
+
+def _look(era: str) -> str:
+    """The photographic look of the period, the rule of shots.assembler.ai_prompt (which never reached the
+    image model): black and white before 1935, period colour before 1975. An era given only as a century
+    ("early 19th century") counts when it is the 19th or earlier."""
+    m = re.search(r"\b(?:1[5-9]|20)\d\d", era or "")
+    year = int(m.group(0)) if m else 0
+    c = re.search(r"\b(\d{1,2})(?:st|nd|rd|th)[- ]century", era or "", re.I)
+    if not year and c and int(c.group(1)) <= 19:
+        year = max(1, (int(c.group(1)) - 1) * 100)
+    if year and year < 1935:
+        return "Black and white documentary photograph"
+    if year and year < 1975:
+        return "Documentary photograph in the muted colour of period film stock"
+    return "Documentary photograph"
+
+
+def house_style_fable1(ratio: Optional[float] = DEFAULT_LETTERBOX, era: str = "") -> str:
+    return _STYLE_FABLE1.format(look=_look(era),
+                                frame=_BAND_FABLE1.format(ratio=f"{ratio:g}") if ratio else _FULL_FABLE1)
+
+
 BASE_NEGATIVE = ["text", "captions", "watermark", "logos", "letters", "signature", "newspaper headlines",
                  "news chyrons or TV station branding", "the likeness of a named real person", "split panels",
                  "collage", "diptych", "grid", "multiple frames", "border"]
@@ -100,6 +141,34 @@ SAFE_SYSTEM = ("You rewrite prompts for a photographic image model used in docum
                "and never describe the wrong picture. Return JSON "
                '{"prompt": "<one paragraph, under 90 words>", "removed": ["<every person name, brand, company, '
                'channel or station name and readable text you removed, as written in the prompt>"]}.')
+# fable1: only the scene goes through the rewrite (style, framing and the place and period lines are added by
+# code afterwards), so the editor has nothing fixed to re-word and the length limit fits the input.
+SAFE_SYSTEM_FABLE1 = (
+    "You make one scene description safe for a photographic image model. The scene is a generated still in a "
+    "documentary film. Your text is sent to the image model word for word, in front of style and framing "
+    "sentences that code adds, and the model draws every word it reads. So write only what the picture shows, "
+    "in plain whole sentences: no labels, no instructions, no style or camera words.\n"
+    "What you get:\n"
+    "- Prompt: the scene as planned.\n"
+    "- Must keep: things that have to stay visible. Work them into the sentences.\n"
+    "- Narration: what the viewer hears during the still. It keeps the subject true; take no names or wording "
+    "from it.\n"
+    "- Problem (retries only): what a checker saw wrong in the last picture. Write the scene so the picture comes "
+    "out right by saying what is there (for a cut head: the whole figure with space around it). Do not "
+    "describe the wrong picture, the model would draw it again.\n"
+    "- Must keep these words, Remove what the last rewrite still named (second ask only): your last answer lost "
+    "or kept these, so fix exactly that.\n"
+    "Change only this:\n"
+    "1. A named real person becomes an anonymous person of the same role, age and dress, because the model "
+    "would invent a face for the name.\n"
+    "2. A brand, company, channel or station name becomes the plain thing it is on.\n"
+    "3. Anything to be read (a headline, sign, caption, label, written number, chart, screen, lettered map) becomes the "
+    "plain object or is left out, because the model garbles lettering.\n"
+    "Keep everything else: every subject with its count, every action and who does what to what (who pulls, "
+    "rides, carries or holds what), the place and its name, the period, season, light and mood. When nothing "
+    "needs changing, return the scene as it is, and add nothing of your own.\n"
+    'Return JSON {"prompt": "<the scene, one paragraph>", "removed": ["<each person name, brand, company, '
+    'channel or station name and each piece of readable text you took out, as written in the Prompt>"]}.')
 # Text artifacts as noun phrases, never single words: 'a letter home', 'document the war' or 'a record label' are
 # scenes, while 'a newspaper headline' or 'a map of the trail' are text an image model would invent.
 TEXT_SUBJECT_RE = re.compile(
@@ -316,8 +385,9 @@ def safe_prompt(text: str, ctx: Any, keep: Optional[list[str]] = None, narration
         ask = "\n".join([user] + ([f"Must keep these words the last rewrite lost: {', '.join(lost)}"] if lost else [])
                         + ([f"Remove what the last rewrite still named: {', '.join(leaked)}"] if leaked else []))
         try:
-            raw = ctx.seats.llm_json("editor", "ai_prompt_safety", SAFE_SYSTEM, ask, ctx.stage or "judge",
-                                     temperature=0.2)
+            raw = ctx.seats.llm_json("editor", "ai_prompt_safety",
+                                     prompt_set.choose(SAFE_SYSTEM, fable1=SAFE_SYSTEM_FABLE1), ask,
+                                     ctx.stage or "judge", temperature=0.2)
         except Exception as e:  # noqa: BLE001 - the original prompt still goes out without names
             ctx.log.warn("ai prompt rewrite failed", error=str(e)[:200])
             break
@@ -436,6 +506,79 @@ BRIEF_SYSTEM = (
     '"place": "<name, terrain, vegetation, buildings>", "era": "<year or decade, and season>", '
     '"people": ["<named real persons the picture would show>"], "moment": "<one sentence>"}.')
 BRIEF_TEXT_KEYS = ("agent", "action", "object", "place", "era", "moment")
+# fable1: same reply keys plus an optional not_a_still. The film plan's place, period and season arrive as
+# facts (the old prompt had the editor decide them again from the title), and code writes the period back.
+BRIEF_SYSTEM_FABLE1 = (
+    "You write the brief for one generated still in a documentary film. The still stands in where no real "
+    "picture was found. Code turns your brief into the prompt of a photographic image model, which draws "
+    "exactly what the words say and nothing they only imply, and a checker then compares the picture with the "
+    "narration. The stills of one film must agree with each other, so a fact you are given is kept, never "
+    "decided again.\n"
+    "What you get:\n"
+    "- Narration during this shot: the words heard while the still is on screen. The still shows what these "
+    "words are about.\n"
+    "- Narration around it: the neighbouring sentences, to understand the shot. What they mention belongs to "
+    "other shots.\n"
+    "- Film title: the subject of the film. It is the place of this shot only when this shot's narration is "
+    "set there.\n"
+    "- Planned picture: what the film plan wants in this shot.\n"
+    "- Setting from the film plan: the place, period and season fixed for this shot. These are facts: copy the "
+    "period into era and build place on the plan's place.\n"
+    "- Must show: things that have to be visible.\n"
+    "- Problem with the last picture (retries only): what a checker saw wrong. Change what it names and keep "
+    "the rest.\n"
+    "How to decide:\n"
+    "1. moment: one sentence on what a camera sees at one instant: who or what, doing what, where. Only visible "
+    "things: an idea, a cause, a comparison or a statistic cannot be photographed, so choose the visible thing "
+    "the narration points at. One instant, not a sequence. Open with the subject itself.\n"
+    "2. Counts: give a number only when it can be counted in a picture (one to about five). For more, give a "
+    "scale (a few, a dozen or so, a crowd). A statistic in the narration is not a head count.\n"
+    "3. place: what surrounds the subject in this shot, which may be a room, a table top or the inside of a "
+    "vehicle, with a few words on what is there (ground, plants, buildings, weather, and the season when the "
+    "plan or the narration gives one). Write only what is present; a thing you call absent gets drawn. Leave "
+    "place empty for a close-up whose surroundings are out of view.\n"
+    "4. era: the plan's period when there is one. Otherwise a year or decade only when the narration states or "
+    "clearly implies it, \"present day\" when it speaks of now, and empty when you cannot tell.\n"
+    "5. Nothing to read: the film's renderer adds dates, names and labels, and an image model garbles lettering. "
+    "Ask for no text, caption, number or screen content.\n"
+    "6. No generated document: a generated map, chart, page, letter, poster, newspaper or screen would be a "
+    "fake. When one of these is the subject, brief the real scene it is about (the people, place or event) and "
+    "say so in not_a_still.\n"
+    "7. Named real people: the model must not draw their face. Brief the place, the object, the event, or a "
+    "figure in that role seen from behind or far off, and list the name in people. people holds names of real "
+    "individuals only; a role or a nationality is not a name.\n"
+    "Example (a film about a canal), narration \"Twenty thousand workers died digging it\", setting from the "
+    "film plan \"period 1880s\": "
+    '{"agent": "a crowd of labourers", "action": "digging with picks and shovels", "object": "a deep earth '
+    'cutting", "place": "a jungle cutting, red mud, heavy rain", "era": "1880s", "people": [], "moment": '
+    '"A crowd of labourers with picks and shovels digs at the bottom of a deep muddy cutting in heavy rain."}\n'
+    "Example (a film about a chess champion), narration \"Vera Menchik studied the board for forty minutes\", "
+    'planned picture "her scoresheet": {"agent": "one woman", "action": "leaning over", "object": "a chessboard", '
+    '"place": "a tournament hall, rows of tables", "era": "", "people": ["Vera Menchik"], "moment": "A woman '
+    'seen from behind leans over a chessboard in a quiet tournament hall.", "not_a_still": "a scoresheet is a '
+    'document"}\n'
+    'Return JSON {"agent": "<who or what acts>", "action": "...", "object": "...", "place": "...", '
+    '"era": "...", "people": ["<name>"], "moment": "<one sentence>", "not_a_still": "<only when rule 6 '
+    'applied: which document was asked for>"}.')
+_UNKNOWN = {"", "unspecified", "unknown", "none", "n/a", "not specified", "undated"}
+# "..., no trees or buildings" goes; "no man's land" is a place and stays
+_ABSENT = re.compile(r",?\s*\b(?:with |and )?(?:no(?![- ]man)|without)\b[^,.;:]*", re.I)
+_DOCUMENT = re.compile(r"\b(?:maps?|atlas|charts?|graphs?|diagrams?|posters?|documents?|newspapers?|headlines?|"
+                       r"folders?|leaflets?|certificates?|title cards?)\b", re.I)
+_ERA_LABEL = re.compile(r",\s*((?:1[5-9]|20)\d0s)\.")  # the era label shots.assembler.ai_prompt writes
+_REBRIEF = re.compile(r"\b(?:subject|setting|unfixable)\s*:", re.I)  # ai_checks answers about the brief's choice
+
+
+def plan_setting(shot: Shot) -> dict[str, str]:
+    """What the film plan already fixed for this shot: place, period and season from the clause planner's
+    setting flag, with its picture text (plan/emit.py), else the era label of the classic planner's prompt."""
+    tag = next((f for f in shot.flags if f.startswith("setting:")), "")
+    if tag:
+        place, period, season = (tag[len("setting:"):].split("|") + ["", "", ""])[:3]
+        return {"place": place, "period": period, "season": "" if season == "any" else season,
+                "picture": shot.ai_prompt or ""}
+    m = _ERA_LABEL.search(shot.ai_prompt or "")
+    return {"period": m.group(1)} if m else {}
 
 
 def _scalar(v: Any) -> Optional[str]:
@@ -461,28 +604,48 @@ def _valid_brief(raw: Any) -> Optional[dict[str, Any]]:
     names = [p.get("name") if isinstance(p, dict) else p for p in people]
     out: dict[str, Any] = {k: no_em_dash(" ".join(v.split())) for k, v in vals.items()}
     out["people"] = [n.strip() for n in names if isinstance(n, str) and n.strip()]
+    doc = raw.get("not_a_still")  # optional (the fable1 prompt): the subject asked for was a document
+    if isinstance(doc, str) and doc.strip():
+        out["not_a_still"] = no_em_dash(" ".join(doc.split()))
     return out
 
 
-def scene_brief(shot: Shot, ctx: Any) -> dict[str, Any]:
+def scene_brief(shot: Shot, ctx: Any, problem: str = "") -> dict[str, Any]:
     """agent, action, object, place, era, people, moment and stub for the shot, from one editor call grounded
     in the narration spoken during the shot. A stub intent never reaches the prompt: its moment comes from the
-    narration. An unusable answer falls back to must_show, the de-stubbed intent or the narration."""
+    narration. An unusable answer falls back to must_show, the de-stubbed intent or the narration.
+    Under the fable1 prompt set the film plan's setting goes in as fact and its period and season are written
+    back by code; problem (a retry whose last picture had the wrong subject or setting) goes in as well."""
     from ..judge.judge import narration_by_beat
     window = shot_window_text(shot, ctx)
     beat = narration_by_beat(ctx).get(shot.beat_id, "")
     title = _title(ctx)
     stub = is_stub(shot, title)
     shown = _shown(shot, stub, title)
-    user = "\n".join(
-        [f"Narration during this shot (primary): {window or beat or '(none)'}"]
-        + ([f"Beat narration (context): {beat}"] if beat else [])
-        + ([f"Video title (context for the place): {title}"] if title else [])
-        + ([] if stub else [f"Director intent (secondary): {shot.intent}"]
-           + ([f"Must show (secondary): {'; '.join(shown)}"] if shown else [])))
+    fable = prompt_set.active() == "fable1"
+    plan = plan_setting(shot) if fable else {}
+    if fable:
+        planned = "" if stub else (plan.get("picture") or shot.intent)
+        facts = "; ".join(f"{k} {plan[k]}" for k in ("place", "period", "season") if plan.get(k))
+        user = "\n".join(
+            [f"Narration during this shot: {window or beat or '(none)'}"]
+            + ([f"Narration around it: {beat}"] if beat else [])
+            + ([f"Film title: {title}"] if title else [])
+            + ([f"Planned picture: {planned}"] if planned else [])
+            + ([f"Setting from the film plan: {facts}"] if facts else [])
+            + ([f"Must show: {'; '.join(shown)}"] if shown else [])
+            + ([f"Problem with the last picture: {problem}"] if problem else []))
+    else:
+        user = "\n".join(
+            [f"Narration during this shot (primary): {window or beat or '(none)'}"]
+            + ([f"Beat narration (context): {beat}"] if beat else [])
+            + ([f"Video title (context for the place): {title}"] if title else [])
+            + ([] if stub else [f"Director intent (secondary): {shot.intent}"]
+               + ([f"Must show (secondary): {'; '.join(shown)}"] if shown else [])))
     try:
-        raw = ctx.seats.llm_json("editor", "ai_scene_brief", BRIEF_SYSTEM, user, ctx.stage or "judge",
-                                 temperature=0.2)
+        raw = ctx.seats.llm_json("editor", "ai_scene_brief",
+                                 prompt_set.choose(BRIEF_SYSTEM, fable1=BRIEF_SYSTEM_FABLE1), user,
+                                 ctx.stage or "judge", temperature=0.2)
     except Exception as e:  # noqa: BLE001  the fallback brief still gives a picture
         ctx.log.warn("ai scene brief failed", shot=shot.id, error=str(e)[:200])
         raw = None
@@ -493,8 +656,17 @@ def scene_brief(shot: Shot, ctx: Any) -> dict[str, Any]:
         brief = {"agent": shown[0] if shown else "", "action": "", "object": ", ".join(shown[1:]),
                  "place": "", "era": "", "people": [],
                  "moment": no_em_dash(window or beat or intent if stub else intent)}
+        if plan.get("place"):
+            brief["place"] = plan["place"]
     brief["moment"] = one_moment(brief["moment"])
     brief["stub"] = stub
+    if fable:
+        # the plan's period and season are facts, not the editor's choice; an absent thing named in the place
+        # gets drawn, and "unspecified" is no period
+        brief["place"] = _ABSENT.sub("", brief["place"]).strip(" ,;")
+        brief["era"] = plan.get("period") or ("" if brief["era"].strip().lower() in _UNKNOWN else brief["era"])
+        if plan.get("season"):
+            brief["season"] = plan["season"]
     return brief
 
 
@@ -510,8 +682,53 @@ def _brief_prompt(brief: dict[str, Any], shown: list[str]) -> str:
 def _lock(brief: dict[str, Any]) -> str:
     """'Place: ... Period: ...' from the brief. It is added after safe_prompt, because a heuristic name guess
     (when the editor gives no answer) deletes capitalised words and would take the place names with it."""
-    return " ".join(f"{label}: {brief[k].strip().rstrip('.')}." for label, k in (("Place", "place"), ("Period", "era"))
-                    if brief.get(k, "").strip())
+    labels = (("Place", "place"), ("Period", "era"))
+    skip: set[str] = set()
+    if prompt_set.active() == "fable1":  # the plan's season is locked too, and "unspecified" is not a period
+        labels, skip = (("Place", "place"), ("Season", "season"), ("Period", "era")), _UNKNOWN
+    return " ".join(f"{label}: {brief[k].strip().rstrip('.')}." for label, k in labels
+                    if brief.get(k, "").strip() and brief[k].strip().lower() not in skip)
+
+
+def _kept_brief(shot: Shot, problem: str) -> Optional[dict[str, Any]]:
+    """fable1: the brief of the shot's last still serves its retry, so a take rejected for a cut head keeps
+    its subject, place and period (asked again, the editor gave a new place or decade). A problem with the
+    subject or the setting is the brief's own fault and asks a new one, and so does a judge's free reason."""
+    if "ai_check:" not in problem or _REBRIEF.search(problem):
+        return None
+    return next((dict(c.brief) for c in reversed(shot.candidates)
+                 if c.source == SourceKind.ai_image and c.brief.get("moment")), None)
+
+
+def _prompt_fable1(shot: Shot, ctx: Any, prompt: Optional[str], problem: str) -> tuple[str, dict[str, Any]]:
+    """(image prompt, brief) of the fable1 prompt set: only the scene goes through the safety rewrite; the
+    house style with the period look, the people sentence and the place, season and period lines are fixed
+    text added after it."""
+    from ..judge.judge import narration_by_beat
+    brief = _kept_brief(shot, problem) or scene_brief(shot, ctx, problem)
+    wanted = _shown(shot, brief["stub"], _title(ctx))
+    # a generated map, poster or page is a fake (ruling B): it is never asked of the image model
+    shown = [m for m in wanted if not _DOCUMENT.search(m)]
+    if len(shown) < len(wanted) or brief.get("not_a_still"):
+        ctx.log.info("ai still asked for a document, the real scene is drawn instead", shot=shot.id,
+                     dropped=[m for m in wanted if m not in shown], why=brief.get("not_a_still", ""))
+    scene = prompt
+    if not scene:
+        scene = _brief_prompt(brief, [])
+        extra = [one_moment(m) for m in shown if not _contains(scene, m)]
+        if extra:  # a plain sentence: the "Clearly showing:" label came back as words of the picture prompt
+            scene += f" The picture also shows {', '.join(extra)}."
+    scene = re.sub(r"(\.\s*){2,}", ". ", _NEGATION.sub(".", scene)).strip(" .") + "."
+    narration = " ".join(dict.fromkeys(x for x in (shot_window_text(shot, ctx),
+                                                    narration_by_beat(ctx).get(shot.beat_id, "")) if x))
+    scene = safe_prompt(" ".join(scene.split()), ctx, keep=shown, narration=narration, problem=problem,
+                        names=brief["people"])
+    parts = [scene.rstrip(), house_style_fable1(letterbox_ratio(ctx), brief.get("era", ""))]
+    if brief["people"]:
+        parts.append(_PEOPLE_FABLE1)
+        if "real_person_photo_wanted" not in shot.flags:
+            shot.flags.append("real_person_photo_wanted")
+    return no_em_dash(" ".join(p for p in parts + [_lock(brief)] if p)), brief
 
 
 def generate_ai_candidate(shot: Shot, ctx: Any, prompt: Optional[str] = None, problem: str = "") -> Candidate:
@@ -524,27 +741,30 @@ def generate_ai_candidate(shot: Shot, ctx: Any, prompt: Optional[str] = None, pr
     turns the sled into a negative. People the brief names never reach the image model; the shot is flagged
     so a real photo of them can be preferred."""
     from ..judge.judge import narration_by_beat
-    brief = scene_brief(shot, ctx)
-    shown = _shown(shot, brief["stub"], _title(ctx))
-    # An operator's explicit prompt is kept whole (it carries their prompt delta); without one, the brief writes
-    # the prompt. shot.ai_prompt is not used: the shot planner writes it from the intent, which is where stub
-    # prompts came from.
-    base = prompt if prompt else _brief_prompt(brief, shown)
-    text = build_prompt(shot, f"{base.strip().rstrip('.')}. {house_style(letterbox_ratio(ctx))}")
-    if problem:
-        text = build_prompt(shot, f"{text} Must clearly show: {', '.join(shown) or brief['moment']}.")
-    if brief["people"]:
-        # the named person's context, never their likeness: run 2 drew a named spectator's face in close-up
-        text = f"{text} Every person is small in the frame or seen from behind; no face fills the frame."
-        if "real_person_photo_wanted" not in shot.flags:
-            shot.flags.append("real_person_photo_wanted")
-    narration = " ".join(dict.fromkeys(x for x in (shot_window_text(shot, ctx),
-                                                    narration_by_beat(ctx).get(shot.beat_id, "")) if x))
-    text = safe_prompt(text, ctx, keep=list(shot.must_show) + setting_words(shot.ai_prompt or ""),
-                       narration=narration, problem=problem, names=brief["people"])
-    lock = _lock(brief)
-    if lock and lock not in text:
-        text = f"{text.rstrip()} {lock}"
+    if prompt_set.active() == "fable1":
+        text, brief = _prompt_fable1(shot, ctx, prompt, problem)
+    else:
+        brief = scene_brief(shot, ctx)
+        shown = _shown(shot, brief["stub"], _title(ctx))
+        # An operator's explicit prompt is kept whole (it carries their prompt delta); without one, the brief
+        # writes the prompt. shot.ai_prompt is not used: the shot planner writes it from the intent, which is
+        # where stub prompts came from.
+        base = prompt if prompt else _brief_prompt(brief, shown)
+        text = build_prompt(shot, f"{base.strip().rstrip('.')}. {house_style(letterbox_ratio(ctx))}")
+        if problem:
+            text = build_prompt(shot, f"{text} Must clearly show: {', '.join(shown) or brief['moment']}.")
+        if brief["people"]:
+            # the named person's context, never their likeness: run 2 drew a named spectator's face in close-up
+            text = f"{text} Every person is small in the frame or seen from behind; no face fills the frame."
+            if "real_person_photo_wanted" not in shot.flags:
+                shot.flags.append("real_person_photo_wanted")
+        narration = " ".join(dict.fromkeys(x for x in (shot_window_text(shot, ctx),
+                                                        narration_by_beat(ctx).get(shot.beat_id, "")) if x))
+        text = safe_prompt(text, ctx, keep=list(shot.must_show) + setting_words(shot.ai_prompt or ""),
+                           narration=narration, problem=problem, names=brief["people"])
+        lock = _lock(brief)
+        if lock and lock not in text:
+            text = f"{text.rstrip()} {lock}"
     n = next_ai_index(shot, ctx.work)
     out = ctx.work / "ai" / f"{shot.id}_{n}.png"
     path, is_mock = _call_image(ctx, text, negative_prompt(shot, prompt), out, "image" if n == 1 else "image retry")

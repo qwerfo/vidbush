@@ -25,6 +25,7 @@ from typing import Any, Optional
 import cv2
 import numpy as np
 
+from .. import prompt_set
 from ..models import MapPayload, MotionSpec
 from . import common, mapref
 from .elevate import generate as elevate_generate
@@ -47,6 +48,34 @@ PAINT_SYSTEM = (
 # Phrased as a repaint of the given image: models keep the outlines of an image they edit far better than of
 # one they take as loose inspiration (run 3 probe: regional views were redrawn when asked for "a map of").
 PROMPT_VERSION = "p5"  # in variant file names: a changed prompt never reuses paintings of the old one
+# ---- fable1 prompt set (docs/FABLE_PROMPTS.md): a neutral role, what the words are used for, and two
+# labelled examples of a touch from different subjects (the old unlabelled list came from one film).
+PAINT_SYSTEM_FABLE1 = (
+    "You art-direct one painted map for a documentary film. The outlines of the map come from the film's own "
+    "map renderer. An image model repaints that exact map, seen flat from directly above, and your words tell "
+    "it what the land and the water look like. The renderer then draws every label, marker and name on top, so "
+    "the painting itself carries no lettering.\n"
+    "You get the narration spoken while the map is on screen, the places the map marks, and the centre "
+    "(latitude, longitude) and zoom of the view.\n"
+    "Write:\n"
+    "- land: one sentence on what covers this land seen from above (relief, forest, grass, ice, sand, "
+    "farmland), true to this region and to the season the narration implies.\n"
+    "- water: one sentence on the sea, lakes and rivers of this view.\n"
+    "- touches: none, one or two small things the narration itself mentions, each a tiny symbol at the scale "
+    "of the whole map, with where it sits. Leave the list empty when the narration mentions nothing that fits. "
+    "Example (a film about a spice trade): \"a small sailing ship off the southern cape\". Example (a film "
+    "about a desert railway): \"a thin line of camels crossing the dunes\".\n"
+    "- light: a short phrase.\n"
+    "Use common nouns only, with no name of a place or person and no number: code deletes them, because a name "
+    "invites the painter to letter it.\n"
+    "Reply with strict JSON only: "
+    '{"land": "one sentence", "water": "one sentence", "touches": ["short phrase"], "light": "short phrase"}'
+)
+
+
+def _version() -> str:
+    """PROMPT_VERSION of the active prompt set, so paintings of one set are never reused by the other."""
+    return prompt_set.choose(PROMPT_VERSION, fable1=PROMPT_VERSION + "f1")
 LEAD = ("Repaint this exact map image. It is a map seen from directly above: the tan shapes are land, the blue "
         "shapes are sea, lakes and rivers. Trace every outline exactly where it is in the image, same framing and "
         "scale; do not move, add or remove any coast, island, bay, lake or river. Strictly top-down and flat like "
@@ -102,7 +131,8 @@ def map_prompt(p: MapPayload, window: str, ctx: Any, style: str = "") -> tuple[s
     names += re.findall(r"\b[A-Z][a-z]+(?:[- ][A-Z][a-z]+)*\b", window)
     raw = None
     try:
-        raw = ctx.seats.llm_json("director", "art_map_prompt", PAINT_SYSTEM,
+        raw = ctx.seats.llm_json("director", "art_map_prompt",
+                                 prompt_set.choose(PAINT_SYSTEM, fable1=PAINT_SYSTEM_FABLE1),
                                  f"Narration: {window or '(none)'}\n{view_text(p)}", ctx.stage or "visuals",
                                  temperature=0.7)
     except Exception as e:  # noqa: BLE001  a failed art director falls back to a neutral description
@@ -134,13 +164,24 @@ APPEAL_SYSTEM = (
     "numbers or labels painted in) and lines (border lines, grid lines or a frame painted in). Reply with strict "
     'JSON only: {"maps": [{"appeal": n, "fit": n, "text": false, "lines": false}]}'
 )
+APPEAL_SYSTEM_FABLE1 = (
+    "You choose between painted versions of one map for a documentary film. The paintings attached, in order, "
+    "all show the same view. The best one becomes the map's background and the film's renderer draws the labels "
+    "and markers on top, so a painting with its own lettering or lines cannot be used. You get the narration "
+    "spoken over the map. For each painting give: appeal from 0 to 100 (it reads at a glance as land and water, "
+    "with pleasing light and colour; use the whole scale, and give paintings that differ different scores), fit "
+    "from 0 to 100 (the land and water look like what the narration describes), text (true when any letters, "
+    "numbers or labels are painted in) and lines (true when border lines, grid lines or a frame are painted in). "
+    'Reply with strict JSON only: {"maps": [{"appeal": n, "fit": n, "text": false, "lines": false}]}'
+)
 
 
 def _appeal(paths: list[str], window: str, ctx: Any) -> list[dict[str, Any]]:
     if not paths:
         return []
     try:
-        raw = ctx.seats.vision_json("judge", "art_map_appeal", APPEAL_SYSTEM, f"Narration: {window or '(none)'}",
+        raw = ctx.seats.vision_json("judge", "art_map_appeal",
+                                    prompt_set.choose(APPEAL_SYSTEM, fable1=APPEAL_SYSTEM_FABLE1), f"Narration: {window or '(none)'}",
                                     paths, ctx.stage or "visuals", details=["low"] * len(paths))
     except Exception as e:  # noqa: BLE001
         ctx.log.warn("art map appeal failed", error=str(e)[:200])
@@ -195,7 +236,7 @@ def paint_map(p: MapPayload, window: str, ctx: Any, out_dir: Path, tag: str, var
     ref = mapref.reference(p)
     ref_path = out_dir / f"map_{key}_ref.png"
     cv2.imwrite(str(ref_path), cv2.cvtColor(ref, cv2.COLOR_RGB2BGR))
-    cache = out_dir / f"map_{key}_{tag}_prompt_{PROMPT_VERSION}.json"
+    cache = out_dir / f"map_{key}_{tag}_prompt_{_version()}.json"
     if cache.exists():  # a resumed stage reuses the art director's prompt, so the paintings on disk still match
         prompt, from_llm = json.loads(cache.read_text(encoding="utf-8"))
     else:
@@ -210,7 +251,7 @@ def paint_map(p: MapPayload, window: str, ctx: Any, out_dir: Path, tag: str, var
     models = [art.map_model] * (n - 1) + [fb or art.map_model] if n > 1 else [art.map_model]
     passed: list[dict[str, Any]] = []
     for i, model in enumerate(models):
-        name = f"map_{key}_{PROMPT_VERSION}_{'v' if model == art.map_model else 'fb'}{i}.png"
+        name = f"map_{key}_{_version()}_{'v' if model == art.map_model else 'fb'}{i}.png"
         row = _variant(spec, p, prompt, ref, model, out_dir / name, _seed(key + tag, i), ctx)
         report["variants"].append(row)
         if row.get("ok"):

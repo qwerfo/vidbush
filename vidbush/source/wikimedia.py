@@ -384,9 +384,10 @@ class WikimediaAdapter(BaseAdapter):
             return found[:n]
         # no entity, or one found only through a fragment of the name ("Dunkirk" for "East Mole Dunkirk"):
         # the text search for the whole query leads and the fragment's media follow
-        budget.left = 2  # the text search: the first archive query, the second only when it is empty
+        forms = base.archive_queries(query, self.keyword_words)  # two at most; three under prompt set fable1
+        budget.left = max(2, len(forms))  # the text search: the first archive query, the next only when it is empty
         text: list[RawResult] = []
-        for q in base.archive_queries(query, self.keyword_words):
+        for q in forms:
             search = f"{q} filetype:video" if media == "video" else f"{q} filetype:bitmap"
             data = budget.get(API, {"action": "query", "generator": "search", "gsrsearch": search,
                                     "gsrnamespace": 6, "gsrlimit": max(n, 5), **IMAGEINFO})
