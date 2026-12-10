@@ -253,12 +253,57 @@ def _video_input(cand: Candidate, path: Path, plan: FootagePlan, settings: Setti
     pre = fc.chain(deint, "" if motion else tonemap_chain(plan.transfer), timing, anamorphic,
                    fc.crop_fraction(cand.crop))
     hold = "tpad=stop_mode=clone:stop=-1"
-    if not motion and plan.aspect < PORTRAIT_ASPECT:
+    win = None if motion or plan.aspect < PORTRAIT_ASPECT else video_window(
+        cand, path, plan, r.width / r.height, vis_h / r.height)
+    if not motion and (plan.aspect < PORTRAIT_ASPECT or win is None):
+        # a portrait clip, or one no cover crop can show with every face whole between the bars, sits whole
         fill = fc.blur_fill(r.width, r.height, vis_h)
         chain = f"{pre},{fill},{hold}" if pre else f"{fill},{hold}"
-    else:
-        chain = fc.chain(pre, fc.cover_scale(r.width, r.height), hold)
+    else:  # the cover crop placed so every face stays whole (centred when there is none)
+        chain = fc.chain(pre, fc.crop_fraction(list(win)) if win else "", fc.cover_scale(r.width, r.height), hold)
     return ["-ss", f"{plan.start:.3f}", "-t", f"{plan.read:.3f}", "-i", str(path)], chain
+
+
+FACE_SAMPLES = (0.1, 0.5, 0.9)  # shares of the read window where a clip is searched for faces
+
+
+@functools.lru_cache(maxsize=512)
+def _clip_faces(path: str, mtime_ns: int, times: tuple[float, ...], pre: str) -> tuple[tuple[float, ...], ...]:
+    """Face boxes (0..1 of the picture after pre) found in frames of a clip at the given seconds."""
+    import cv2
+
+    from ..mg.layouts.placement import FACE_W, face_boxes
+    out: list[tuple[float, ...]] = []
+    for t in times:
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{t:.3f}", "-i", path, "-frames:v", "1",
+               "-vf", fc.chain(pre, f"scale={FACE_W}:-2", "format=gray"), "-f", "image2pipe", "-vcodec", "png", "-"]
+        try:
+            png = subprocess.run(cmd, capture_output=True, timeout=60).stdout
+            grey = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_GRAYSCALE) if png else None
+        except (OSError, subprocess.SubprocessError):
+            grey = None
+        if grey is not None:
+            out.extend(face_boxes(grey))
+    return tuple(out)
+
+
+def clip_faces(cand: Candidate, path: Path, plan: FootagePlan) -> tuple[tuple[float, ...], ...]:
+    """Faces in the part of a clip a shot plays (start, middle and end of its read window), in the 0..1 space
+    of the displayed picture (square pixels, after the candidate crop). A face that walks through counts."""
+    vs = next((s for s in probe_cached(path).get("streams", []) if s.get("codec_type") == "video"), {})
+    sar = vs.get("sample_aspect_ratio", "1:1")
+    anamorphic = "scale=trunc(iw*sar/2)*2:ih,setsar=1" if sar not in ("1:1", "0:1", "N/A", "") else ""
+    times = tuple(round(plan.start + plan.read * k, 3) for k in FACE_SAMPLES)
+    return _clip_faces(str(path), Path(path).stat().st_mtime_ns, times, fc.chain(anamorphic, fc.crop_fraction(cand.crop)))
+
+
+def video_window(cand: Candidate, path: Path, plan: FootagePlan, aspect: float,
+                 band: float) -> Optional[tuple[float, float, float, float]]:
+    """The aspect window (x, y, w, h, 0..1) of a clip's cover crop: centred, moved so every face in the played
+    part stays whole inside the visible band (share band of the height between the letterbox bars); None
+    when no window of that shape can (the clip is shown whole on its fill). The same rule as still crops."""
+    from ..mg.layouts.placement import cover_window
+    return cover_window(clip_faces(cand, path, plan), plan.aspect, aspect, band=band)
 
 
 def to_8bit_rgb(im: Any) -> Any:
