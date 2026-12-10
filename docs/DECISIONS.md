@@ -905,3 +905,22 @@ One line each: the decision and why.
 - The alaska_v3 audit runs on 181 of 331 tiles spread evenly (--limit 160 plus 33 kept from a stopped full run): at 0.0076 USD per OpenLux tile the full audit would have broken the 12 USD cap. dunkirk_v3 is not audited for the same reason.
 - The mid-story loop (alaska_v3 300 to 390 s) stops after pass 2: its remaining faults are the picker's and the pool's, and the one code fix it led to (a still keyed by its URL) turns the repeats into black with these pools, so the renders keep the earlier state.
 - Packaging (QA frame check, thumbnails) is not run on the final renders: its vision pass ran over an hour per film and its output is not part of the verdict. The renders stop at assembly, which writes final.mp4 and runs the sound gate.
+
+## Rendering (parallel2, 2026-12-10, branch render/fix)
+
+- A crop is judged on what the viewer sees: faces must be whole inside the band between the letterbox bars, for still cover crops, both ends of every still move and video cover crops (`placement.face_origin` band).
+- A picture no cover crop can show with every face whole in that band is shown whole on its fill. Haar false positives (labels, textures) send some pictures there too; a smaller picture is accepted over a cut face.
+- Video crop faces come from three frames of the part the shot plays plus the stored keyframes (prod's `video_cover_at` source); the gate checks again on five frames.
+- A small still (too few pixels to cover the frame) is always framed on the house ground at 0.8 of the visible height, enlarged up to 2.5x, with a slow push; never tiny on a blurred fill.
+- A small still is on screen at most 4 s: the excess goes to neighbouring footage long enough to carry it or a full size still that stays under 9 s. Nothing new is chosen; a small still carrying a graphic, or with no neighbour that can carry the rest, keeps its length and is noted.
+- The small still cap runs at the end of the motion stage, so the mix follows the moved cuts.
+- The mix reruns whenever judge, visuals or motion rerun (the sound plan reads shot types, overlays and layouts). A picture swap alone still does not remix: the plan does not read the picture.
+- The picture gate runs after the segments and before the mux, and fails the run with every problem's timestamps; `render.gate: false` only reports. The 3.6 s assembly mechanics fixture runs with it off.
+- Black fails from 0.5 s at pixel threshold 0.08, outside the fade head and tail of a segment.
+- Every graphic counts for the 3 s rule: full frame, panel, inset and text overlay. Consecutive full frame shots of one graphic count as one.
+- Captions unchanged: every caption word already comes from the script (`align.match_words`). "Leel" for Lille is the script's own spoken spelling; a separate on-screen spelling belongs to script intake.
+- Label boxes: prod's fix (916e7f8: box, bar and text open and close together) is kept; the stricter variant on render/fix-text (text never fades) is not taken.
+- A panel with no clear place is rebuilt as a full layout timed and sized to the cut (prod already showed it full frame, but with the clip trimmed to the panel's time).
+- A place outside its named state does not resolve; a state or country is shaded and framed whole; an unresolved or empty map is not rendered and its shot is flagged `graphic_dropped`.
+- A classic map or chart inset becomes a panel only when the panel can draw all of it (regions, arrows, labels, every series); a converted inset whose panel is not shown goes back to its old inset.
+- Segment `RENDER_VERSION` is seg-12 after the merge with prod's seg-10.
