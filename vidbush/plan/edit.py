@@ -348,8 +348,25 @@ def _cand_at(pool: list[Candidate], n: Any) -> Optional[Candidate]:
     return pool[i - 1] if 1 <= i <= len(pool) else None
 
 
+PICTURE_AREA = (1920, 940)  # the frame between the letterbox bars
+
+
+def small_still(c: Candidate) -> bool:
+    """A still the renderer cannot enlarge to cover the frame: it sits whole and small on a dark blurred fill."""
+    if c.media == "video" or is_ai(c) or not c.width or not c.height:
+        return False
+    from ..render.segment import MAX_STILL_UPSCALE
+    return max(PICTURE_AREA[0] / c.width, PICTURE_AREA[1] / c.height) > MAX_STILL_UPSCALE + 1e-6
+
+
+def hold_limit(c: Candidate) -> float:
+    """Seconds one picture may stay on screen: an AI still or a small still on its dark fill 4 s (a small
+    still held 7 to 12 s on a slate was 50 s of viewer faults in v3), any other still HOLD_MAX_S."""
+    return V.AI_HOLD_MAX_S if is_ai(c) or small_still(c) else V.HOLD_MAX_S
+
+
 def _limit(c: Candidate) -> float:
-    return V.AI_HOLD_MAX_S if is_ai(c) else V.HOLD_MAX_S
+    return hold_limit(c)
 
 
 def time_problem(c: Candidate, rec: dict, start: Any, seconds: float) -> tuple[Optional[float], Optional[str]]:
@@ -401,7 +418,8 @@ def alternate(p: dict, field: str, pool: list[Candidate], recs: dict[str, dict],
     if stand_in and (vis.get("look") in STAND_IN_REFUSED_LOOKS or "low_resolution" in vis.get("quality", [])):
         return None
     t, why = time_problem(c, recs.get(c.id, {}), p.get(f"{field}_start"), seconds)
-    if why or (c.media != "video" and seconds > still_max + 1e-6):
+    top = still_max if still_max > V.HOLD_MAX_S else min(still_max, hold_limit(c))  # under a layout it is dimmed
+    if why or (c.media != "video" and seconds > top + 1e-6):
         return None
     return c, (t if t is not None else "a")
 

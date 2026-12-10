@@ -119,9 +119,7 @@ def _file_s(c: Any) -> float:
 def can_cover(c: Any, start: float, end: float, earlier: float = 0.0) -> bool:
     """The picture may stay on screen over [start, end): inside its hold limit (4 s for an AI still), and a
     video has the frames for it (earlier: seconds it must start before its current in point)."""
-    if c.source in (SourceKind.ai_image, SourceKind.ai_video):
-        return end - start <= V.AI_HOLD_MAX_S + 1e-6
-    if end - start > V.HOLD_MAX_S + 1e-6:
+    if end - start > E.hold_limit(c) + 1e-6:
         return False
     if c.media != "video":
         return True
@@ -219,10 +217,15 @@ def enforce_repeats(sl: ShotList) -> list[str]:
     shown again within a minute. A shot that breaks it takes its real alternate when that is free; else, when
     it continues the same asset, the previous shot holds over it inside its limit (one shot, one move); else
     its picture is removed and the fill holds a neighbour."""
-    from .emit import alternate_of, picture_type
+    from .emit import alternate_of, drop_layout, picture_type
     notes: list[str] = []
     out: list[Any] = []
     for s in sl.shots:
+        if s.layout is not None:  # a picture inside the layout shown within a minute: the layout is not drawn
+            own = shown_keys(s) - ({key_of(s.selected_candidate())} if s.selected_candidate() is not None else set())
+            if any(own & shown_keys(t) and s.start - t.end < V.REPEAT_GAP_S for t in out):
+                drop_layout(s, "a picture in it was shown within a minute")
+                notes.append(f"{s.id}: layout dropped, a picture in it shown within a minute")
         c = s.selected_candidate()
         if c is None or not _real(c):
             out.append(s)
@@ -234,8 +237,7 @@ def enforce_repeats(sl: ShotList) -> list[str]:
                 break
             run += 1
         before = out[:len(out) - (run - 1)]
-        soon = any(t.selected_candidate() is not None and key_of(t.selected_candidate()) == k
-                   and s.start - t.end < V.REPEAT_GAP_S for t in before)
+        soon = any(k in shown_keys(t) and s.start - t.end < V.REPEAT_GAP_S for t in before)
         if run <= V.REPEAT_RUN_MAX and not soon:
             out.append(s)
             continue
@@ -385,7 +387,7 @@ def _setting_pick(s: Any, film: list, shots: list, names: list, period: str, tim
             continue
         if c.media == "video" and (c.out_point - c.in_point) * V.VIDEO_SLOW_MAX < s.duration - 0.05:
             continue
-        if c.media != "video" and s.duration > V.HOLD_MAX_S + 1e-6:
+        if c.media != "video" and s.duration > E.hold_limit(c) + 1e-6:
             continue
         if _shown_near(shots, s, c):
             continue
@@ -541,7 +543,7 @@ def best_loose(s: Any, film: list, shots: list) -> Any:
             continue
         if c.media == "video" and (c.out_point - c.in_point) * V.VIDEO_SLOW_MAX < s.duration - 0.05:
             continue
-        if c.media != "video" and s.duration > V.HOLD_MAX_S + 1e-6:
+        if c.media != "video" and s.duration > E.hold_limit(c) + 1e-6:
             continue
         have = set(E.content_words(" ".join([vis.get("shows", ""), vis.get("place", ""), c.title or ""])))
         on_subject = len(subject & have)
@@ -588,7 +590,7 @@ def closer_view(s: Any, prev: Any, pc: Any) -> bool:
     pictures of the place and period in the whole film)."""
     from ..models import StillSequence
     if (prev is None or pc is None or not _real(pc) or pc.media != "image" or prev.layout is not None
-            or prev.scene_id != s.scene_id or s.duration > V.HOLD_MAX_S + 1e-6
+            or prev.scene_id != s.scene_id or s.duration > E.hold_limit(pc) + 1e-6
             or (prev.still_sequence is not None and prev.still_sequence.step != "whole")):
         return False
     seq = prev.still_sequence or StillSequence(id=f"seq_{prev.id}", step="whole")

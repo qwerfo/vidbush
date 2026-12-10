@@ -410,3 +410,25 @@ def test_the_best_described_loose_picture_comes_before_the_card(tmp_path):
     sl = ShotList(project_id="p", duration=5.0, shots=[s])
     L.fill_empty_shots(sl, film=film, title="T")
     assert s.selected == "dog" and "filled:loose" in s.flags
+
+
+def test_a_small_still_on_its_dark_fill_is_held_at_most_4_s(tmp_path):
+    from vidbush.plan import edit as E
+    small = _cand(tmp_path, "small", width=416, height=300)
+    big = _cand(tmp_path, "big", width=3000, height=2000)
+    assert E.small_still(small) and not E.small_still(big)
+    assert not L.can_cover(small, 0.0, 6.0) and L.can_cover(small, 0.0, 4.0) and L.can_cover(big, 0.0, 6.0)
+
+
+def test_a_picture_inside_a_layout_counts_for_the_repeat_rule(tmp_path):
+    a = _cand(tmp_path, "a")
+    first = _showing(_shot(0, ShotType.image), a)
+    lay = _shot(1, ShotType.motion_graphic)
+    lay.layout = LayoutSpec(kind=LayoutKind.split_comparison, elements=[
+        LayoutElement(role="left", text="then", picture="a2"), LayoutElement(role="right", text="now", picture="b")])
+    a2 = a.model_copy(update={"id": "a2"})
+    lay.candidates += [a2, _cand(tmp_path, "b")]
+    later = _showing(_shot(2, ShotType.image), a.model_copy(update={"id": "a3"}))
+    sl = ShotList(project_id="p", duration=9.0, shots=[first, lay, later])
+    notes = L.enforce_repeats(sl)
+    assert lay.layout is None and "layout_dropped" in lay.flags and notes
