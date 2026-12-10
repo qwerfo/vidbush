@@ -56,7 +56,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterable, NamedTuple, Optional, Union
 
 from ..models import FOOTAGE_TYPES, GENERATED_SOURCES, Candidate, RealThing, Shot, ShotList, ShotType, SourceKind
-from . import base, throttle
+from . import base, firstlook, throttle
 from .base import Media, RawResult, SourceAdapter
 from .blocklist import Blocklist
 
@@ -99,6 +99,7 @@ def active_adapters(ctx: "StageContext") -> list[SourceAdapter]:
     base.configure(ctx.settings)
     from . import segment
     segment.configure(getattr(ctx, "seats", None), getattr(ctx, "log", None))
+    firstlook.configure(getattr(ctx, "seats", None), getattr(ctx, "log", None))
     factories = _factories()
     out: list[SourceAdapter] = []
     for name in cfg.enabled:
@@ -183,6 +184,10 @@ class QueryPlan(NamedTuple):
     by_class: dict[str, list[str]]
     real_thing: Optional[RealThing]
     override: bool = False  # queries given for this search (a requery): sent as given, nothing prepended
+    # proper names spoken under the shot and rare in the film, with the shot's year: asked for by name on the
+    # sources that hold named things when the shot has no real thing of its own (name_query)
+    names: tuple[str, ...] = ()
+    year: str = ""
 
 
 QueriesIn = Union[None, list[str], dict[str, Any]]
@@ -254,10 +259,31 @@ def thing_query(rt: RealThing) -> str:
     return f"{rt.name} {year.group(0)}" if year else rt.name
 
 
+def name_query(plan: QueryPlan) -> str:
+    """The first spoken name plus the shot's year ("" when the plan has no name or names a real thing)."""
+    if plan.real_thing or not plan.names or plan.override:
+        return ""
+    return f"{plan.names[0]} {plan.year}".strip()
+
+
+def _named(qs: list[str], plan: QueryPlan, adapter: SourceAdapter) -> list[str]:
+    """qs with the name query first on a source that holds named things (archives, encyclopedias, web images)."""
+    nq = name_query(plan)
+    if not nq or getattr(adapter, "name", "") == "local" or \
+            not set(getattr(adapter, "classes", base.SOURCE_CLASSES)) & THING_CLASSES:
+        return qs
+    return [nq] + [q for q in qs if q != nq]
+
+
 def adapter_queries(plan: QueryPlan, adapter: SourceAdapter) -> list[str]:
     """The queries one adapter sends for a shot: the classes it serves, round robin in class order, or
     the flat list when the shot has no per-class queries. A real thing named by the shot leads for the
-    sources that hold named things when it has no query of its own there."""
+    sources that hold named things when it has no query of its own there; with no real thing, a proper name
+    spoken under the shot (name_query) leads there."""
+    return _named(_adapter_queries(plan, adapter), plan, adapter)[:QUERIES_PER_SHOT]
+
+
+def _adapter_queries(plan: QueryPlan, adapter: SourceAdapter) -> list[str]:
     classes = getattr(adapter, "classes", base.SOURCE_CLASSES)
     if plan.by_class:
         cols = [plan.by_class[c] for c in base.SOURCE_CLASSES if c in plan.by_class and c in classes]
@@ -284,6 +310,8 @@ def query_class(plan: QueryPlan, adapter: SourceAdapter, query: str) -> str:
             return c
     if plan.real_thing and query == thing_query(plan.real_thing):
         return "thing"
+    if query and query == name_query(plan):
+        return "name"
     return ""
 
 
@@ -291,6 +319,31 @@ def _with_class(results: list[RawResult], cls: str) -> list[RawResult]:
     if not cls:
         return results
     return [r.model_copy(update={"extra": {**r.extra, "query_class": cls}}) for r in results]
+
+
+def shot_names(shots: list[Shot], ctx: "StageContext") -> dict[str, list[str]]:
+    """Proper names spoken under each shot that are rare in the film (firstlook.specific_names); cached per
+    run on ctx.extra, computed over the whole shot list so "rare" means rare in the film."""
+    extra = getattr(ctx, "extra", None)
+    cache = extra.setdefault("_shot_names", {}) if isinstance(extra, dict) else {}
+    todo = [s for s in shots if s.id not in cache]
+    if todo:
+        try:
+            every = ctx.maybe_load("shotlist", ShotList)
+        except Exception:  # noqa: BLE001 - a replay or test context: the shots given are the film
+            every = None
+        pool = every.shots if isinstance(every, ShotList) else shots
+        per = {s.id: firstlook.spoken_names(firstlook.spoken(ctx, s)) for s in [*pool, *todo]}
+        cache.update(firstlook.specific_names(per, text=firstlook.film_context(ctx).get("text", "")))
+    return {s.id: cache.get(s.id, []) for s in shots}
+
+
+def with_names(plan: QueryPlan, shot: Shot, ctx: "StageContext") -> QueryPlan:
+    """The plan with the shot's spoken names and year (QueryPlan.names), unless it names a real thing."""
+    if plan.real_thing or plan.override:
+        return plan
+    names = shot_names([shot], ctx).get(shot.id, [])
+    return plan._replace(names=tuple(names), year=firstlook.shot_year(shot)) if names else plan
 
 
 def _thing_shot(shot: Shot, plan: QueryPlan) -> Shot:
@@ -377,7 +430,7 @@ def _search_sent(adapter: SourceAdapter, query: str, media: Media, n: int, shot:
     if cacheable:
         hit = cache_get(adapter.name, key, media, n, ctx.settings, variant)
         if hit is not None:
-            return _screen(adapter, query, hit, shot, ctx)  # the cache holds raw results: same screen
+            return _screen(adapter, query, hit, shot, ctx, cls)  # the cache holds raw results: same screen
         if not throttle.take_budget(run_id(ctx), adapter.name, shot.id):
             if unsent is not None:
                 unsent.add((shot.id, adapter.name, query))
@@ -411,7 +464,7 @@ def _search_sent(adapter: SourceAdapter, query: str, media: Media, n: int, shot:
         return []
     if cacheable:
         cache_put(adapter.name, key, media, n, results, ctx.settings, variant)
-    return _screen(adapter, query, results, shot, ctx)
+    return _screen(adapter, query, results, shot, ctx, cls)
 
 
 def _ranked(query: str, results: list[RawResult]) -> list[RawResult]:
@@ -419,10 +472,27 @@ def _ranked(query: str, results: list[RawResult]) -> list[RawResult]:
     return [r.model_copy(update={"extra": {**r.extra, "query": query, "rank": i + 1}}) for i, r in enumerate(results)]
 
 
-def _screen(adapter: Any, query: str, results: list[RawResult], shot: Shot, ctx: "StageContext") -> list[RawResult]:
-    """Record query and rank, then rank by relevance (off-topic results become fillers). There is no era
+def _screen(adapter: Any, query: str, results: list[RawResult], shot: Shot, ctx: "StageContext",
+            cls: str = "") -> list[RawResult]:
+    """Record query and rank, flag the wrong kind of material by its own text (firstlook.text_kind), then
+    rank by relevance (off-topic results become fillers). A result of a name or real thing query whose own
+    text shares nothing with the film's subject is a homonym: flagged and made a filler. There is no era
     rule: a recent upload of old film is still old film (run 3 dropped such uploads on the title year)."""
-    return relevant(adapter, query, _ranked(query, results), ctx)
+    ranked = [firstlook.text_kind(r) for r in _ranked(query, results)]
+    if cls in ("name", "thing"):
+        terms = firstlook.film_context(ctx)["terms"]
+        name = shot.real_thing.name if cls == "thing" and shot.real_thing else query
+        name = base.YEAR_RE.sub("", name)
+        out = []
+        for r in ranked:
+            if firstlook.homonym(r, name, terms):
+                r = firstlook.with_flags(r, ["homonym"]).model_copy(update={"score": 0.0})
+            out.append(r)
+        if sum(1 for a, b in zip(ranked, out) if a is not b):
+            ctx.log.info("homonyms demoted to fillers", source=getattr(adapter, "name", adapter), query=query,
+                         demoted=sum(1 for a, b in zip(ranked, out) if a is not b))
+        ranked = out
+    return relevant(adapter, query, ranked, ctx)
 
 
 MIN_RELEVANCE = 1 / 3  # at least one in three of the query's specific words (2 of 6 counts)
@@ -567,11 +637,17 @@ def _merge(results: list[RawResult]) -> list[RawResult]:
     return [b[2] for b in ranked]
 
 
+def _tier(r: RawResult) -> int:
+    """0 a match, 1 a match of the wrong kind (firstlook.WRONG_KIND), 2 a filler."""
+    return 2 if r.score <= 0 else 1 if firstlook.wrong_kind(r) else 0
+
+
 def interleave(per_adapter: dict[str, list[RawResult]], order: list[str]) -> list[RawResult]:
-    """Round-robin across sources: keyword matches first, rotation fillers last."""
+    """Round-robin across sources: keyword matches first, matches flagged as the wrong kind of material
+    after every unflagged one, rotation fillers last."""
     out: list[RawResult] = []
-    for want_match in (True, False):
-        lists = [[r for r in per_adapter.get(name, []) if (r.score > 0) == want_match] for name in order]
+    for tier in (0, 1, 2):
+        lists = [[r for r in per_adapter.get(name, []) if _tier(r) == tier] for name in order]
         for i in range(max((len(x) for x in lists), default=0)):
             out.extend(lst[i] for lst in lists if i < len(lst))
     return out
@@ -774,8 +850,14 @@ def _source_with_plan(shot: Shot, plan: list[RawResult], adapters: list[SourceAd
     are fetched, flagged off_topic, so the judge sees frames without every slot being downloaded."""
     cap = ctx.settings.sources.max_candidates
     by_name = {a.name: a for a in adapters}
+    words = firstlook.spoken(ctx, shot)
+    plan = firstlook.order(shot, plan, ctx.settings, words)
+    if not firstlook.fitting(plan) and not skip and _first_research(shot, ctx):
+        plan = _research(shot, plan, adapters, ctx, media, words)
     fillers = [r for r in plan if _web_filler(r)]
-    cands = _fetch_raws(shot, [r for r in plan if not _web_filler(r)], by_name, ctx, cap, media)
+    take = firstlook.fetch_cap(media, cap, plan)
+    _note_look(shot, plan, take, ctx)
+    cands = _fetch_raws(shot, [r for r in plan if not _web_filler(r)], by_name, ctx, take, media)
     if media == "image" and not cands:
         video_adapters = [a for a in adapters if "video" in a.media]
         with SearchPools(video_adapters) as pools:
@@ -787,6 +869,66 @@ def _source_with_plan(shot: Shot, plan: list[RawResult], adapters: list[SourceAd
         cands = [c.model_copy(update={"flags": [*c.flags, "off_topic"]})
                  for c in _fetch_raws(shot, fillers, by_name, ctx, max(1, cap // 4), media)]
     return finalize(shot, cands, ctx, taken)
+
+
+def research_queries(shot: Shot, ctx: "StageContext") -> list[str]:
+    """Queries for the one re-search of a shot whose first look found nothing fitting: every spoken name
+    with the shot's year, then the must_show terms with it, then the first planned query whole (sources
+    that match descriptions read it all). Never one bare noun."""
+    year = firstlook.shot_year(shot)
+    names = shot_names([shot], ctx).get(shot.id, []) or firstlook.spoken_names(firstlook.spoken(ctx, shot))
+    out = [f"{n} {year}".strip() for n in names]
+    show = " ".join(shot.must_show[:2]).strip()
+    if len(base.content_tokens(show)) >= 2:
+        out.append(f"{show} {year}".strip())
+    out += [q for q in shot.queries[:1]]
+    return [q for q in dict.fromkeys(out) if len(base.content_tokens(q)) >= 1][:QUERIES_PER_SHOT]
+
+
+_researched: set[tuple[str, str]] = set()
+
+
+def _first_research(shot: Shot, ctx: "StageContext") -> bool:
+    """True the first time a shot asks for a re-search in this run (a re-search happens once per shot)."""
+    key = (run_id(ctx), shot.id)
+    with _noted_lock:
+        if key in _researched:
+            return False
+        _researched.add(key)
+        return True
+
+
+def _research(shot: Shot, plan: list[RawResult], adapters: list[SourceAdapter], ctx: "StageContext",
+              media: Media, words: str) -> list[RawResult]:
+    """One more search for a shot that ended its first look with no fitting candidate (once per shot and
+    run): research_queries on every source, new results looked at, the whole plan ordered again."""
+    qs = research_queries(shot, ctx)
+    if not qs:
+        return plan
+    seen_shot = shot.model_copy(update={"queries": qs})
+    with SearchPools(adapters) as pools:
+        per = search_shot(seen_shot, adapters, media, with_names(QueryPlan(qs, {}, shot.real_thing, True), shot, ctx),
+                          ctx, pools)
+    have = {raw_key(r) for r in plan}
+    cap = ctx.settings.sources.max_candidates
+    new = [r for r in plan_shot(interleave(per, [a.name for a in adapters]), _blocklist(ctx), set(), have,
+                                cap + cap // 2)]
+    new = [r.model_copy(update={"extra": {**r.extra, "research": True}}) for r in new]
+    merged = firstlook.order(shot, [r for r in plan if r.score > 0] + [r for r in new if r.score > 0], ctx.settings,
+                             words)
+    out = merged + [r for r in plan if r.score <= 0] + [r for r in new if r.score <= 0]
+    ctx.log.info("re-searched shot with nothing fitting", shot=shot.id, queries=qs,
+                 new=sum(1 for r in new if r.score > 0), fitting=firstlook.fitting(out))
+    return out
+
+
+def _note_look(shot: Shot, plan: list[RawResult], take: int, ctx: "StageContext") -> None:
+    """One log line per shot: what the first look decided before any download."""
+    m = [r for r in plan if r.score > 0]
+    ctx.log.info("first look", shot=shot.id, matches=len(m), looked=sum(1 for r in m if "first_look" in r.extra),
+                 fit=sum(1 for r in m if r.extra.get("first_look", {}).get("fit", 0) == 2),
+                 flagged=sum(1 for r in m if firstlook.wrong_kind(r)), fetch_cap=take,
+                 research=sum(1 for r in m if r.extra.get("research")))
 
 
 def _blocklist(ctx: "StageContext") -> Blocklist:
@@ -807,6 +949,7 @@ def _workers() -> int:
 def source_all(shotlist: ShotList, ctx: "StageContext", force: bool = False) -> ShotList:
     """Fill candidates for every footage and still shot. Never raises on source failures."""
     adapters = active_adapters(ctx)
+    net0, t0 = base.net_bytes(), time.monotonic()
     targets = [s for s in shotlist.shots if shot_media(s) and (force or not _has_sourced(s))]
     ctx.log.info("sourcing", shots=len(targets), adapters=[a.name for a in adapters])
     if not targets or not adapters:
@@ -826,7 +969,9 @@ def source_all(shotlist: ShotList, ctx: "StageContext", force: bool = False) -> 
         keep = [c for c in s.candidates if c.source in GENERATED or not (force or "off_topic" in c.flags)]
         s.candidates = keep + results[s.id]
     ctx.log.info("sourcing done", candidates=sum(len(v) for v in results.values()),
-                 empty=[sid for sid, v in results.items() if not v])
+                 empty=[sid for sid, v in results.items() if not v],
+                 network_mb=round((base.net_bytes() - net0) / 1e6, 1), seconds=round(time.monotonic() - t0, 1),
+                 flagged=sum(1 for v in results.values() for c in v if set(c.flags) & set(firstlook.WRONG_KIND)))
     return shotlist
 
 
@@ -857,7 +1002,7 @@ def _search_all(targets: list[Shot], adapters: list[SourceAdapter], ctx: "StageC
     cap = ctx.settings.sources.max_candidates
     rid = run_id(ctx)
     merged: dict[str, dict[str, list[RawResult]]] = {s.id: defaultdict(list) for s in targets}
-    queries = {s.id: query_plan(s) for s in targets}
+    queries = {s.id: with_names(query_plan(s), s, ctx) for s in targets}
     unsent: set[tuple[str, str, str]] = set()
     _rounds(targets, adapters, queries, merged, ctx, pools, unsent)
     usage = throttle.usage(rid)

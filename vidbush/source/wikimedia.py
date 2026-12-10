@@ -77,7 +77,9 @@ def parse_commons(data: dict[str, Any], media: Media, score: float = 0.8) -> lis
         ext = info.get("extmetadata") or {}
         title = _meta(ext, "ObjectName") or re.sub(r"^File:|\.[a-z0-9]+$", "", page.get("title", ""), flags=re.I)
         width, height = int(info.get("width") or 0), int(info.get("height") or 0)
-        big = media == "image" and width > 1920 and info.get("thumburl")
+        # a scan in TIFF or PNG is fetched as its JPEG rendering at the same size limit (2026-12 production
+        # runs: Commons files averaged 18 MB, a 1920 px JPEG is under 1 MB)
+        big = media == "image" and info.get("thumburl") and (width > 1920 or mime not in ("image/jpeg", "image/jpg"))
         licence = _meta(ext, "LicenseShortName") or _meta(ext, "License") or "unknown"
         extra = {k: v for k, v in (("description", _meta(ext, "ImageDescription")),
                                    ("date", _meta(ext, "DateTimeOriginal") or _meta(ext, "DateTime")),
@@ -384,9 +386,10 @@ class WikimediaAdapter(BaseAdapter):
             return found[:n]
         # no entity, or one found only through a fragment of the name ("Dunkirk" for "East Mole Dunkirk"):
         # the text search for the whole query leads and the fragment's media follow
-        budget.left = 2  # the text search: the first archive query, the second only when it is empty
+        forms = base.archive_queries(query, self.keyword_words)  # up to three
+        budget.left = max(2, len(forms))  # the text search: the first archive form, each next only when it is empty
         text: list[RawResult] = []
-        for q in base.archive_queries(query, self.keyword_words):
+        for q in forms:
             search = f"{q} filetype:video" if media == "video" else f"{q} filetype:bitmap"
             data = budget.get(API, {"action": "query", "generator": "search", "gsrsearch": search,
                                     "gsrnamespace": 6, "gsrlimit": max(n, 5), **IMAGEINFO})

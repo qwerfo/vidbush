@@ -45,7 +45,9 @@ Media = Literal["video", "image"]
 DEFAULT_USER_AGENT = "Vidbush/1.0 (self-hosted documentary tool; +https://github.com/qwerfo/vidbush)"
 USER_AGENT = DEFAULT_USER_AGENT
 MAX_DOWNLOAD_BYTES = 400_000_000  # hard cap for any streamed download
-SECTION_OVER_BYTES = 150_000_000  # videos above this are read as a section, never downloaded whole
+# videos above this are read as a section, never downloaded whole. 2026-12 production runs: archive.org files
+# averaged 42 MB and NASA 57 MB of the 20 GB a film fetched, while a shot plays a few seconds of one
+SECTION_OVER_BYTES = 40_000_000
 MAX_IMAGE_BYTES = 60_000_000
 RATE_LIMIT_RETRIES = 2
 RATE_LIMIT_MAX_WAIT_S = 60.0
@@ -170,8 +172,8 @@ def keyword_query(query: str, words: int) -> str:
 YEAR_RE = re.compile(r"\b(1[5-9]\d\d|20\d\d)s?\b")
 
 
-def archive_query(query: str, words: int) -> str:
-    """The query an archive engine that needs every word gets: the subject (proper names first, then other
+def archive_query_classic(query: str, words: int) -> str:
+    """The older archive form, now the fallback of archive_queries: the subject (proper names first, then other
     specific words, at most `words`, in the query's order) plus the first year or decade it names. Run 3
     evidence: the first-three-words form dropped the year and often the name, and 67 to 97 percent of
     those cached searches were empty. The query is kept when it has no specific word."""
@@ -190,11 +192,127 @@ def archive_query(query: str, words: int) -> str:
 
 
 def archive_queries(query: str, words: int) -> list[str]:
-    """archive_query, then the same without its year: an adapter sends the second only when the first
-    finds nothing (a year in the text is a strong filter on engines that need every word)."""
-    first = archive_query(query, words)
+    """The forms an adapter that needs every word tries in turn, each only when the one before it finds
+    nothing: the situation form (archive_query), the classic form, then the classic form without its year
+    (a year in the text is a strong filter on such engines). Repeats are dropped."""
+    first = archive_query_classic(query, words)
     plain = " ".join(YEAR_RE.sub("", first).split())
-    return [first] if not plain or plain == first else [first, plain]
+    return list(dict.fromkeys([archive_query(query, words), first, *([plain] if plain else [])]))
+
+
+# The situation form of an archive query. What changed and why: the classic form fills its three slots with
+# capitalised words first, so "empty New York City streets" is sent as "New York City" and four different
+# situations at one place become one search. Here a name is kept whole, a month or a lone capitalised common
+# word is not a name, a token with a digit stays ("49-star", "Interstate 10"), and at least one word that is
+# not a name (the action or the setting) is sent with the name and the year. The classic forms stay as the
+# fallback (archive_queries), so an empty answer costs one more request and nothing found before is lost.
+_TOKEN_RE = re.compile(r"[A-Za-z0-9]+(?:['\-][A-Za-z0-9]+)*")
+MONTHS = {"january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+          "november", "december"}
+NAME_JOINERS = {"of", "the", "de", "la", "del", "du", "von", "van", "and", "for", "in", "on", "to", "no"}
+LINK_WORDS = {"across", "along", "around", "behind", "beside", "between", "near", "toward", "towards", "onto",
+              "against", "among", "back", "away", "seen", "showing", "shown", "next"}  # never the situation word
+
+
+def archive_query(query: str, words: int) -> str:
+    """The query an archive engine that needs every word gets first, and the search cache key
+    (registry.sent_query): names (the first whole, always; later ones while the names fit in `words` + 1, a
+    longer one cut to its head), then the next specific words in the query's order until `words` + 1 are
+    kept, never fewer than one of them, then the first year. The query is kept when it has no specific word."""
+    year = YEAR_RE.search(query or "")
+    toks = _TOKEN_RE.findall(query or "")
+
+    def dated(i: int) -> bool:  # a year, or a month next to a year or day ("May 1940", "4 June")
+        if YEAR_RE.fullmatch(toks[i]):
+            return True
+        near = [toks[j] for j in (i - 1, i + 1) if 0 <= j < len(toks)]
+        return toks[i].lower() in MONTHS and any(t.isdigit() or YEAR_RE.fullmatch(t) for t in near)
+
+    def starts_name(t: str) -> bool:
+        return t[0].isupper() and (len(t) >= 3 or t.isupper() and len(t) >= 2 or any(c.isdigit() for c in t))
+
+    def specific(t: str) -> bool:
+        if any(c.isdigit() for c in t):
+            return len(t) >= 2
+        return len(t) >= 3 and t.lower() not in SKIP_WORDS
+
+    names: list[tuple[int, list[str]]] = []
+    plain: list[tuple[int, list[str]]] = []
+    i = 0
+    while i < len(toks):
+        if dated(i):
+            i += 1
+            continue
+        if starts_name(toks[i]):
+            j = i + 1
+            while j < len(toks) and not dated(j):
+                if toks[j][0].isupper() or (toks[j].isdigit() and len(toks[j]) <= 3):
+                    j += 1  # "Texas No Longer Largest", "Interstate 10"
+                    continue
+                k = j
+                while k < len(toks) and k - j < 2 and toks[k].lower() in NAME_JOINERS:
+                    k += 1
+                if j < k < len(toks) and toks[k][0].isupper() and not dated(k):
+                    j = k + 1  # "National Atlas of the United States"
+                    continue
+                break
+            run = toks[i:j]
+            while run and run[0].lower() in ("the", "a", "an"):
+                run = run[1:]
+            if len(run) == 1 and run[0].lower() in SKIP_WORDS:
+                run = []  # a sentence start, not a name: "Historic", "Wide", "Aerial"
+            if run:
+                names.append((i, run))
+            i = j
+            continue
+        if specific(toks[i]):
+            plain.append((i, [toks[i]]))
+        i += 1
+    kept = names[:1]
+    for at, run in names[1:]:
+        left = words + 1 - sum(len(r) for _, r in kept)
+        if len(run) > left:  # too long to keep whole: its first two words, unless that cuts at a joiner
+            run = [] if any(w.lower() in NAME_JOINERS for w in run[:2]) else run[:2]
+        if run and len(run) <= left:  # the second name is often the place ("Churchill ... House of Commons")
+            kept.append((at, run))
+    room = max(1, words + 1 - sum(len(r) for _, r in kept))
+    seen = {w.lower() for _, r in kept for w in r}
+    for item in plain:
+        if room > 0 and item[1][0].lower() not in seen and item[1][0].lower() not in LINK_WORDS:
+            seen.add(item[1][0].lower())
+            kept.append(item)
+            room -= 1
+    subject = " ".join(w for _, r in sorted(kept) for w in r)
+    if not subject:
+        return query
+    return f"{subject} {year.group(0)}" if year else subject
+
+
+SHOT_SIZE_WORDS = {"medium", "establishing", "detail", "extreme", "tight", "overhead", "angle", "tracking",
+                   "static", "slow", "panning", "drone", "portrait", "montage", "sequence"}
+INTENT_QUERY_WORDS = 6
+
+
+def intent_queries(intent: str, must_show: list[str]) -> list[str]:
+    """Queries for a shot that has none: the specific words of the intent's first clause (shot-size words
+    left out), then of must_show, each with the year the intent names. The first eight raw words of the
+    intent ("Wide shot of highway traffic on a long") let the shot size lead and cut the subject off.
+    [] when neither gives two specific words (the caller then keeps the raw-word form)."""
+    year = YEAR_RE.search(intent or "")
+
+    def words_of(text: str) -> str:
+        seen: list[str] = []
+        for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9'\-]*", YEAR_RE.sub(" ", text or "")):
+            keep = ((len(w) >= 3 or any(c.isdigit() for c in w) or (len(w) == 2 and w[0].isupper() and seen))
+                    and w.lower() not in SKIP_WORDS | SHOT_SIZE_WORDS)  # "No" inside a headline stays
+            if keep and w.lower() not in (s.lower() for s in seen):
+                seen.append(w)
+        if len(seen) < 2:
+            return ""
+        return " ".join(seen[:INTENT_QUERY_WORDS] + ([year.group(0)] if year else []))
+
+    first_clause = re.split(r"[,;.]\s|\bthen\b", intent or "", maxsplit=1)[0]
+    return [q for q in dict.fromkeys([words_of(first_clause), words_of(" ".join(must_show or []))]) if q]
 
 
 def relevance(query: str, raw: "RawResult") -> float:
@@ -295,6 +413,23 @@ class DownloadTooLarge(TransportError):
         self.size = size
 
 
+NET_BYTES: dict[str, int] = {}  # bytes this process received for asset files, per source host (count_bytes)
+_net_lock = threading.Lock()
+
+
+def count_bytes(url: str, n: int) -> None:
+    """Add n downloaded bytes to NET_BYTES under url's host (sourcing logs the total per run)."""
+    if n > 0:
+        host = (urlparse(url).hostname or "local").lower()
+        with _net_lock:
+            NET_BYTES[host] = NET_BYTES.get(host, 0) + int(n)
+
+
+def net_bytes() -> int:
+    with _net_lock:
+        return sum(NET_BYTES.values())
+
+
 def http_download(url: str, dest: Path, headers: Optional[dict[str, str]] = None, timeout: float = 60.0,
                   max_bytes: int = MAX_DOWNLOAD_BYTES) -> Path:
     """Stream url into dest. Raises DownloadTooLarge (dest removed) when over max_bytes."""
@@ -312,12 +447,15 @@ def _stream(url: str, dest: Path, headers: dict[str, str], timeout: float, max_b
             if length > max_bytes:
                 raise DownloadTooLarge(length)
             got = 0
-            with open(dest, "wb") as fh:
-                for chunk in r.iter_content(1 << 16):
-                    got += len(chunk)
-                    if got > max_bytes:
-                        raise DownloadTooLarge(got)
-                    fh.write(chunk)
+            try:
+                with open(dest, "wb") as fh:
+                    for chunk in r.iter_content(1 << 16):
+                        got += len(chunk)
+                        if got > max_bytes:
+                            raise DownloadTooLarge(got)
+                        fh.write(chunk)
+            finally:
+                count_bytes(url, got)
         return dest
     except requests.RequestException as e:
         dest.unlink(missing_ok=True)
@@ -338,7 +476,9 @@ def ffmpeg_section(url: str, start: float, length: float, out: Path) -> Path:
     if "://" not in url:
         return call()
     with throttle.slot(throttle.host_of(url), max_wait=RATE_LIMIT_MAX_WAIT_S):
-        return call()
+        call()
+    count_bytes(url, out.stat().st_size if out.exists() else 0)
+    return out
 
 
 # ---------------------------------------------------------------- cache and files

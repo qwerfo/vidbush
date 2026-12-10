@@ -450,6 +450,91 @@ def _queries(parts: list[list[str]]) -> list[str]:
     return out[:5]
 
 
+# Queries of a code-built idea. The older lists held [noun, "film"], [noun, "photograph"], [noun, "historical"];
+# the archive form drops the medium word, so one bare noun was sent ("people", "truck", "bay") and any
+# picture of that noun came back. Here every query holds the noun with its situation: the place, else the
+# proper name nearest the noun in the beat ("Toksook Bay", "Coldfoot"), another concrete noun of the beat as
+# the setting, an action word, a season word, and the year the beat gives (the era's decade for a past beat,
+# nothing for a present one). The video topic is never the subject; its name is the context only when the
+# beat gives none at all.
+SEASON_WORDS = {"winter", "summer", "spring", "autumn", "frozen", "snow", "ice", "night", "dawn", "dusk",
+                "storm", "fog"}
+_NOT_ACTIONS = {"during", "morning", "evening", "nothing", "something", "anything", "everything", "building",
+                "buildings", "according", "including", "following", "ceiling", "sibling"}
+_MONTH_WORDS = {"january", "february", "march", "april", "may", "june", "july", "august", "september",
+                "october", "november", "december"}
+
+
+def _beat_name(text: str, nouns: list[str], skip: list[str]) -> str:
+    """The proper name nearest the first noun, from the noun's own sentence when that has one, else from
+    the whole text ('' when there is none). A lone capitalised word at a sentence start is a name only when
+    it is a known place; a leading common word is dropped ('The Dalton Highway')."""
+    from ..mg import geo
+    head = nouns[0].split()[-1].lower() if nouns else ""
+
+    def nearest(part: str) -> str:
+        toks = geo.tokens(part)
+        at = next((i for i, t in enumerate(toks) if t.lower().rstrip(".-'") == head), 0)
+        best: Optional[tuple[int, str]] = None
+        for start, words, initial in geo.cap_runs(toks):
+            while words and words[0].lower() in STOP:
+                start, words = start + 1, words[1:]
+            if initial and len(words) == 1 and geo.lookup(words[0]) is None:
+                continue
+            name = " ".join(w for w in words if w and w.lower() not in _MONTH_WORDS)
+            if name and name not in skip and (best is None or abs(start - at) < best[0]):
+                best = (abs(start - at), name)
+        return best[1] if best else ""
+
+    # one sentence at a time: geo.tokens keeps the full stop on the word, so a run over the whole text joins
+    # the end of one sentence to the start of the next ("Dynamo. When Ramsay's staff ...")
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    own = next((x for x in sentences if head and head in x.lower()), "")
+    return (nearest(own) if own else "") or next((n for n in map(nearest, sentences) if n), "")
+
+
+def situation_queries(bc: BeatContext, ent: BeatEntities, subj: list[str], place: str, medium: str,
+                      view: str = "") -> list[str]:
+    """Queries that ask for the subject in its situation; [] when the beat gives nothing but the bare noun
+    and no topic name (the caller then keeps the older list, so an idea always has queries)."""
+    nouns = [x for x in subj[:2] if x and x != bc.topic]
+    if not nouns:
+        return []
+    low = [w.lower() for w in _WORD_RE.findall(bc.beat.text)]
+    # a town or landmark alone; else the name beside the noun, then the wider area ("Coldfoot Alaska truck").
+    # Beside an area, a name that holds the noun is left out: it is often another place's ("Land of Ten
+    # Thousand Lakes" in a beat about a different state).
+    area = place if place in ent.areas else ""
+    name = "" if area else place
+    if not name:
+        name = _beat_name(bc.beat.text, nouns, ent.people)
+        if area and any(n.split()[-1].lower() in name.lower().split() for n in nouns):
+            name = ""
+        name = f"{name} {area}".strip()
+    setting = next((n for n in ent.nouns if n not in nouns), "")
+    action = next((w for i, w in enumerate(low) if w.endswith("ing") and len(w) > 5 and w not in _NOT_ACTIONS
+                   and w not in " ".join(nouns).lower()
+                   and (i + 1 >= len(low) or low[i + 1] not in CONCRETE)), "")  # not a modifier: "fishing boats"
+    season = next((w for w in low if w in SEASON_WORDS), "")
+    year = next((y for y in ent.years if y < 1990), None)
+    when = str(year) if year else (era_label(bc.era) if bc.era and bc.era < 1990 else "")
+    if not (name or setting or action or season):
+        name = _beat_name(bc.topic, [], [])  # the film's own name as the context of a bare noun
+    if not (name or setting or action or season or when):
+        return []
+
+    def words(parts: list[str]) -> list[str]:  # one query, each word once whatever its case
+        seen: list[str] = []
+        for w in " ".join(x for x in parts if x).split():
+            if w.lower() not in (x.lower() for x in seen):
+                seen.append(w)
+        return [" ".join(seen)]
+
+    return _queries([words([name, *nouns, action, season, when, view]),
+                     words([name, *nouns, setting, season, when, view]),
+                     words([name, nouns[0], when, view, medium])])
+
+
 CTA_RE = re.compile(r"\b(subscribe|enjoyed this|leave a comment|like this video|this channel|next video)\b", re.I)
 BASE_AVOID = ["people talking to camera", "on-screen text", "watermarks or channel logos"]
 
@@ -491,6 +576,7 @@ def footage_ideas(bc: BeatContext, ent: BeatEntities) -> list[VisualIdea]:
         queries = _queries([[place if place not in subj else "", *subj[:2], view, era, kind],
                             [*subj[:2], view, era, kind], [place, subj[0]], [subj[0], view, "film" if old else "footage"],
                             [*subj[:2], view or ("historical" if old else "documentary")]])
+        queries = situation_queries(bc, ent, subj, place, kind, view) or queries
         activity = not wide and (bool(ent.people) or any(w.split()[-1] in ACTIVITY_NOUNS for w in subj))
         out.append(VisualIdea(beat_id=bc.beat.id, family="footage", intent=no_em_dash(intent),
                               must_show=subj[:2] + ([place] if place and k == 0 and place not in subj else []),
@@ -519,16 +605,18 @@ def still_ideas(bc: BeatContext, ent: BeatEntities) -> list[VisualIdea]:
     out.append(VisualIdea(beat_id=bc.beat.id, family="still", intent=no_em_dash(intent),
                           must_show=subjects + ([place] if place else []),
                           must_avoid=["on-screen text", "watermarks or channel logos"] + era_avoid(bc.era),
-                          queries=_queries([[place, *subjects, era, medium], [*subjects, era, medium],
-                                            [place, subjects[0], medium], [subjects[0], medium],
-                                            [*subjects[:2], "historical" if bc.era and bc.era < 1990 else "documentary"]]),
+                          queries=situation_queries(bc, ent, subjects, place, medium)
+                          or _queries([[place, *subjects, era, medium], [*subjects, era, medium],
+                                       [place, subjects[0], medium], [subjects[0], medium],
+                                       [*subjects[:2], "historical" if bc.era and bc.era < 1990 else "documentary"]]),
                           priority=0.55, opening_safe=bool(ent.people)))
     if len(out) < 2:
         detail = (ent.nouns[1:2] or ent.nouns[:1] or [bc.topic])[0]
         out.append(VisualIdea(beat_id=bc.beat.id, family="still",
                               intent=f"Close detail {medium} of {noun_phrase(detail)}.",
                               must_show=[detail], must_avoid=["on-screen text", "watermarks"] + era_avoid(bc.era),
-                              queries=_queries([[detail, medium], [detail, era], [detail, "close up"]]),
+                              queries=situation_queries(bc, ent, [detail], place, medium, "close up")
+                              or _queries([[detail, medium], [detail, era], [detail, "close up"]]),
                               priority=0.4, opening_safe=False))
     return out
 

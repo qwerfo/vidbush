@@ -28,6 +28,14 @@ def _title(hit: dict[str, Any], kind: str) -> str:
     return (", ".join(tags[:3]).capitalize() if tags else f"Pixabay {kind} {hit.get('id')}")
 
 
+def _preview(hit: dict[str, Any], renditions: list[dict[str, Any]]) -> dict[str, str]:
+    """{"thumbnail": url} from a rendition's preview frame (firstlook reads it before any download)."""
+    for v in renditions:
+        if v.get("thumbnail"):
+            return {"thumbnail": str(v["thumbnail"])}
+    return {}
+
+
 def parse_videos(data: dict[str, Any], settings: Settings) -> list[RawResult]:
     out = []
     for hit in data.get("hits") or []:
@@ -41,7 +49,7 @@ def parse_videos(data: dict[str, Any], settings: Settings) -> list[RawResult]:
                              title=_title(hit, "video"), author=hit.get("user", ""), licence=LICENCE, media="video",
                              width=int(best.get("width") or 0), height=int(best.get("height") or 0),
                              duration=float(hit.get("duration") or 0), download_url=best["url"], score=0.6,
-                             extra={"tags": _tags(hit)}))  # every tag counts for relevance, not only the title's three
+                             extra={"tags": _tags(hit), **_preview(hit, renditions)}))  # every tag counts for relevance
     return out
 
 

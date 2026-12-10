@@ -119,7 +119,7 @@ class ArchiveAdapter(BaseAdapter):
 
     def search(self, query: str, media: Media, n: int, settings: Settings,
                shot: Optional[Shot] = None) -> list[RawResult]:
-        """Subject and year first (base.archive_queries), the subject alone only when that finds nothing.
+        """The forms of base.archive_queries in turn, each only when the one before it finds nothing.
         Ranked by the engine's relevance: run 3 sorted by downloads, which put popular films first."""
         mt = "movies" if media == "video" else "image"
         out: list[RawResult] = []
