@@ -28,6 +28,7 @@ BLACK_MIN_S = 0.5
 BLACK_PIX_TH = 0.08  # a pixel darker than this share of full scale counts as black
 FADE_SLACK_S = 0.1
 GATE_FACE_SAMPLES = (0.1, 0.3, 0.5, 0.7, 0.9)
+FACE_AGAIN_S = (-0.1, 0.1)  # a cut face must be found again this close by: trees and bark make one for a single frame
 EPS = 1e-3
 
 
@@ -201,8 +202,20 @@ def clip_face_cuts(shot: Shot, profile: Any, settings: Any) -> list[str]:
     sar = vs.get("sample_aspect_ratio", "1:1")
     ana = "scale=trunc(iw*sar/2)*2:ih,setsar=1" if sar not in ("1:1", "0:1", "N/A", "") else ""
     times = tuple(round(plan.start + plan.read * k, 3) for k in GATE_FACE_SAMPLES)
-    faces = _clip_faces(str(p), p.stat().st_mtime_ns, times, fc.chain(ana, fc.crop_fraction(c.crop)))
-    return [f"face at {f[0]:.2f},{f[1]:.2f} cut by the crop" for f in faces if not _inside(f, win, band)]
+    seen = lambda *at: _clip_faces(str(p), p.stat().st_mtime_ns, at, fc.chain(ana, fc.crop_fraction(c.crop)))  # noqa: E731
+    out = []
+    for t in times:
+        for f in seen(t):
+            if not _inside(f, win, band) and any(
+                    _same_face(f, g) for d in FACE_AGAIN_S for g in seen(round(max(0.0, t + d), 3))):
+                out.append(f"face at {f[0]:.2f},{f[1]:.2f} cut by the crop")
+    return out
+
+
+def _same_face(a: Sequence[float], b: Sequence[float]) -> bool:
+    """Two boxes that share more than a third of the smaller one."""
+    w, h = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    return w > 0 and h > 0 and w * h * 3 > min((x[2] - x[0]) * (x[3] - x[1]) for x in (a, b))
 
 
 def face_cuts(shotlist: ShotList, profile: Any, settings: Any) -> list[dict[str, Any]]:

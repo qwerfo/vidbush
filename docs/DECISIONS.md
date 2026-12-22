@@ -966,3 +966,9 @@ One line each: the decision and why.
 - An overlay with under 3 s on screen appears up to 0.8 s before its words, else it is dropped; this runs before the picture repairs so a doomed overlay never blocks one.
 - The small still cap may no longer lengthen an AI still neighbour past 4 s.
 - The replay counts a name as shown when the ruling's own evidence (judge's reason included) names it, and counts shots without a picture.
+- Face search: each box is looked at again large, at five tilts and two sizes, by five cascades already installed. On 345 stored boxes labelled by eye all 190 real faces stay and false ones fall from 155 to 58. The limits were tuned on those same boxes. A box too flat to judge stays a face.
+- The gate fails a clip's cut face only when it is found again 0.1 s before or after; the crop still respects a face seen once.
+- Chart labels are written "239,000 men": separators from 1,000 up (years excepted), a space before a word unit, none before a sign.
+- An area on a map is framed by all its parts of at least 1% of its size that lie within 3 degrees of the rest, so Hawaii is whole and France is without Guiana.
+- A map panel draws the coordinates stored in the plan; a name is looked up only when none are stored.
+- A shot whose graphic was dropped is filled before the render: own real picture, the previous picture held, own AI still where the rulings allow it, own loose picture, film picture. The shot keeps its cut, so the hold is a second shot of the same picture.

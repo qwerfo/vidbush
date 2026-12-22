@@ -100,6 +100,60 @@ def _faces(grey: np.ndarray, min_share: float = 1 / 25) -> list[tuple[int, int, 
 
 Box = tuple[float, float, float, float]
 
+VERIFY_PX = 200  # a found box is looked at again this large, the face filling half of it
+VERIFY_ANGLES = (-30, -15, 0, 15, 30)
+VERIFY_ZOOMS = (1.0, 1.15)  # the cascades are touchy about size: a face passes at one of these
+FLAT_STD = 15.0  # a crop with less contrast than this can not be told either way
+
+
+def _cascade(name: str) -> Any:
+    if not hasattr(_LOCAL, name):
+        setattr(_LOCAL, name, cv2.CascadeClassifier(cv2.data.haarcascades + f"haarcascade_{name}.xml"))
+    return getattr(_LOCAL, name)
+
+
+def _raw_hits(name: str, img: np.ndarray) -> int:
+    """Unmerged windows of one cascade where a centred face has them: a face gives many, texture few."""
+    if name == "eye":
+        found = _cascade(name).detectMultiScale(img, 1.05, 0, minSize=(16, 16), maxSize=(45, 45))
+        return sum(50 < x + w / 2 < 150 and 55 < y + h / 2 < 110 for x, y, w, h in found)
+    found = _cascade(name).detectMultiScale(img, 1.05, 0, minSize=(60, 60), maxSize=(150, 150))
+    return sum(abs(x + w / 2 - 100) < 30 and abs(y + h / 2 - 100) < 30 for x, y, w, h in found)
+
+
+def is_face(grey: np.ndarray, box: tuple[int, int, int, int]) -> bool:
+    """Second look at a box the search found. The search cascades take bark, windows and folded cloth for faces;
+    a real one answers several cascades at once when it is seen large and tilted a little. The limits are set on
+    345 boxes from stored films labelled by eye: no real face lost of 190, 58 of 155 false ones left. A crop too
+    flat to judge stays a face: a cut face is worse than a picture shown smaller."""
+    return any(_answers(grey, box, zoom) for zoom in VERIFY_ZOOMS)
+
+
+def _answers(grey: np.ndarray, box: tuple[int, int, int, int], zoom: float) -> bool:
+    x, y, w, h = box
+    r = round(max(w, h) * zoom)
+    pad = r + 2
+    g = cv2.copyMakeBorder(grey, pad, pad, pad, pad, cv2.BORDER_REPLICATE)
+    cx, cy = round(x + w / 2) + pad, round(y + h / 2) + pad
+    crop = cv2.resize(g[cy - r:cy + r, cx - r:cx + r], (VERIFY_PX, VERIFY_PX), interpolation=cv2.INTER_CUBIC)
+    if crop.std() < FLAT_STD:
+        return True
+    front = alt = alt2 = profile = eyes = 0
+    mid = VERIFY_PX / 2
+    for angle in VERIFY_ANGLES:
+        img = cv2.warpAffine(crop, cv2.getRotationMatrix2D((mid, mid), angle, 1.0), (VERIFY_PX, VERIFY_PX),
+                             borderMode=cv2.BORDER_REPLICATE)
+        front += _raw_hits("frontalface_default", img)
+        alt += _raw_hits("frontalface_alt", img)
+        alt2 += _raw_hits("frontalface_alt2", img)
+        eyes += _raw_hits("eye", img)
+        profile += max(_raw_hits("profileface", img), _raw_hits("profileface", cv2.flip(img, 1)))
+    return (profile >= 25  # turned away: the frontal cascades may see nothing
+            or (profile >= 12 and eyes >= 15)  # half turned, or the box is off centre
+            or (profile >= 4 and front + alt2 >= 6 and eyes >= 5)
+            or (alt >= 40 and eyes >= 30)  # straight on
+            or (front >= 30 and alt2 >= 6 and eyes >= 9))  # looking down
+
 
 def face_boxes(grey: np.ndarray) -> tuple[Box, ...]:
     """Every face of at least FACE_MIN of the height in a grey picture: padded 0..1 boxes (x0, y0, x1, y1)."""
@@ -109,6 +163,8 @@ def face_boxes(grey: np.ndarray) -> tuple[Box, ...]:
         h, w = grey.shape[:2]
     out = []
     for x, y, fw, fh in _faces(grey, FACE_MIN):
+        if not is_face(grey, (x, y, fw, fh)):
+            continue
         px, py = fw * FACE_PAD, fh * FACE_PAD
         out.append((max(0.0, (x - px) / w), max(0.0, (y - py) / h), min(1.0, (x + fw + px) / w),
                     min(1.0, (y + fh + py) / h)))
