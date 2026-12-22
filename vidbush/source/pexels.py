@@ -36,7 +36,8 @@ def parse_videos(data: dict[str, Any], settings: Settings) -> list[RawResult]:
         out.append(RawResult(source="pexels", url=v.get("url", ""), page_url=v.get("url", ""), title=title,
                              author=user.get("name", ""), licence=LICENCE, media="video",
                              width=int(f.get("width") or 0), height=int(f.get("height") or 0),
-                             duration=float(v.get("duration") or 0), download_url=f["link"], score=0.6))
+                             duration=float(v.get("duration") or 0), download_url=f["link"], score=0.6,
+                             extra={"thumbnail": str(v.get("image") or "")} if v.get("image") else {}))
     return out
 
 

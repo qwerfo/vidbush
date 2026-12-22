@@ -95,7 +95,7 @@ class NaraAdapter(BaseAdapter):
 
     def search(self, query: str, media: Media, n: int, settings: Settings,
                shot: Optional[Shot] = None) -> list[RawResult]:
-        """Subject and year first (base.archive_queries), the subject alone only when that finds nothing."""
+        """The forms of base.archive_queries in turn, each only when the one before it finds nothing."""
         headers = {"x-api-key": settings.key(self.key_name), "Accept": "application/json"}
         out: list[RawResult] = []
         for q in base.archive_queries(query, self.keyword_words):

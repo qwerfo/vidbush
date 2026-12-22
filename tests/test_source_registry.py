@@ -161,5 +161,5 @@ def test_still_shot_falls_back_to_video_frames(ctx, monkeypatch, tiny_library) -
 
 def test_no_queries_uses_intent(ctx) -> None:
     shot = _shot(0, ShotType.footage, queries=[])
-    assert registry.shot_queries(shot) == ["a steamship at sea"]
+    assert registry.shot_queries(shot) == ["steamship sea"]  # the specific words of the intent (S5)
     assert registry.source_all(_shotlist([shot]), ctx).shots[0].candidates

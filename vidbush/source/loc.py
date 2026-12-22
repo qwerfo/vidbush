@@ -96,7 +96,7 @@ class LocAdapter(BaseAdapter):
     def search(self, query: str, media: Media, n: int, settings: Settings,
                shot: Optional[Shot] = None) -> list[RawResult]:
         url = FILMS if media == "video" else PHOTOS
-        for q in base.archive_queries(query, self.keyword_words):  # the plain form only when the first finds nothing
+        for q in base.archive_queries(query, self.keyword_words):  # each form only when the one before it finds nothing
             data = base.http_get_json(url, params={"q": q, "fo": "json", "c": max(n, 5)}, headers=ACCEPT,
                                       timeout=self.timeout(settings))
             res = parse_search(data, media)

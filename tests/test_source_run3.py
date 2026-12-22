@@ -52,8 +52,10 @@ def test_every_word_engines_send_short_queries(monkeypatch, settings) -> None:
     for a in (WikimediaAdapter(), ArchiveAdapter(), NasaAdapter(), LocAdapter()):
         a.search("vintage photo of a red sled dog team crossing ice", "image", 4, settings)
     sent = [q for q in sent if q != "None"]  # v2: Wikimedia asks Wikidata for the entity first (no hit here)
-    assert sent[0] == "red sled dog filetype:bitmap" and sent[1].startswith("(red sled dog)")
-    assert sent[2] == sent[3] == "red sled dog"
+    # each engine sends the situation form, then the classic form only because the first found nothing
+    assert sent == ["red sled dog team filetype:bitmap", "red sled dog filetype:bitmap",
+                    "(red sled dog team) AND mediatype:(image)", "(red sled dog) AND mediatype:(image)",
+                    "red sled dog team", "red sled dog", "red sled dog team", "red sled dog"]
 
 
 class _ShortAdapter:
@@ -80,9 +82,9 @@ def test_queries_that_shorten_alike_share_one_search(make_ctx) -> None:
     ctx = make_ctx(mode="script")
     a = _ShortAdapter()
     shot = Shot(id="s1", index=0, beat_id="b", start=0, end=4, duration=4, type=ShotType.image, intent="atlas")
-    first = registry._search_one(a, "National Atlas of the United States map Alaska", "image", 4, shot, ctx)
-    second = registry._search_one(a, "National Atlas United States page", "image", 4, shot, ctx)
-    assert a.sent == ["National Atlas United"] and [r.url for r in first] == [r.url for r in second]
+    first = registry._search_one(a, "National Atlas of the United States map photograph", "image", 4, shot, ctx)
+    second = registry._search_one(a, "National Atlas of the United States map archival photo", "image", 4, shot, ctx)
+    assert a.sent == ["National Atlas of the United States map"] and [r.url for r in first] == [r.url for r in second]
     assert throttle.spent(registry.run_id(ctx))["wikimedia"] == 1
 
 
@@ -92,10 +94,11 @@ def test_a_shot_never_sends_one_request_twice(make_ctx, monkeypatch) -> None:
     monkeypatch.setattr(registry, "cache_get", lambda *x, **k: None)  # only the in-shot check can stop the repeat
     monkeypatch.setattr(registry, "cache_put", lambda *x, **k: None)
     shot = Shot(id="s1", index=0, beat_id="b", start=0, end=4, duration=4, type=ShotType.image, intent="atlas",
-                queries=["National Atlas of the United States map", "National Atlas United page", "Juneau harbor"])
+                queries=["National Atlas of the United States map", "National Atlas of the United States map photo",
+                         "Juneau harbor"])
     with registry.SearchPools([a]) as pools:
         registry._search_all([shot], [a], ctx, pools)
-    assert a.sent == ["National Atlas United", "Juneau harbor"]
+    assert a.sent == ["National Atlas of the United States map", "Juneau harbor"]
 
 
 def test_a_slow_host_never_holds_back_another_hosts_rounds(make_ctx, monkeypatch) -> None:
