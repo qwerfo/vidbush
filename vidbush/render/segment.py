@@ -269,24 +269,44 @@ def _video_input(cand: Candidate, path: Path, plan: FootagePlan, settings: Setti
 FACE_SAMPLES = (0.1, 0.3, 0.5, 0.7, 0.9)  # shares of the read window searched for faces; the gate checks the same
 
 
+FACE_AGAIN_S = (-0.1, 0.1)  # a face must be found again this close by: trees and bark make one for a single frame
+
+
 @functools.lru_cache(maxsize=512)
 def _clip_faces(path: str, mtime_ns: int, times: tuple[float, ...], pre: str) -> tuple[tuple[float, ...], ...]:
-    """Face boxes (0..1 of the picture after pre) found in frames of a clip at the given seconds."""
+    """Face boxes (0..1 of the picture after pre) found at the given seconds of a clip and again a moment before
+    or after."""
+    out: list[tuple[float, ...]] = []
+    for t in times:
+        found = _frame_faces(path, mtime_ns, t, pre)
+        for d in FACE_AGAIN_S:
+            if not found:
+                break
+            again = _frame_faces(path, mtime_ns, round(max(0.0, t + d), 3), pre)
+            out += [f for f in found if any(_same_face(f, g) for g in again)]
+            found = tuple(f for f in found if f not in out)
+    return tuple(out)
+
+
+@functools.lru_cache(maxsize=2048)
+def _frame_faces(path: str, mtime_ns: int, t: float, pre: str) -> tuple[tuple[float, ...], ...]:
     import cv2
 
     from ..mg.layouts.placement import FACE_W, face_boxes
-    out: list[tuple[float, ...]] = []
-    for t in times:
-        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{t:.3f}", "-i", path, "-frames:v", "1",
-               "-vf", fc.chain(pre, f"scale={FACE_W}:-2", "format=gray"), "-f", "image2pipe", "-vcodec", "png", "-"]
-        try:
-            png = subprocess.run(cmd, capture_output=True, timeout=60).stdout
-            grey = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_GRAYSCALE) if png else None
-        except (OSError, subprocess.SubprocessError):
-            grey = None
-        if grey is not None:
-            out.extend(face_boxes(grey))
-    return tuple(out)
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{t:.3f}", "-i", path, "-frames:v", "1",
+           "-vf", fc.chain(pre, f"scale={FACE_W}:-2", "format=gray"), "-f", "image2pipe", "-vcodec", "png", "-"]
+    try:
+        png = subprocess.run(cmd, capture_output=True, timeout=60).stdout
+        grey = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_GRAYSCALE) if png else None
+    except (OSError, subprocess.SubprocessError):
+        grey = None
+    return tuple(face_boxes(grey)) if grey is not None else ()
+
+
+def _same_face(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
+    """Two boxes that share more than a third of the smaller one."""
+    w, h = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    return w > 0 and h > 0 and w * h * 3 > min((x[2] - x[0]) * (x[3] - x[1]) for x in (a, b))
 
 
 def clip_faces(cand: Candidate, path: Path, plan: FootagePlan) -> tuple[tuple[float, ...], ...]:
@@ -302,10 +322,13 @@ def clip_faces(cand: Candidate, path: Path, plan: FootagePlan) -> tuple[tuple[fl
 
 
 def keyframe_faces(cand: Candidate) -> tuple[tuple[float, ...], ...]:
-    """Faces on a clip's stored keyframes, in the space of its candidate crop."""
+    """Faces on a clip's stored keyframes, in the space of its candidate crop. One seen on a single keyframe of
+    several is left to the played frames, which are searched closer: map print, wheels and domes make those."""
     from ..mg.layouts.placement import faces_in_crop, faces_of
     crop = cand.crop if cand.crop and len(cand.crop) == 4 else None
-    return tuple(f for k in cand.keyframes if k and Path(k).is_file() for f in faces_in_crop(faces_of(k), crop))
+    frames = [faces_in_crop(faces_of(k), crop) for k in cand.keyframes if k and Path(k).is_file()]
+    return tuple(f for i, own in enumerate(frames) for f in own if len(frames) == 1
+                 or any(_same_face(f, g) for j, other in enumerate(frames) if j != i for g in other))
 
 
 def video_window(cand: Candidate, path: Path, plan: FootagePlan, aspect: float,
