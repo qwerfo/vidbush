@@ -540,3 +540,6 @@ def score_many(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: Optional[
         todo = [p for p, res in zip(todo, results) if res is None]
     for _, cand in todo:  # still unjudged after the waits: left unscored (counts as 0), never a hard reject
         cand.judge_reason = "judge unavailable (no provider answered)"
+    if todo:  # no judge left (a balance floor, an empty relay): stop the stage; resume rescores from the reply cache
+        raise ProviderError(f"all providers failed for judge: {len(todo)} candidates unjudged after "
+                            f"{sum(OUTAGE_WAITS_S):.0f} s of waits; resume the project when a judge pair passes")

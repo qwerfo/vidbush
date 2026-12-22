@@ -165,7 +165,10 @@ class Seats:
         except OSError:
             return {}
         if self._gate_cache[0] != mtime:
-            self._gate_cache = (mtime, pair_probe.load(path))
+            data = pair_probe.load(path)
+            if not data:  # read while another process replaced it (Windows): keep the last good read, retry later
+                return self._gate_cache[1]
+            self._gate_cache = (mtime, data)
         return self._gate_cache[1]
 
     def _gated(self, role: str, specs: list[ProviderSpec]) -> list[ProviderSpec]:
@@ -337,6 +340,9 @@ class Seats:
             return res
 
         provs = [p for p in self.providers_for(role) if p.configured]
+        if not provs and self.gate_on() and role in LLM_ROLES | VISION_ROLES and not self.settings.allow_mock_fallback                 and any(p.configured for p in self.providers_for(role, gated=False)):
+            # the gate refused every configured pair: an outage of trusted pairs, never a mock verdict
+            raise ProviderError(f"all providers failed for {role}: no configured pair has passed the live probe")
         if provs and cache_req is not None:
             # one lookup per request over every provider of the role, before any provider is tried or the cap
             # checked: a stored reply is served whichever provider is first, up or down tonight

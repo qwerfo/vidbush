@@ -9,6 +9,8 @@ came back, so a person can check the adapters that were built offline:
     python -m vidbush.live_probe openlux            # OpenLux :floor route check per model in use (see PROVIDER_NOTES)
     python -m vidbush.live_probe pairs [--only p,q:model] # every provider and model pair of every LLM and vision role:
                                                     # the gate checks (providers/pair_probe.py), table, gate file
+    python -m vidbush.live_probe calibrate provider:model  # a vision stand-in scores CALIBRATE_N stored run 3
+                                                    # pictures; calibrated when the median gap to Gemini <= 10
     python -m vidbush.live_probe algrow             # one short Algrow narration, then script alignment
     python -m vidbush.live_probe algrow --credits   # Algrow credit balance only, no audio made
     python -m vidbush.live_probe elevate            # one short Elevate narration, then script alignment
@@ -165,6 +167,59 @@ def probe_pairs(only: str = "") -> None:
               + (f"  [{e.get('error', '')[:120]}]" if not e["passed"] else ""))
 
 
+CALIBRATE_PROJECT = "E:/coding projects/Vidbush/output/alaska_run3"  # the render Adam liked, judged by Gemini
+CALIBRATE_N = 20
+CALIBRATE_MAX_GAP = 10.0
+
+
+def probe_calibrate(pair: str, project: str = CALIBRATE_PROJECT) -> None:
+    """Adam (2026-12-10): another model stands in for a Gemini vision role only after it scores CALIBRATE_N stored
+    pictures of alaska_run3 with a median gap of at most CALIBRATE_MAX_GAP points to Gemini's stored scores. The
+    stand-in judges with the current judge prompt; the result is saved on its gate entry (calibrated)."""
+    import statistics
+    from types import SimpleNamespace
+    from .judge import judge as J
+    from .models import ShotList
+    from .providers import pair_probe
+    from .util import read_json
+    seats, out = _seats()
+    name, model = pair.split(":", 1)
+    spec = next((p for r in ROLES for p in seats.providers_for(r, gated=False)
+                 if p.name == name and p.model == model and p.configured), None)
+    if spec is None:
+        raise SystemExit(f"{pair} is not a configured pair of any role in config/seats.yaml")
+    root = Path(project)
+    sl = ShotList.model_validate(read_json(root / "shotlist.json"))
+    pool = [(s, c) for s in sl.shots for c in s.candidates if c.score is not None and c.source.value != "ai_image"
+            and c.keyframes and Path(c.keyframes[0]).exists()]
+    picked = [pool[int(i * len(pool) / CALIBRATE_N)] for i in range(min(CALIBRATE_N, len(pool)))]
+    entry = {"provider": spec.name, "model": spec.model, "options": spec.options}
+    seats.settings.seats = {**seats.settings.seats, "probe_gate": False,
+                            "roles": {**seats.settings.seats.get("roles", {}), "judge": [
+                                {"provider": spec.name, "model": spec.model, "options": entry["options"]}]}}
+
+    def maybe_load(n: str, m: Any) -> Any:
+        f = root / "work" / f"{n}.json"
+        return m.model_validate(read_json(f)) if f.exists() else None
+    ctx = SimpleNamespace(seats=seats, settings=seats.settings, stage="calibrate", log=seats.log, maybe_load=maybe_load)
+    beats, words = J.narration_by_beat(ctx), J.narration_words(ctx)
+    gaps = []
+    for s, c in picked:
+        got = J.score_candidate(s, c.model_copy(deep=True), ctx, beats.get(s.beat_id, ""),
+                                J.spoken_in(words, s.start, s.end))[0]
+        if got is not None:
+            gaps.append(abs(float(got) - float(c.score)))
+    median = statistics.median(gaps) if len(gaps) == len(picked) else None
+    ok = median is not None and median <= CALIBRATE_MAX_GAP
+    path = pair_probe.gate_path(seats.settings)
+    key = pair_probe.pair_key(spec.name, spec.model)
+    gate = pair_probe.load(path).get(key) or {"provider": spec.name, "model": spec.model, "passed": False}
+    pair_probe.save_entry(path, key, {**gate, "calibrated": ok, "calibration": {
+        "median_gap": median, "scored": len(gaps), "of": len(picked), "usd": round(seats.tracker.total_usd, 4)}})
+    print(json.dumps({"pair": key, "calibrated": ok, "median_gap": median, "scored": len(gaps),
+                      "usd": round(seats.tracker.total_usd, 4)}))
+
+
 def probe_tts(provider: str, credits_only: bool) -> None:
     """One short narration on an audio only tts seat (algrow_tts, elevate_tts), then script alignment."""
     from .audio import align
@@ -194,7 +249,7 @@ def probe_tts(provider: str, credits_only: bool) -> None:
 
 def main(argv: Any = None) -> None:
     ap = argparse.ArgumentParser(prog="python -m vidbush.live_probe", description=__doc__.split("\n")[0])
-    ap.add_argument("probe", choices=["seats", "anthropic", "stream", "algrow", "elevate", "openlux", "pairs"])
+    ap.add_argument("probe", choices=["seats", "anthropic", "stream", "algrow", "elevate", "openlux", "pairs", "calibrate"])
     ap.add_argument("provider", nargs="?", default="closerouter")
     ap.add_argument("--role", default="", help="role whose seat entry to use (default: director, or editor)")
     ap.add_argument("--only", default="", help="pairs: comma list of providers or provider:model to probe (default: all)")
@@ -203,6 +258,8 @@ def main(argv: Any = None) -> None:
     a = ap.parse_args(argv)
     if a.probe == "seats":
         probe_seats()
+    elif a.probe == "calibrate":
+        probe_calibrate(a.provider)
     elif a.probe == "pairs":
         probe_pairs(a.only)
     elif a.probe == "openlux":
