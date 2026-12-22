@@ -167,6 +167,8 @@ class VdaClient:
             path = self._save(link, dest)
         except VdaError:  # a link cut off mid file is fetched once more (the job is already paid)
             path = self._save(link, dest)
+        from .base import count_bytes
+        count_bytes(url, path.stat().st_size if path.exists() else 0)
         return path, dict(got.get("info") or {})
 
     def subtitles(self, url: str, lang: str = "en") -> str:

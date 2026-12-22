@@ -318,12 +318,23 @@ GOLDEN = json.loads(r"""
 """)
 
 
+# The search query builders are the default under every prompt set (docs/DECISIONS.md, Sourcing): with the
+# setting empty they send the situation forms too, and GOLDEN keeps their original text only as the
+# fallback evidence below.
+SEARCH_DEFAULT = ("archive_query", "archive_queries", "sent_query", "shot_queries", "ideas")
+
+
 def test_setting_empty_sends_exactly_the_original_text():
     assert prompt_set.active() == ""
     got = _cases()
     assert set(got) == set(GOLDEN)
     for name in GOLDEN:
-        assert got[name] == GOLDEN[name], name
+        if name not in SEARCH_DEFAULT:
+            assert got[name] == GOLDEN[name], name
+    prompt_set.use("fable1")
+    fable = _cases()
+    for name in SEARCH_DEFAULT:
+        assert got[name] == fable[name] != GOLDEN[name], name
 
 
 def test_fable1_changes_every_rewritten_site():
@@ -357,11 +368,11 @@ def test_fable1_archive_query_keeps_the_name_whole_and_one_situation_word():
 
 
 def test_fable1_archive_queries_fall_back_to_the_classic_forms():
-    classic = {q: base.archive_queries(q, 3) for q in QUERIES}
+    classic = dict(zip(QUERIES, GOLDEN["archive_queries"]))
     prompt_set.use("fable1")
     for q, old in classic.items():
         new = base.archive_queries(q, 3)
-        assert new[0] == base.archive_query_fable1(q, 3)
+        assert new[0] == base.archive_query(q, 3)
         assert [x for x in new if x in old] == old  # nothing found today is lost, same order
         assert len(new) <= len(old) + 1 and len(set(new)) == len(new)
 

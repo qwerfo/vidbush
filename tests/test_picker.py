@@ -12,7 +12,8 @@ from vidbush.plan import edit as E
 from test_plan_edit import AFTER_OPENING, jpg, picks, pool, recs, shots  # noqa: F401  (fixtures)
 from test_plan_helpers import FakeSeats
 
-FILLED = {"pick", "resource", "fitting", "restate", "hold", "ai_still", "loose", "pick_no_document", "none"}
+FILLED = {"pick", "resource", "fitting", "restate", "hold", "removed_pick", "ai_still", "loose", "pick_no_document",
+          "none"}
 
 
 def ids(out):
@@ -99,25 +100,83 @@ def test_identity_words_in_the_named_field_are_accepted(harbour, recs):
     assert E.resolve(p, sh, 0, recs, {})[0]["_cand"].id == "real1"
 
 
-@pytest.mark.parametrize("identity, field, problem", [
-    ("", "title", "not in the record's title"),
-    ("Juneau Harbour", "description", "not in the record's description"),
-    ("1931", "title", "do not name Juneau Harbour"),
-    ("Juneau Harbour", "shows", "identity_field must be one of"),
-])
-def test_identity_not_supported_is_refused(harbour, recs, identity, field, problem):
+@pytest.mark.parametrize("identity, field", [("", "title"), ("Juneau Harbour", "description"),
+                                             ("Juneau Harbour", "shows")])
+def test_identity_the_record_supports_passes_whatever_the_quote(harbour, recs, identity, field):
+    """The check asks whether the record supports the thing, not whether the picker quoted it well: the
+    record's title names Juneau Harbour, so a missing quote or a slipped field does not remove the pick."""
     sh = named(shots([3.0]))
     p, errors = E.check(picks({"pick": 1, "identity": identity, "identity_field": field}), sh, harbour, recs, {}, 0)
-    assert any(problem in e and "is not shown to be Juneau Harbour" in e for e in errors)
-    out = E.resolve(p, sh, 0, recs, {})
+    assert errors == []
+
+
+@pytest.mark.parametrize("identity", ["", "1931", "boats"])
+def test_identity_the_record_does_not_support_is_refused(harbour, recs, identity):
+    recs["real1"]["source_facts"]["title"] = "Boats at a quay 1931"
+    recs["real1"]["visual"]["shows"] = "boats at a quay"
+    sh = named(shots([3.0]))
+    p, errors = E.check(picks({"pick": 1, "identity": identity, "identity_field": "title"}), sh, harbour, recs, {}, 0)
+    assert any("is not shown to be Juneau Harbour" in e for e in errors)
+    out = E.resolve(p, sh, 0, recs, {}, harbour)
     assert out[0]["_cand"] is None and "does not show it is Juneau Harbour" in out[0]["resolved"]
 
 
-def test_identity_by_the_real_things_date(harbour, recs):
+def test_a_date_alone_never_identifies(harbour, recs):
     sh = shots([3.0])
-    sh[0]["plan"]["real_thing"] = {"name": "the opening", "kind": "place", "date": "1931"}
+    sh[0]["plan"]["real_thing"] = {"name": "the opening", "kind": "event", "date": "1931"}
     _, errors = E.check(picks({"pick": 1, "identity": "1931", "identity_field": "title"}), sh, harbour, recs, {}, 0)
+    assert any("is not shown to be the opening" in e for e in errors)
+
+
+def test_distinguishing_words_are_the_proper_nouns():
+    assert E.distinguishing("Destroyer alongside the East Mole, Dunkirk") == ["dunkirk"]
+    assert E.distinguishing("Juneau Harbour") == ["juneau"]
+    assert E.distinguishing("Port of Dunkirk") == ["dunkirk"]
+    assert E.distinguishing("Statehood parade float") == ["statehood"]
+    assert E.distinguishing("a sled dog team 1925") == ["sled", "dog", "team"]
+
+
+def test_most_proper_nouns_of_a_descriptive_name_pass(harbour, recs):
+    """dunkirk_v2 shot_048: the record names the Mole at Dunkirk, the plan's name adds 'alongside the East'."""
+    quote = "British troops boarding the destroyer HMS VANQUISHER at low tide from the Mole at Dunkirk"
+    recs["real1"]["source_facts"]["title"] = quote
+    sh = named(shots([3.0]), "Destroyer alongside the East Mole, Dunkirk")
+    _, errors = E.check(picks({"pick": 1, "identity": quote, "identity_field": "title"}), sh, harbour, recs, {}, 0)
     assert errors == []
+    sh = named(shots([3.0]), "Brighton Palace Pier")
+    _, errors = E.check(picks({"pick": 1, "identity": quote, "identity_field": "title"}), sh, harbour, recs, {}, 0)
+    assert errors
+
+
+@pytest.mark.parametrize("title, ok", [("Leonhard Seppala with his dogs", True), ("Seppala and Togo, 1925", True),
+                                       ("Mrs. Seppala at Nome", True), ("Gunnar Kaasen with Balto", False),
+                                       ("Constance Seppala at home", False)])
+def test_a_named_person_needs_the_name(harbour, recs, title, ok):
+    recs["real1"]["source_facts"]["title"] = title
+    sh = named(shots([3.0]), "Leonhard Seppala", "person")
+    _, errors = E.check(picks({"pick": 1, "identity": title, "identity_field": "title"}), sh, harbour, recs, {}, 0)
+    assert (errors == []) is ok
+
+
+def test_a_quote_from_another_card_takes_that_card(harbour, recs):
+    """The picker wrote card 1 for the picture whose record it quoted (card 2): code takes card 2."""
+    recs["real2"]["source_facts"]["title"] = "Fishing fleet in Juneau Harbour, 1931"
+    recs["real1"]["source_facts"]["title"] = "A street"
+    recs["real1"]["visual"]["shows"] = "a street"
+    sh = named(shots([3.0]))
+    p, errors = E.check(picks({"pick": 1, "identity": "Fishing fleet in Juneau Harbour", "identity_field": "title"}),
+                        sh, harbour, recs, {}, 0)
+    assert errors == [] and p[0]["pick"] == 2 and p[0]["_cand"].id == "real2" and p[0]["_moved"]
+
+
+def test_a_pick_the_identity_check_removes_stays_a_fill(harbour, recs):
+    recs["real1"]["source_facts"]["title"] = "Boats at a quay"
+    recs["real1"]["visual"]["shows"] = "boats at a quay"
+    sh = named(shots([3.0]), "Juneau Harbour", "person")  # a person: no AI still may stand in
+    e, _, _ = run_ladder(sh, harbour, recs, picks({"pick": 1, "identity": "", "identity_field": "title"}),
+                         llm=NO_RESTATE)
+    p = e["picks"][0]
+    assert p["filled_by"] == "removed_pick" and p["_cand"].id == "real1" and not p.get("label")
 
 
 # ---------------------------------------------------------------- document words
@@ -460,6 +519,7 @@ def test_an_empty_description_is_not_cached_or_offered(still, tmp_path):
 
 
 def test_one_shared_name_word_is_not_identity(harbour, recs):
+    recs["real1"]["source_facts"]["title"] = "Harbour office 1931"
     recs["real1"]["source_facts"]["description"] = "the harbour master's office"
     sh = named(shots([3.0]))
     _, errors = E.check(picks({"pick": 1, "identity": "harbour", "identity_field": "description"}),
@@ -502,3 +562,51 @@ def test_a_re_sourced_ai_pick_is_checked_against_its_real_neighbours(pool, recs)
     assert "AI stills in a row" in lad._neighbour_problem(e, 2, 0)
     e["picks"][2]["_cand"] = pool[0]
     assert lad._neighbour_problem(e, 2, 0) == ""
+
+
+# ---------------------------------------------------------------- what the picker is offered
+
+
+def test_a_short_exact_title_beats_a_long_caption_in_the_shortlist(pool, recs):
+    long = Candidate(id="long", source=SourceKind.youtube, url="https://x/long", local_path=pool[0].local_path,
+                     title="Alaska travel vlog", description="celebrations parade crowd flags statehood day fun "
+                     "anchorage downtown summer music celebration people street")
+    short = Candidate(id="short", source=SourceKind.wikimedia, url="https://x/short", local_path=pool[0].local_path,
+                      title="Statehood celebration in Anchorage, 1958")
+    other = Candidate(id="other", source=SourceKind.youtube, url="https://x/other", local_path=pool[0].local_path,
+                      title="Crowd", description="statehood celebrations parade crowd flags downtown street people")
+    rows = [{"subject": "statehood celebrations in a downtown street", "words": "At the statehood celebrations in "
+             "Anchorage, people crowded the street", "real_thing": {"name": "Statehood celebration, Anchorage"}}]
+    kept, dropped = E.shortlist([long, other, short], {}, rows, limit=1)
+    assert [c.id for c in kept] == ["short"]
+
+
+def test_the_record_the_picker_reads_starts_with_the_source_title_uncut(pool, recs):
+    recs["real1"]["source_facts"]["title"] = "Dunkirk (2017) official trailer " + "x" * 300
+    e = E.prompt_record(1, pool[0], recs["real1"], {})
+    assert list(e)[:2] == ["n", "title"] and e["title"].startswith("Dunkirk (2017) official trailer")
+    assert e["title"].endswith("...") and "title" not in e["facts"]
+
+
+def test_clauses_left_empty_get_one_second_look_at_the_next_page(pool, recs, monkeypatch):
+    """The picker said nothing fits from the first page; the second call sees what the shortlist left out and
+    the neighbours' unused assets, and its real pick replaces the empty one."""
+    monkeypatch.setattr(E.DS, "describe_pool", lambda seats, cs, *a, **k: {c.id: recs[c.id] for c in cs})
+    monkeypatch.setattr(E.SH, "asset_card", lambda n, rec, d, tag: rec["frames"][0]["path"])
+    sh = shots([3.0, 3.0])
+    first, _ = E.check(picks(1, None), sh, pool[:1], recs, {}, 0)
+    first = E.resolve(first, sh, 0, recs, {}, pool[:1])
+    seats = FakeSeats(vision=[picks(None, 1)])
+    added, att = E.second_look(seats, {"scene": "s01"}, sh, narration(sh), pool[:1], recs, first,
+                               [pool[0], pool[2], pool[1]], None, {}, 0, [])
+    assert [c.id for c in added] == ["real2"]  # the used asset and the AI still are never offered again
+    assert first[0]["_cand"].id == "real1" and first[1]["_cand"].id == "real2" and first[1]["second_look"]
+    assert len(seats.vision_calls) == 1 and att[0]["step"] == "second_look"
+
+
+def test_the_planner_and_the_renderer_agree_on_what_a_small_still_is():
+    from vidbush.plan import edit as E
+    from vidbush.render.segment import small_still
+    for w, h in [(1280, 720), (1300, 700), (1280, 640), (416, 300), (3000, 2000)]:
+        c = Candidate(id="x", source=SourceKind.wikimedia, media="image", local_path="x.jpg", width=w, height=h)
+        assert E.small_still(c) == small_still(w, h, 1920, 1080), (w, h)

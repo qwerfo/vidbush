@@ -266,7 +266,7 @@ def _video_input(cand: Candidate, path: Path, plan: FootagePlan, settings: Setti
     return ["-ss", f"{plan.start:.3f}", "-t", f"{plan.read:.3f}", "-i", str(path)], chain
 
 
-FACE_SAMPLES = (0.1, 0.5, 0.9)  # shares of the read window where a clip is searched for faces
+FACE_SAMPLES = (0.1, 0.3, 0.5, 0.7, 0.9)  # shares of the read window searched for faces; the gate checks the same
 
 
 @functools.lru_cache(maxsize=512)
@@ -290,7 +290,7 @@ def _clip_faces(path: str, mtime_ns: int, times: tuple[float, ...], pre: str) ->
 
 
 def clip_faces(cand: Candidate, path: Path, plan: FootagePlan) -> tuple[tuple[float, ...], ...]:
-    """Faces in the part of a clip a shot plays (start, middle and end of its read window), in the 0..1 space
+    """Faces in the part of a clip a shot plays (FACE_SAMPLES of its read window), in the 0..1 space
     of the displayed picture (square pixels, after the candidate crop). A face that walks through counts."""
     vs = next((s for s in probe_cached(path).get("streams", []) if s.get("codec_type") == "video"), {})
     sar = vs.get("sample_aspect_ratio", "1:1")

@@ -906,24 +906,6 @@ One line each: the decision and why.
 - The mid-story loop (alaska_v3 300 to 390 s) stops after pass 2: its remaining faults are the picker's and the pool's, and the one code fix it led to (a still keyed by its URL) turns the repeats into black with these pools, so the renders keep the earlier state.
 - Packaging (QA frame check, thumbnails) is not run on the final renders: its vision pass ran over an hour per film and its output is not part of the verdict. The renders stop at assembly, which writes final.mp4 and runs the sound gate.
 
-## Rendering (parallel2, 2026-12-10, branch render/fix)
-
-- A crop is judged on what the viewer sees: faces must be whole inside the band between the letterbox bars, for still cover crops, both ends of every still move and video cover crops (`placement.face_origin` band).
-- A picture no cover crop can show with every face whole in that band is shown whole on its fill. Haar false positives (labels, textures) send some pictures there too; a smaller picture is accepted over a cut face.
-- Video crop faces come from three frames of the part the shot plays plus the stored keyframes (prod's `video_cover_at` source); the gate checks again on five frames.
-- A small still (too few pixels to cover the frame) is always framed on the house ground at 0.8 of the visible height, enlarged up to 2.5x, with a slow push; never tiny on a blurred fill.
-- A small still is on screen at most 4 s: the excess goes to neighbouring footage long enough to carry it or a full size still that stays under 9 s. Nothing new is chosen; a small still carrying a graphic, or with no neighbour that can carry the rest, keeps its length and is noted.
-- The small still cap runs at the end of the motion stage, so the mix follows the moved cuts.
-- The mix reruns whenever judge, visuals or motion rerun (the sound plan reads shot types, overlays and layouts). A picture swap alone still does not remix: the plan does not read the picture.
-- The picture gate runs after the segments and before the mux, and fails the run with every problem's timestamps; `render.gate: false` only reports. The 3.6 s assembly mechanics fixture runs with it off.
-- Black fails from 0.5 s at pixel threshold 0.08, outside the fade head and tail of a segment.
-- Every graphic counts for the 3 s rule: full frame, panel, inset and text overlay. Consecutive full frame shots of one graphic count as one.
-- Captions unchanged: every caption word already comes from the script (`align.match_words`). "Leel" for Lille is the script's own spoken spelling; a separate on-screen spelling belongs to script intake.
-- Label boxes: prod's fix (916e7f8: box, bar and text open and close together) is kept; the stricter variant on render/fix-text (text never fades) is not taken.
-- A panel with no clear place is rebuilt as a full layout timed and sized to the cut (prod already showed it full frame, but with the clip trimmed to the panel's time).
-- A place outside its named state does not resolve; a state or country is shaded and framed whole; an unresolved or empty map is not rendered and its shot is flagged `graphic_dropped`.
-- A classic map or chart inset becomes a panel only when the panel can draw all of it (regions, arrows, labels, every series); a converted inset whose panel is not shown goes back to its old inset.
-- Segment `RENDER_VERSION` is seg-12 after the merge with prod's seg-10.
 ## Production 2 (main lane, branch prod/main, 2026-12-10)
 
 - The OpenLux floor route work on fable-review (d3f3343) came in by cherry-pick; prod's seat order was kept and the floor prices were carried onto prod's OpenLux entries.
@@ -952,6 +934,86 @@ One line each: the decision and why.
 - A gated role with no passing pair fails like an outage and never mocks; an unreadable gate file keeps the last good read (29 mock judge verdicts in the first alaska_prod3 attempt came from a gate file read mid-replace). The render was restarted on that fix; its stored Wellflow replies make the rescoring free.
 - alaska_prod3 runs under scratch/prod2/resume_until.py, detached: when the judge stops for want of a provider (Wellflow at its 0.30 USD floor, CloseRouter 402) it resumes every 30 min, 12 times, so a CloseRouter top-up finishes the film unattended inside the 3 USD cap.
 - The prefilter (local ONNX) took 32 min against alaska_prod1's 3.5 min: drive E: was 100 percent busy with the other lanes' work all session.
+
+## Rendering (parallel2, 2026-12-10, branch render/fix)
+
+- A crop is judged on what the viewer sees: faces must be whole inside the band between the letterbox bars, for still cover crops, both ends of every still move and video cover crops (`placement.face_origin` band).
+- A picture no cover crop can show with every face whole in that band is shown whole on its fill. Haar false positives (labels, textures) send some pictures there too; a smaller picture is accepted over a cut face.
+- Video crop faces come from three frames of the part the shot plays plus the stored keyframes (prod's `video_cover_at` source); the gate checks again on five frames.
+- A small still (too few pixels to cover the frame) is always framed on the house ground at 0.8 of the visible height, enlarged up to 2.5x, with a slow push; never tiny on a blurred fill.
+- A small still is on screen at most 4 s: the excess goes to neighbouring footage long enough to carry it or a full size still that stays under 9 s. Nothing new is chosen; a small still carrying a graphic, or with no neighbour that can carry the rest, keeps its length and is noted.
+- The small still cap runs at the end of the motion stage, so the mix follows the moved cuts.
+- The mix reruns whenever judge, visuals or motion rerun (the sound plan reads shot types, overlays and layouts). A picture swap alone still does not remix: the plan does not read the picture.
+- The picture gate runs after the segments and before the mux, and fails the run with every problem's timestamps; `render.gate: false` only reports. The 3.6 s assembly mechanics fixture runs with it off.
+- Black fails from 0.5 s at pixel threshold 0.08, outside the fade head and tail of a segment.
+- Every graphic counts for the 3 s rule: full frame, panel, inset and text overlay. Consecutive full frame shots of one graphic count as one.
+- Captions unchanged: every caption word already comes from the script (`align.match_words`). "Leel" for Lille is the script's own spoken spelling; a separate on-screen spelling belongs to script intake.
+- Label boxes: prod's fix (916e7f8: box, bar and text open and close together) is kept; the stricter variant on render/fix-text (text never fades) is not taken.
+- A panel with no clear place is rebuilt as a full layout timed and sized to the cut (prod already showed it full frame, but with the clip trimmed to the panel's time).
+- A place outside its named state does not resolve; a state or country is shaded and framed whole; an unresolved or empty map is not rendered and its shot is flagged `graphic_dropped`.
+- A classic map or chart inset becomes a panel only when the panel can draw all of it (regions, arrows, labels, every series); a converted inset whose panel is not shown goes back to its old inset.
+- Segment `RENDER_VERSION` is seg-12 after the merge with prod's seg-10.
+
+## Sourcing (parallel3, branch source/fix, 2026-12-10)
+
+- Sourcing judges search results on what is free before downloading (source/firstlook.py): title, description, channel, duration and size, then one cheap_classifier call per shot on a sheet of the results' free preview images (YouTube and archive.org thumbnails, Pexels and Pixabay previews). Volume, not parallelism, set the time: dunkirk_prod1 picks sat anywhere in fetch positions 0 to 16, so order has to come before any cap.
+- Download order per shot: results the look saw fitting, then unseen, then not fitting, then the wrong kind; off-topic fillers only when no match gave a file, as before.
+- A video shot downloads at most 4 distinct remote assets (firstlook.VIDEO_FETCH_CAP), and only survivors plus one when fewer passed the look; still shots keep sources.max_candidates (stills are small once Commons scans come as JPEG renderings); the operator's own library never counts against the cap.
+- Videos over 40 MB are read as a section, never fetched whole (was 150 MB): archive.org files averaged 42 MB and NASA 57 MB in a 15 shot sample of dunkirk_prod1, while a shot plays a few seconds.
+- A Commons still in TIFF or PNG is fetched as its 1920 px JPEG rendering: Commons files averaged 18 MB in the same sample.
+- Network bytes per run are counted at the download seams (base.count_bytes) and logged with the stage time in "sourcing done", so the volume rule can be checked on every run.
+- The first look uses the configured cheap_classifier chain unchanged (config/seats.yaml belongs to another lane): on 2026-12-10 CloseRouter answered 402 and the image probe passed on Wellflow (Sonnet 5.5 stand-in 0.00014 USD a call, Gemini 3.8 Flash 0.00068 USD a call).
+- Wrong kind of material is flagged from the result's own text (source/kind.py: other_edit, feature_film, vlog) and from the preview look (big title words or a presenter to camera become other_edit, a collage or inset thumbnail_collage, a staged drama feature_film). A flagged asset is never dropped: it ranks after every unflagged match and its flags travel on the candidate.
+- Text rules are general word patterns only; rules that hit good material in the hand check were dropped (a title segment equal to the channel name, "N hours of", "full film", "making of", "starring" on catalogue sources, a bare "trailer", "scene" on stock and catalogue sources).
+- Every candidate keeps the source's title and description (Candidate.title, Candidate.description, unchanged): later stages decide on them.
+- The situation-keeping query builders of fable/prompts (S3 archive forms, S5 intent queries, S7 code-built ideas) are the default, without a prompt_set switch; the old three-word form stays as the fallback when the situation form finds nothing.
+- prod/main carries the same builders behind prompt_set fable1; the merge keeps them on under every set and leaves the model prompts (judge, plan, art, segment) under prompt_set.
+- The requery prompt and its fallback (S1, S2 in judge/director_loop.py) are not changed here: judge/* belongs to another lane this session, so they follow prompt_set fable1 as prod/main has them.
+- A proper name spoken under a shot, rare in the film (under 15 percent of shots and fewer than 4 mentions in the script), and not a people's name (German, British, Allied) is asked for by name plus the shot's year on the sources that hold named things, when the shot names no real thing of its own.
+- A result found by a name or real thing query whose own title, description and tags share no word of the film's subject other than the name is a homonym: flagged and made a filler.
+- A shot whose first look finds nothing fitting searches once more in sourcing (spoken names with the year, must_show with the year, the first planned query); once per shot and run, never inside a requery.
+- The picker ladder's re-search step (judge.ladder_resource) is on by default: once per scene, now bounded by the first look and the fetch cap.
+
+## V2: picking (parallel1, 2026-12-10, branch v2/fix)
+
+- The "before" count replays the stored replies through the code at fb31648 (the commit the alaska_v3 pick ran on), because the current code builds different pools (assets keyed by URL since b96d250), so most stored picker requests miss on today's code; the "after" count replays the same way on the fixed code, and a miss is counted, never paid.
+- The identity check passes when the record supports the distinguishing words of the plan's name: its proper nouns minus kind words (port, harbour, destroyer, parade, map...), at least half of them, from the picker's quote or the record's own title, description or visible text. The quote's field is a hint, not a test.
+- A date alone never identifies anything: digits are never distinguishing words (reverses the earlier test that accepted a date for a place).
+- A named person needs the surname, and a different given name right before it refuses the record (Constance Seppala is not Leonhard Seppala); a title (Mrs., Captain) before it does not.
+- When the picker's quote is in exactly one other card's record and not in the card it numbered, code takes that card (three or more quoted words, one match only, the start time cleared).
+- A pick the identity check removes stays on the clause as the alternate `alt:removed_pick` and is the ladder's rung after hold and before an AI still: it is the picture the picker chose by eye, shown plain with no label. It may be a page or a drawing (the stand-in look rule is for stand-ins).
+- The fill's last real rung is the film pool's best described loose asset: it must share a word with the shot's subject or real thing, or name the setting's town; with a period in the setting its record agrees or it is timeless. A long shot is cut into two or three parts, each its own picture.
+- The fill's final rung is a designed card (the date title on the house ground): the setting's year large and its town beneath, else the film's title. Never the narration's words. Black is no longer an outcome of the fill.
+- The shortlist ranks first by the proper names of the clause (its real thing's distinguishing words and the names spoken in it) found in an asset's title, then by word overlap: a short exact title beats a long caption.
+- When the picker leaves clauses without a pick, one more call per scene offers them the next page of the pool (the best of what the shortlist left out) and the neighbouring scenes' unused real assets, before the ladder. A real pick found there replaces the empty one; an alternate found there fills an empty alternate. AI stills are not offered again.
+- The record the picker reads starts with the source's title, cut at a word boundary at 200 characters (descriptions at 300, never in mid word); facts no longer carry a second, cut copy of the title.
+- describe_pool serves every stored record and writes every new one, then raises the first cost cap or cheap-seat stop: a pick on a thinned pool never ends "done" (reverses 9249837's choice to finish on what was described).
+- The AI still brief is given the clause's planned setting (place, period, season, circumstance) as binding, and the image prompt ends with the season beside place and period.
+- A describe record whose frame paths no longer exist looks for its frames beside the record, else draws them again from the asset, and is rewritten: a moved cache no longer empties the pools.
+- OpenLux fails the live probe for Sonnet (it answers as another assistant: the system prompt is dropped) and CloseRouter is out of balance, so the picker and director use Adam's Anthropic key (listed last in seats.yaml, preferred by VIDBUSH_PREFER_PROVIDER=anthropic_direct for these runs). Wellflow serves the describer (Gemini, probe passed).
+- The stored v3 picks cannot be replayed on today's code: the pools of 5 of 11 alaska scenes differ (a still is keyed by its URL since b96d250), and every picker request changes anyway with the title field. So the "before" is the stored v3 outcome, alaska_v4 is a live re-pick through the new code (the money goes to the film that is judged), and dunkirk_v4 is the stored v3 pick through the new post-pick code (repeat rule and fill), free.
+- A small still (one the renderer cannot enlarge 1.5 times to cover the picture area, so it sits whole on a dark blurred fill) is held at most 4 s like an AI still, in the picker's limit, the alternates, the holds and every fill rung. Under a layout, where it is dimmed, the layout's longer limit stands.
+- The repeat rule counts a picture shown inside a layout (split, list, name card) like a selected picture, and a layout whose own picture was shown within a minute is not drawn: the shot keeps its picture or alternate, then the fill.
+- The second look is one picker call with no retry: it is a bonus pass, and a retry doubled its cost on a scene that already had its first answer.
+- A setting picture held under the hold limit now covers its shot in parts (up to three distinct pictures of the same setting), so a small still no longer turns a whole shot into a designed card.
+- The live alaska re-pick stopped after two scenes (35 minutes, 0.78 USD on the direct Anthropic key): too slow and too dear for the cap, so both v4 renders take the stored v3 pick and run today's post-pick code on it (identity on stored picks is not re-run).
+- The operator refill builds its film pool from the shot list's own candidates, not the whole sourced pool: hashing every sourced file to find its describe record took over 25 minutes on the shared E: disk.
+- The full suite was stopped at 3 percent after 17 minutes: with two renders on the shared laptop it ran out of memory and took the alaska motion stage down with it (numpy could not allocate 6 MB). The renders came first; the targeted picker, live and cheap-seat test files passed.
+
+## Night 23 December (main lane, branch night/main)
+
+- Drive E: passed the 1 GB write and read test (21 MB/s write, 61 MB/s read, hashes match) but the System log holds six controller errors on it since boot (22 December 06:53:18 to 06:53:20, as the laptop went to sleep), so by the drive rule nothing is rendered and Step 2 runs on C: until Adam rules on them.
+- The uncommitted vidbush/judge/ladder.py in the source worktree on E: is 23,816 zero bytes (a write lost on 10 December); it is not committed, the good version is in source/fix. Every other uncommitted file there is already in committed history.
+- alaska_prod3, alaska_v4 and dunkirk_v4 have no final.mp4; none is resumed, and no resume loop was running.
+- The laptop sleeps after 2 hours on mains, so a small process holds it awake for the night; power settings are unchanged.
+- Merge order into prod/main: render/fix, source/fix, v2/fix. DECISIONS.md keeps both sides, seats.yaml keeps the prod/main side.
+- AI still brief: one function (plan_setting) reads the film plan's place, period and season, and they are always sent as binding facts; the season is locked into the picture prompt under every prompt set. V2's separate setting_text and season_lock are removed, because on classic shots setting_text would have sent the assembler's stub prompt as the setting.
+- Small stills: the planner now asks the renderer's own small_still on the whole 1920 x 1080 frame (it used 1920 x 940, so some stills were small to one and not to the other); framed at a readable size, at most 4 s.
+- The full suite runs in two halves at once, not more: 95.6 of 105.7 GB of memory was already committed by other programs.
+- Full suite on the merge: 2,217 passed, 4 failed, 17 skipped; every failure had a cause and none was a load flake. After the fixes the render, source, picker, prompt and both end-to-end tests were run again (914 passed, 1 skipped); the rest was not repeated.
+- The renderer searches a clip for faces on the same five frames the picture gate checks (it used three), so the gate cannot fail a film on a face the crop never knew about; segment cache seg-13.
+- ffmpeg gets http options only for a remote address: the whole-file fallback of a failed section download refused every local file.
+- The NARA test expects the four word archive form source/fix introduced, and the picker prompt guard pins the PICK_RULES text of v2/fix.
 
 ## Rulings to zero (2026-12-23)
 

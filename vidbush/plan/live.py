@@ -77,7 +77,13 @@ def pick_clause(sourced: ShotList, ctx: Any) -> ShotList:
         ctx.log.info("layout dropped", note=n)
     for n in enforce_repeats(sl):
         ctx.log.info("repeat", note=n)
-    for n in fill_empty_shots(sl, film=getattr(ctx, "film_pool", None) or []):
+    title = ""
+    try:
+        from ..models import Script
+        title = ctx.load("script", Script).title
+    except Exception:  # noqa: BLE001 - a card without the film's title still carries the clause's setting
+        pass
+    for n in fill_empty_shots(sl, film=getattr(ctx, "film_pool", None) or [], title=title):
         ctx.log.info("empty shot filled", note=n)
     renumber(sl)
     rulings = check_ai_rulings(sl)
@@ -113,9 +119,7 @@ def _file_s(c: Any) -> float:
 def can_cover(c: Any, start: float, end: float, earlier: float = 0.0) -> bool:
     """The picture may stay on screen over [start, end): inside its hold limit (4 s for an AI still), and a
     video has the frames for it (earlier: seconds it must start before its current in point)."""
-    if c.source in (SourceKind.ai_image, SourceKind.ai_video):
-        return end - start <= V.AI_HOLD_MAX_S + 1e-6
-    if end - start > V.HOLD_MAX_S + 1e-6:
+    if end - start > E.hold_limit(c) + 1e-6:
         return False
     if c.media != "video":
         return True
@@ -213,10 +217,15 @@ def enforce_repeats(sl: ShotList) -> list[str]:
     shown again within a minute. A shot that breaks it takes its real alternate when that is free; else, when
     it continues the same asset, the previous shot holds over it inside its limit (one shot, one move); else
     its picture is removed and the fill holds a neighbour."""
-    from .emit import alternate_of, picture_type
+    from .emit import alternate_of, drop_layout, picture_type
     notes: list[str] = []
     out: list[Any] = []
     for s in sl.shots:
+        if s.layout is not None:  # a picture inside the layout shown within a minute: the layout is not drawn
+            own = shown_keys(s) - ({key_of(s.selected_candidate())} if s.selected_candidate() is not None else set())
+            if any(own & shown_keys(t) and s.start - t.end < V.REPEAT_GAP_S for t in out):
+                drop_layout(s, "a picture in it was shown within a minute")
+                notes.append(f"{s.id}: layout dropped, a picture in it shown within a minute")
         c = s.selected_candidate()
         if c is None or not _real(c):
             out.append(s)
@@ -228,8 +237,7 @@ def enforce_repeats(sl: ShotList) -> list[str]:
                 break
             run += 1
         before = out[:len(out) - (run - 1)]
-        soon = any(t.selected_candidate() is not None and key_of(t.selected_candidate()) == k
-                   and s.start - t.end < V.REPEAT_GAP_S for t in before)
+        soon = any(k in shown_keys(t) and s.start - t.end < V.REPEAT_GAP_S for t in before)
         if run <= V.REPEAT_RUN_MAX and not soon:
             out.append(s)
             continue
@@ -379,7 +387,7 @@ def _setting_pick(s: Any, film: list, shots: list, names: list, period: str, tim
             continue
         if c.media == "video" and (c.out_point - c.in_point) * V.VIDEO_SLOW_MAX < s.duration - 0.05:
             continue
-        if c.media != "video" and s.duration > V.HOLD_MAX_S + 1e-6:
+        if c.media != "video" and s.duration > E.hold_limit(c) + 1e-6:
             continue
         if _shown_near(shots, s, c):
             continue
@@ -390,11 +398,14 @@ def _setting_pick(s: Any, film: list, shots: list, names: list, period: str, tim
     return best
 
 
-def fill_empty_shots(sl: ShotList, *_: Any, film: Optional[list] = None, **__: Any) -> list[str]:
+def fill_empty_shots(sl: ShotList, *_: Any, film: Optional[list] = None, title: str = "", **__: Any) -> list[str]:
     """No shot leaves the pick with nothing on screen, and nothing is ever typed over a picture to fill one
-    (Adam). In order: the shot's own real alternate (the picker's fitting, then loose picture); the previous
-    shot's real picture holds over it (one shot, one move) inside its hold limit; the next shot's real picture
-    starts early over it; else it stays empty and is reported. A shot with a layout is left to the renderer.
+    (Adam). In order: the shot's own real alternate (the picker's fitting, removed pick, then loose picture);
+    the previous shot's real picture holds over it (one shot, one move) inside its hold limit; the next shot's
+    real picture starts early over it; a real picture of its place and period; the previous still closer; the
+    best described loose asset of the whole film's pool; last, a designed card in the house style (its setting
+    or the film's title, never the narration). Black is never an outcome. A shot with a layout is left to the
+    renderer.
     Word overlap with the narration no longer ranks anything: fit is the picker's judgement of the situation."""
     from .emit import alternate_of, picture_type
     notes: list[str] = []
@@ -446,29 +457,124 @@ def fill_empty_shots(sl: ShotList, *_: Any, film: Optional[list] = None, **__: A
         if split_between(s, prev, pc, nxt, nc):
             notes.append(f"{s.id}: {prev.id} holds into it and {nxt.id} starts early, meeting inside it")
             continue
-        alt = setting_match(s, film or [], shots + out)
-        if alt is not None:
-            s.candidates.append(alt)
-            s.selected, s.type = alt.id, picture_type(alt)
-            s.flags.append("filled:setting")
-            notes.append(f"{s.id}: a real picture of the same place and period, {alt.id}")
-            out.append(s)
-            continue
-        halves = setting_pair(s, film or [], shots + out)
-        if halves:
-            out.extend(halves)
-            notes.append(f"{s.id}: two real pictures of the same place and period, "
-                         f"{halves[0].selected} then {halves[1].selected}")
+        # one picture of the place and period, else the shot cut in parts each with its own (a small still
+        # holds 4 s, so a 7 s line takes two)
+        parts = cover(s, lambda part, have: setting_match(part, film or [], shots + out + have), "filled:setting")
+        if parts:
+            out.extend(parts)
+            notes.append(f"{s.id}: real pictures of the same place and period, {', '.join(x.selected for x in parts)}")
             continue
         if closer_view(s, prev, pc):
             notes.append(f"{s.id}: {prev.id}'s still again, a closer view")
             out.append(s)
             continue
-        s.flags.append("filled:nothing")
-        notes.append(f"{s.id}: nothing real to hold or show, left empty")
+        loose = cover(s, lambda part, have: best_loose(part, film or [], shots + out + have))
+        if loose:
+            out.extend(loose)
+            notes.append(f"{s.id}: the film's best described loose picture, {', '.join(x.selected for x in loose)}")
+            continue
+        designed_card(s, title)
+        notes.append(f"{s.id}: nothing real fits; a designed card")
         out.append(s)
     sl.shots = out
     return notes
+
+
+def cover(s: Any, choose: Any, flag: str = "filled:loose") -> list:
+    """The shot covered by real pictures, each inside its own hold limit: one picture, or the shot cut in equal
+    parts (at most three) each with its own picture, never the same one twice. choose(part, taken_parts)
+    returns a candidate or None. [] when it cannot be covered."""
+    from .emit import picture_type
+    for n in (1, 2, 3):
+        parts = [s] if n == 1 else []
+        if n > 1:
+            for k in range(n):
+                part = s.model_copy(deep=True)
+                part.start = round(s.start + s.duration * k / n, 3)
+                part.end = round(s.start + s.duration * (k + 1) / n, 3) if k < n - 1 else s.end
+                part.duration = round(part.end - part.start, 3)
+                part.id = s.id if k == 0 else f"{s.id}{'abc'[k]}"
+                for spec in (part.motion, part.overlay):
+                    if spec is not None:
+                        spec.duration = part.duration
+                parts.append(part)
+        got: list = []
+        for part in parts:
+            alt = choose(part, got)
+            if alt is None or any(key_of(alt) == key_of(g.selected_candidate()) for g in got):
+                break
+            part.candidates.append(alt)
+            part.selected, part.type = alt.id, picture_type(alt)
+            part.flags.append(flag)
+            got.append(part)
+        if len(got) == len(parts):
+            return got  # (a failed single part was never changed; failed parts are copies)
+    return []
+
+
+def best_loose(s: Any, film: list, shots: list) -> Any:
+    """The best described real asset of the whole film's pool for an empty shot. It must share a word with the
+    shot's subject or real thing, or name the most specific place of its setting (another town of the same state
+    never stands for it); when the setting gives a period, its record's period agrees or its subject is
+    timeless. Ranked by words shared with the subject (twice) and the setting, then video. Clean, a photograph
+    or film, long enough, never shown within a minute. None when nothing qualifies: a designed card says less
+    that is false than an unrelated picture."""
+    from ..judge.describe import BLOCKING
+    from ..plan.edit import STAND_IN_REFUSED_LOOKS, in_point
+    rt = getattr(s, "real_thing", None)
+    subject = set(E.content_words(" ".join([s.intent or "", " ".join(s.must_show or []),
+                                            rt.name if rt is not None else ""])))
+    tag = next((f for f in s.flags if f.startswith("setting:")), "")
+    place, period = (tag[len("setting:"):].split("|") + ["", ""])[:2] if tag else ("", "")
+    town = {n.lower() for n in place_names(place)}
+    where = set(E.content_words(place))
+    best, best_score = None, 0.0
+    for c, rec in film:
+        vis = rec.get("visual") or {}
+        if (not _real(c) or vis.get("look") in STAND_IN_REFUSED_LOOKS
+                or set(vis.get("quality", [])) & (set(BLOCKING) | {"presenter_to_camera", "screen_recording"})):
+            continue
+        if c.media == "video" and (c.out_point - c.in_point) * V.VIDEO_SLOW_MAX < s.duration - 0.05:
+            continue
+        if c.media != "video" and s.duration > E.hold_limit(c) + 1e-6:
+            continue
+        have = set(E.content_words(" ".join([vis.get("shows", ""), vis.get("place", ""), c.title or ""])))
+        on_subject = len(subject & have)
+        in_town = bool(town) and town <= have
+        if not (on_subject or in_town):
+            continue
+        if period and not (period_agrees(period, vis.get("period", "")) or timeless(vis)):
+            continue
+        score = 2 * on_subject + len(where & have) + 0.25 * (c.media == "video")             - 0.5 * ("low_resolution" in vis.get("quality", []))
+        if score <= best_score or _shown_near(shots, s, c):
+            continue
+        best, best_score = c, score
+    if best is None:
+        return None
+    cc = best.model_copy(deep=True)
+    cc.in_point, cc.out_point = in_point(best, "a", s.duration)
+    cc.flags = list(cc.flags) + ["alt:loose_film"]
+    return cc
+
+
+def designed_card(s: Any, title: str) -> None:
+    """The last rung: a full-frame card in the house style (the date title on the house ground) carrying the
+    clause's setting (its year large, its place beneath), else the film's title. Never the narration's words."""
+    from ..models import LayoutElement, LayoutSpec
+    tag = next((f for f in s.flags if f.startswith("setting:")), "")
+    place, period = (tag[len("setting:"):].split("|") + ["", ""])[:2] if tag else ("", "")
+    years = _YEAR.findall(period or "")
+    head = (years[0] + ("s" if re.search(years[0] + r"s\b", period) else "")) if years else ""
+    label = place.split(",")[0].strip() if head else ""
+    if not head:
+        head = (title or place.split(",")[0]).strip()
+    els = [LayoutElement(role="date", text=head)]
+    if label:
+        els.append(LayoutElement(role="label", text=label))
+    s.layout = LayoutSpec(kind=LayoutKind.date_title, elements=els)
+    s.type = ShotType.motion_graphic
+    s.selected = None
+    s.flags.append("filled:card")
 
 
 def closer_view(s: Any, prev: Any, pc: Any) -> bool:
@@ -477,7 +583,7 @@ def closer_view(s: Any, prev: Any, pc: Any) -> bool:
     pictures of the place and period in the whole film)."""
     from ..models import StillSequence
     if (prev is None or pc is None or not _real(pc) or pc.media != "image" or prev.layout is not None
-            or prev.scene_id != s.scene_id or s.duration > V.HOLD_MAX_S + 1e-6
+            or prev.scene_id != s.scene_id or s.duration > E.hold_limit(pc) + 1e-6
             or (prev.still_sequence is not None and prev.still_sequence.step != "whole")):
         return False
     seq = prev.still_sequence or StillSequence(id=f"seq_{prev.id}", step="whole")

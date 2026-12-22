@@ -27,7 +27,6 @@ GRAPHIC_MIN_S = 3.0
 BLACK_MIN_S = 0.5
 BLACK_PIX_TH = 0.08  # a pixel darker than this share of full scale counts as black
 FADE_SLACK_S = 0.1
-GATE_FACE_SAMPLES = (0.1, 0.3, 0.5, 0.7, 0.9)
 FACE_AGAIN_S = (-0.1, 0.1)  # a cut face must be found again this close by: trees and bark make one for a single frame
 EPS = 1e-3
 
@@ -187,7 +186,7 @@ def still_face_cuts(shot: Shot, profile: Any, settings: Any) -> list[str]:
 
 def clip_face_cuts(shot: Shot, profile: Any, settings: Any) -> list[str]:
     from .cache import resolve_media
-    from .segment import PORTRAIT_ASPECT, _clip_faces, footage_plan, probe_cached, video_window, visible_height
+    from .segment import FACE_SAMPLES, PORTRAIT_ASPECT, _clip_faces, footage_plan, probe_cached, video_window, visible_height
     from . import ffmpeg_cmds as fc
     c = shot.selected_candidate()
     r = settings.render
@@ -202,8 +201,10 @@ def clip_face_cuts(shot: Shot, profile: Any, settings: Any) -> list[str]:
     vs = next((s for s in probe_cached(p).get("streams", []) if s.get("codec_type") == "video"), {})
     sar = vs.get("sample_aspect_ratio", "1:1")
     ana = "scale=trunc(iw*sar/2)*2:ih,setsar=1" if sar not in ("1:1", "0:1", "N/A", "") else ""
-    times = tuple(round(plan.start + plan.read * k, 3) for k in GATE_FACE_SAMPLES)
+    times = tuple(round(plan.start + plan.read * k, 3) for k in FACE_SAMPLES)
     seen = lambda *at: _clip_faces(str(p), p.stat().st_mtime_ns, at, fc.chain(ana, fc.crop_fraction(c.crop)))  # noqa: E731
+    if all(_inside(f, win, band) for f in seen(*times)):  # the frames the renderer searched, already in the cache
+        return []
     out = []
     for t in times:
         for f in seen(t):

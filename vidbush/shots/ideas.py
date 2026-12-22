@@ -15,7 +15,6 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
-from .. import prompt_set
 from ..mg.inset import INSET_KINDS
 from ..models import Beat, FactCard, MotionKind, MotionSpec, Research, Scene, ScenePurpose, VisualIdea, Word
 from ..plan.numbers import spoken_numbers
@@ -451,13 +450,13 @@ def _queries(parts: list[list[str]]) -> list[str]:
     return out[:5]
 
 
-# Prompt set fable1 (vidbush/prompt_set.py): queries of a code-built idea. What changed and why: the classic
-# lists hold [noun, "film"], [noun, "photograph"], [noun, "historical"]; the archive form drops the medium
-# word, so one bare noun is sent ("people", "truck", "bay") and any picture of that noun comes back. Here
-# every query holds the noun with its situation: the place, else the proper name nearest the noun in the
-# beat ("Toksook Bay", "Coldfoot"), another concrete noun of the beat as the setting, an action word, a
-# season word, and the year the beat gives (the era's decade for a past beat, nothing for a present one).
-# The video topic is never the subject; its name is the context only when the beat gives none at all.
+# Queries of a code-built idea. The older lists held [noun, "film"], [noun, "photograph"], [noun, "historical"];
+# the archive form drops the medium word, so one bare noun was sent ("people", "truck", "bay") and any
+# picture of that noun came back. Here every query holds the noun with its situation: the place, else the
+# proper name nearest the noun in the beat ("Toksook Bay", "Coldfoot"), another concrete noun of the beat as
+# the setting, an action word, a season word, and the year the beat gives (the era's decade for a past beat,
+# nothing for a present one). The video topic is never the subject; its name is the context only when the
+# beat gives none at all.
 SEASON_WORDS = {"winter", "summer", "spring", "autumn", "frozen", "snow", "ice", "night", "dawn", "dusk",
                 "storm", "fog"}
 _NOT_ACTIONS = {"during", "morning", "evening", "nothing", "something", "anything", "everything", "building",
@@ -494,10 +493,10 @@ def _beat_name(text: str, nouns: list[str], skip: list[str]) -> str:
     return (nearest(own) if own else "") or next((n for n in map(nearest, sentences) if n), "")
 
 
-def situation_queries_fable1(bc: BeatContext, ent: BeatEntities, subj: list[str], place: str, medium: str,
-                             view: str = "") -> list[str]:
+def situation_queries(bc: BeatContext, ent: BeatEntities, subj: list[str], place: str, medium: str,
+                      view: str = "") -> list[str]:
     """Queries that ask for the subject in its situation; [] when the beat gives nothing but the bare noun
-    and no topic name (the caller then keeps the classic list, so an idea always has queries)."""
+    and no topic name (the caller then keeps the older list, so an idea always has queries)."""
     nouns = [x for x in subj[:2] if x and x != bc.topic]
     if not nouns:
         return []
@@ -577,8 +576,7 @@ def footage_ideas(bc: BeatContext, ent: BeatEntities) -> list[VisualIdea]:
         queries = _queries([[place if place not in subj else "", *subj[:2], view, era, kind],
                             [*subj[:2], view, era, kind], [place, subj[0]], [subj[0], view, "film" if old else "footage"],
                             [*subj[:2], view or ("historical" if old else "documentary")]])
-        if prompt_set.active() == "fable1":
-            queries = situation_queries_fable1(bc, ent, subj, place, kind, view) or queries
+        queries = situation_queries(bc, ent, subj, place, kind, view) or queries
         activity = not wide and (bool(ent.people) or any(w.split()[-1] in ACTIVITY_NOUNS for w in subj))
         out.append(VisualIdea(beat_id=bc.beat.id, family="footage", intent=no_em_dash(intent),
                               must_show=subj[:2] + ([place] if place and k == 0 and place not in subj else []),
@@ -604,21 +602,20 @@ def still_ideas(bc: BeatContext, ent: BeatEntities) -> list[VisualIdea]:
     lead = "Historical" if bc.era and bc.era < 1990 else "Documentary"
     prep = f" {_prep(place)} "
     intent = f"{lead} {medium} of {main}{prep + place if place else ''}{', ' + era if era else ''}."
-    fable1 = prompt_set.active() == "fable1"
-    queries = _queries([[place, *subjects, era, medium], [*subjects, era, medium],
-                        [place, subjects[0], medium], [subjects[0], medium],
-                        [*subjects[:2], "historical" if bc.era and bc.era < 1990 else "documentary"]])
     out.append(VisualIdea(beat_id=bc.beat.id, family="still", intent=no_em_dash(intent),
                           must_show=subjects + ([place] if place else []),
                           must_avoid=["on-screen text", "watermarks or channel logos"] + era_avoid(bc.era),
-                          queries=fable1 and situation_queries_fable1(bc, ent, subjects, place, medium) or queries,
+                          queries=situation_queries(bc, ent, subjects, place, medium)
+                          or _queries([[place, *subjects, era, medium], [*subjects, era, medium],
+                                       [place, subjects[0], medium], [subjects[0], medium],
+                                       [*subjects[:2], "historical" if bc.era and bc.era < 1990 else "documentary"]]),
                           priority=0.55, opening_safe=bool(ent.people)))
     if len(out) < 2:
         detail = (ent.nouns[1:2] or ent.nouns[:1] or [bc.topic])[0]
         out.append(VisualIdea(beat_id=bc.beat.id, family="still",
                               intent=f"Close detail {medium} of {noun_phrase(detail)}.",
                               must_show=[detail], must_avoid=["on-screen text", "watermarks"] + era_avoid(bc.era),
-                              queries=fable1 and situation_queries_fable1(bc, ent, [detail], place, medium, "close up")
+                              queries=situation_queries(bc, ent, [detail], place, medium, "close up")
                               or _queries([[detail, medium], [detail, era], [detail, "close up"]]),
                               priority=0.4, opening_safe=False))
     return out

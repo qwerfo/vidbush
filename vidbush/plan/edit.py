@@ -29,6 +29,7 @@ PICK_KEYS = frozenset(PP.PICK_OUTPUT["picks"][0]) | {"reason"}
 SEAT, FALLBACK_SEAT, TASK, STAGE = "picker", "vision", "plan_pick", "judge"
 FRAME_POS = {"a": 0.2, "b": 0.5, "c": 0.8}  # keyframe letters of source/keyframes.py, kept for old replays
 NO_AI_KINDS = ("person", "document")  # Adam: anonymous figures in a real event may be an AI illustration
+SECOND_LOOK = True  # clauses left without a pick see the next page and the neighbours' unused assets once
 MAX_ASSETS = 40  # assets per picker call (one image each): a larger pool is shortlisted before description
 # by how many clause words its sourcing text shares, and the rest are logged; a cost and image-count cap
 OPEN_LICENCE = re.compile(r"public domain|\bcc0\b|\bcc[- ]by\b(?!.*\bn[cd]\b)|creative commons|no known copyright",
@@ -160,22 +161,93 @@ def _norm(s: str) -> str:
     return " ".join(words(s))
 
 
+_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9'\-]*")
+_TITLES = set("mr mrs ms dr sir lord lady president general gen captain capt colonel col lieutenant lt major admiral "
+              "adm sergeant sgt private pvt king queen prince princess saint st governor gov senator sen judge "
+              "father reverend rev commander cdr chief".split())
+
+
+# words that name a kind of thing, not which one: 'Juneau Harbour' is told apart by Juneau, never by Harbour
+KIND_WORDS = set("""port harbour harbor bay river lake sea ocean beach coast island mount mountain peak glacier valley
+creek falls street road avenue square bridge station pier mole quay dock wharf fort castle palace tower church
+cathedral capitol state city town village county district province region north south east west northern southern
+eastern western upper lower old new great little national federal royal united ship destroyer boat steamer liner
+ferry train locomotive plane aircraft airport airfield car truck parade float celebration ceremony festival
+procession march meeting rally map atlas chart photo photograph portrait film footage newspaper headline page
+front document letter treaty act law bill flag building house hall hotel school university hospital museum mine
+camp base airbase barracks harbourside waterfront park monument statue memorial""".split())
+
+
+def distinguishing(name: str) -> list[str]:
+    """The words that tell this real thing from others of its kind: the proper nouns of its name that are not
+    kind words ('Port of Dunkirk' -> dunkirk; 'Juneau Harbour' -> juneau; 'Statehood parade float' ->
+    statehood), else all its capitalised words, else its content words. Digits never count: a date alone
+    identifies nothing."""
+    toks = [t for t in _TOKEN.findall(name or "") if not t[0].isdigit()]
+    caps = [w for t in toks if t[0].isupper() for w in content_words(t) if w not in _STOP and not w.isdigit()]
+    out = [w for w in caps if w not in KIND_WORDS] or caps
+    if not out:
+        words_ = [w for w in content_words(name) if not w.isdigit()]
+        out = [w for w in words_ if w not in KIND_WORDS] or words_
+    return list(dict.fromkeys(out))
+
+
+def _person_named(text: str, name: str) -> Optional[str]:
+    """A named person needs the name: the surname, and no other given name directly before it (one shared
+    surname is not the person). None when the text names this person, else the problem."""
+    toks = [t for t in _TOKEN.findall(name or "") if t[0].isupper() and t.lower() not in _TITLES]
+    if not toks:
+        return "the person has no name to check"
+    sur = toks[-1].lower().split("'")[0]
+    given = {t.lower() for t in toks[:-1]}
+    found = False
+    for m in re.finditer(r"([A-Za-z][A-Za-z.'\-]*)?\s*\b" + re.escape(sur) + r"\b", text or "", re.I):
+        found = True
+        before = (m.group(1) or "").rstrip(".").lower()
+        if (m.group(1) or "")[:1].isupper() and given and before not in given and before not in _TITLES \
+                and len(before) > 1 and before not in _STOP:
+            return f"the record names {m.group(1)} {toks[-1]}, another person"
+    return None if found else f"the record does not name {name}"
+
+
 def identity_supported(rec: dict, real_thing: dict, quote: str, field: str) -> Optional[str]:
-    """None when the quoted words are in the named record field and name the real thing; else the problem."""
-    if field not in IDENTITY_FIELDS:
-        return f"identity_field must be one of {', '.join(IDENTITY_FIELDS)}"
-    q = _norm(quote)
-    if not q or q not in _norm(record_field(rec, field)):
-        return f"the identity words are not in the record's {field}"
-    name = set(content_words(real_thing.get("name", "")))
-    date = set(_WORD.findall(str(real_thing.get("date", ""))))
-    have = set(content_words(quote))
-    if not name and not date:
+    """None when the picture's record supports the distinguishing proper nouns of the real thing the plan asked
+    for, else the problem. The picker's quote must be in the record (any identity field: the field it names is
+    a hint, not a test) and holds most of the distinguishing words; a named person needs the name. A date
+    alone never passes. When the quote does not decide it, the record's own identity text may."""
+    name = str(real_thing.get("name", "") or "")
+    want = distinguishing(name)
+    if not want:
         return "the real thing has no name to check"
-    # every word of the name (one shared surname is not the person), or the full date
-    if not ((name and name <= have) or (date and date <= have)):
-        return f"the identity words do not name {real_thing.get('name', 'the real thing')}"
-    return None
+    q = _norm(quote)
+    whole = _norm(record_text(rec))
+    texts = [quote] if q and q in whole else []
+    texts.append(record_text(rec, ("title", "description", "text_in_frame", "ocr_text")))
+    problem = "the identity words are not in the record" if not texts[:-1] else ""
+    for t in texts:
+        if real_thing.get("kind") == "person":
+            why = _person_named(t, name)
+            if why is None:
+                return None
+            problem = why
+            continue
+        have = set(content_words(t))
+        hit = sum(w in have for w in want)
+        if hit and hit * 2 >= len(want):
+            return None
+        problem = problem or f"the identity words do not name {name or 'the real thing'}"
+    return problem
+
+
+def quote_card(pool: list[Candidate], recs: dict[str, dict], n: Any, quote: str) -> Optional[int]:
+    """The card number whose record holds the picker's quote when the card it numbered does not (the picker
+    writes card 17 for card 22): the one other card holding it, else None."""
+    q = _norm(quote)
+    c = _cand_at(pool, n)
+    if len(q.split()) < 3 or c is None or q in _norm(record_text(recs.get(c.id, {}))):
+        return None
+    hits = [i for i, o in enumerate(pool, 1) if q in _norm(record_text(recs.get(o.id, {})))]
+    return hits[0] if len(hits) == 1 else None
 
 
 def passages_found(rec: dict, passages: list[str]) -> list[bool]:
@@ -208,28 +280,45 @@ def shortlist(pool: list[Candidate], recs: dict[str, dict], rows: list[dict],
     of one call needs, not a judgement of quality); returns (kept, dropped) keeping pool order."""
     if len(pool) <= limit:
         return pool, []
-    want = set()
+    want, proper = set(), set()
     for r in rows:
         want |= set(content_words(r.get("subject", "") + " " + r.get("words", "") + " "
                                   + str((r.get("real_thing") or {}).get("name", ""))))
+        proper |= set(distinguishing(str((r.get("real_thing") or {}).get("name", "") or "")))
+        toks = _TOKEN.findall(r.get("words", ""))  # names spoken in the clause (a sentence's first word is not one)
+        proper |= {w for t in toks[1:] if t[0].isupper() for w in content_words(t)} - KIND_WORDS - _STOP
+    proper.discard("")
 
-    def score(c: Candidate) -> int:
+    def score(c: Candidate) -> tuple[int, int]:
         rec = recs.get(c.id)
         if rec is None:  # before description: what sourcing knows
             f = DS.source_facts(c)
             txt = " ".join(str(f.get(k, "")) for k in ("title", "description", "query", "page_url"))
+            title = str(f.get("title", ""))
         else:
             txt = record_text(rec) + " " + rec.get("visual", {}).get("shows", "")
-        return len(want & set(content_words(txt)))
+            title = record_field(rec, "title")
+        # a short exact title naming the thing beats a long caption sharing many words (fable eyes, cause A)
+        return len(proper & set(content_words(title))), len(want & set(content_words(txt)))
 
     ranked = sorted(pool, key=score, reverse=True)
     keep = {c.id for c in ranked[:limit]}
     return [c for c in pool if c.id in keep], [c for c in pool if c.id not in keep]
 
 
+def cut_words(s: str, n: int) -> str:
+    """At most n characters, cut at a word boundary (a word cut in half reads as another word)."""
+    s = " ".join(str(s or "").split())
+    return s if len(s) <= n else s[:n].rsplit(" ", 1)[0] + " ..."
+
+
 def prompt_record(n: int, c: Candidate, rec: dict, used_before: dict[str, str]) -> dict:
     vis = rec.get("visual", {})
-    e: dict[str, Any] = {"n": n, "media": c.media, "ai": is_ai(c), "open_licence": open_licence(c),
+    sf = rec.get("source_facts", {})
+    # the source's own title first: it names the ship, the year or the event, and it can reverse fitness (a
+    # feature film, a broadcast) where the description of the frames cannot (fable eyes: 39 of 50 assets)
+    e: dict[str, Any] = {"n": n, "title": cut_words(sf.get("title") or c.title, 200), "media": c.media,
+                         "ai": is_ai(c), "open_licence": open_licence(c),
                          "shows": vis.get("shows", ""), "people": vis.get("people", {}),
                          "place": vis.get("place", ""), "period": vis.get("period", ""), "look": vis.get("look", "")}
     if vis.get("text_in_frame"):
@@ -242,9 +331,8 @@ def prompt_record(n: int, c: Candidate, rec: dict, used_before: dict[str, str]) 
         e["clip"] = [round(c.in_point, 2), round(c.out_point, 2)]
         e["frame_times"] = [f["t"] for f in rec.get("frames", [])]
         e["usable"] = vis.get("usable", [])
-    sf = rec.get("source_facts", {})
-    e["facts"] = {k: (v[:160] if isinstance(v, str) else v) for k, v in sf.items()
-                  if k in ("title", "source", "date", "description", "page_url", "licence", "size")}
+    e["facts"] = {k: (cut_words(v, 300) if isinstance(v, str) else v) for k, v in sf.items()
+                  if k in ("source", "date", "description", "page_url", "licence", "size")}
     if asset_key(c) in used_before:
         e["used_earlier_at"] = used_before[asset_key(c)]
     return e
@@ -261,8 +349,25 @@ def _cand_at(pool: list[Candidate], n: Any) -> Optional[Candidate]:
     return pool[i - 1] if 1 <= i <= len(pool) else None
 
 
+FRAME = (1920, 1080)  # the renderer judges a small still on the whole frame
+
+
+def small_still(c: Candidate) -> bool:
+    """A still the renderer cannot enlarge to cover the frame: it sits whole in a frame (the renderer's rule)."""
+    if c.media == "video" or is_ai(c) or not c.width or not c.height:
+        return False
+    from ..render.segment import small_still as too_small
+    return too_small(c.width, c.height, *FRAME)
+
+
+def hold_limit(c: Candidate) -> float:
+    """Seconds one picture may stay on screen: an AI still or a small still on its dark fill 4 s (a small
+    still held 7 to 12 s on a slate was 50 s of viewer faults in v3), any other still HOLD_MAX_S."""
+    return V.AI_HOLD_MAX_S if is_ai(c) or small_still(c) else V.HOLD_MAX_S
+
+
 def _limit(c: Candidate) -> float:
-    return V.AI_HOLD_MAX_S if is_ai(c) else V.HOLD_MAX_S
+    return hold_limit(c)
 
 
 def time_problem(c: Candidate, rec: dict, start: Any, seconds: float) -> tuple[Optional[float], Optional[str]]:
@@ -304,7 +409,7 @@ def ai_may_fill(s: dict, t0: float) -> bool:
 
 
 def alternate(p: dict, field: str, pool: list[Candidate], recs: dict[str, dict], seconds: float,
-              taken: Any, still_max: float = V.HOLD_MAX_S) -> Optional[tuple[Candidate, Any]]:
+              taken: Any, still_max: float = V.HOLD_MAX_S, stand_in: bool = True) -> Optional[tuple[Candidate, Any]]:
     """The picker's fitting or loose asset for a clause, (candidate, start), when it is real, clean and plays
     long enough; taken(key) refuses an asset by key. Whether showing it repeats a picture too soon is decided
     on the final shot list (live.enforce_repeats and the fill), where every shot's time is known."""
@@ -314,10 +419,11 @@ def alternate(p: dict, field: str, pool: list[Candidate], recs: dict[str, dict],
     vis = recs.get(c.id, {}).get("visual", {})
     # a stand-in is a plain photograph or film: a page reads as the document the line names, a drawing
     # clashes with the archive around it, and a small picture sits tiny on its fill (night 3 viewer check)
-    if vis.get("look") in STAND_IN_REFUSED_LOOKS or "low_resolution" in vis.get("quality", []):
+    if stand_in and (vis.get("look") in STAND_IN_REFUSED_LOOKS or "low_resolution" in vis.get("quality", [])):
         return None
     t, why = time_problem(c, recs.get(c.id, {}), p.get(f"{field}_start"), seconds)
-    if why or (c.media != "video" and seconds > still_max + 1e-6):
+    top = still_max if still_max > V.HOLD_MAX_S else min(still_max, hold_limit(c))  # under a layout it is dimmed
+    if why or (c.media != "video" and seconds > top + 1e-6):
         return None
     return c, (t if t is not None else "a")
 
@@ -352,6 +458,11 @@ def check(raw: Any, shots: list[dict], pool: list[Candidate], recs: dict[str, di
         dur = shot_seconds(s)
         rt = s["plan"].get("real_thing") or {}
         n = p.get("pick")
+        moved = quote_card(pool, recs, n, str(p.get("identity") or "")) if n is not None else None
+        if moved is not None:
+            p["_moved"] = f"pick {n} read as {moved}: the quoted words are in card {moved}'s record"
+            p["pick"] = n = moved
+            p.pop("start", None)  # the time given was read off the other card
         cand = _cand_at(pool, n) if n is not None else None
         if n is not None and cand is None:
             errors.append(f"{cid}: pick {n} is not an asset number.")
@@ -542,6 +653,7 @@ def resolve(picks: list[dict], shots: list[dict], ai_tail: int, recs: dict[str, 
                 drop(p, f"pick {p.get('pick')} removed: the same asset within a minute or a third shot in a row")
             elif not is_ai(cand) and rt.get("name") and identity_supported(
                     rec, rt, str(p.get("identity") or ""), str(p.get("identity_field") or "")):
+                p["kept"], p["kept_start"] = p.get("pick"), p.get("start")  # stays available as a fill
                 drop(p, f"pick {p.get('pick')} removed: the record does not show it is {rt['name']}")
             cand = p.get("_cand")
             if cand is not None:
@@ -585,6 +697,9 @@ def resolve(picks: list[dict], shots: list[dict], ai_tail: int, recs: dict[str, 
         top = V.HOLD_MAX_S if s["plan"]["treatment"] in ("picture", "hold") else V.LAYOUT_HOLD_MAX_S
         p["_fit"] = alternate(p, "fitting", pool or [], recs, shot_seconds(s), lambda k: False, top)
         p["_loose"] = alternate(p, "loose", pool or [], recs, shot_seconds(s), lambda k: False, top)
+        # the picker's own choice the identity check removed: unnamed, it is still the picture it chose
+        p["_kept"] = alternate(p, "kept", pool or [], recs, shot_seconds(s), lambda k: False, top,
+                               stand_in=False) if p.get("kept") is not None else None
     return picks
 
 
@@ -610,7 +725,8 @@ def _previous_note(previous: list[dict]) -> list[dict]:
 def pick_call(seats, scene_purpose: str, shots: list[dict], narration: Narration, pool: list[Candidate],
               recs: dict[str, dict], sheet_dir: Path, scene_id: str, used_before: dict[str, str],
               ai_tail: int, previous: list[dict], log: Optional[Callable] = None,
-              tag: str = "", shown_end: Optional[dict[str, float]] = None) -> tuple[list[dict], list[dict], Any]:
+              tag: str = "", shown_end: Optional[dict[str, float]] = None,
+              retries: int = RETRIES) -> tuple[list[dict], list[dict], Any]:
     """One picker call (and one retry) for these shots over this pool; returns (picks, attempts, raw)."""
     images = []
     for n, c in enumerate(pool, 1):
@@ -628,7 +744,7 @@ def pick_call(seats, scene_purpose: str, shots: list[dict], narration: Narration
     picks: list[dict] = []
     role = picker_role(seats)
     imgs = [i for i in images if i]
-    for attempt in range(RETRIES + 1):
+    for attempt in range(retries + 1):
         raw = seats.vision_json(role, TASK, PP.PICK_SYSTEM, prompt, imgs, STAGE, details=["high"] * len(imgs))
         picks, errors = check(raw, shots, pool, recs, used_before, ai_tail, shown_end)
         attempts.append({"attempt": attempt, "errors": errors})
@@ -640,10 +756,62 @@ def pick_call(seats, scene_purpose: str, shots: list[dict], narration: Narration
     return resolve(picks, shots, ai_tail, recs, used_before, pool), attempts, raw
 
 
+def second_look(seats, scene_plan: dict, shots: list[dict], narration: Narration, pool: list[Candidate],
+                recs: dict[str, dict], picks: list[dict], rest: list[Candidate], sheet_dir: Path,
+                used_before: dict[str, str], ai_tail: int, previous: list[dict], log=None, *, settings: Any = None,
+                shown_end: Optional[dict[str, float]] = None) -> tuple[list[Candidate], list[dict]]:
+    """Once, before the ladder: the clauses the picker left without a pick are offered the next page of the
+    pool (the best of what the shortlist left out) and the neighbouring scenes' unused real assets, in one more
+    call. A real pick found there replaces the empty one; an alternate found there fills an empty alternate.
+    Returns (the assets added to the scene's pool, the second call's attempts)."""
+    idx = [i for i, (p, s) in enumerate(zip(picks, shots)) if needs_pick(s["plan"]) and p.get("_cand") is None]
+    if not idx or not rest:
+        return [], []
+    have = {asset_key(c) for c in pool}
+    used = dict(used_before)
+    for p in picks:
+        for c in [p.get("_cand"), p.get("_doc")] + [ep["_cand"] for ep in p.get("element_picks", [])]:
+            if c is not None:
+                used.setdefault(asset_key(c), p["clause"])
+    sub = [shots[i] for i in idx]
+    rows = [clause_row(s, narration) for s in sub]
+    fresh, seen = [], set(have)
+    for c in rest:
+        k = asset_key(c)
+        if k in seen or k in used or is_ai(c):
+            continue
+        seen.add(k)
+        fresh.append(c)
+    page, _ = shortlist(fresh, {}, rows)
+    if not page:
+        return [], []
+    got = DS.describe_pool(seats, page, settings, log)
+    recs.update(got)
+    page = [c for c in page if c.id in got and not DS.blocked(got[c.id]) and seeable(got[c.id])]
+    if not page:
+        return [], []
+    new, attempts, _ = pick_call(seats, scene_plan.get("scene_purpose", ""), sub, narration, page, recs, sheet_dir,
+                                 scene_plan["scene"], used, ai_tail, previous, log, tag="_p2", shown_end=shown_end,
+                                 retries=0)  # one call: what is still wrong is removed, the ladder follows
+    for i, p in zip(idx, new):
+        if p.get("_cand") is not None and not is_ai(p["_cand"]):
+            p["second_look"] = True
+            picks[i] = p
+            continue
+        for k in ("_fit", "_kept", "_loose"):
+            if not picks[i].get(k) and p.get(k):
+                picks[i][k] = p[k]
+    if log:
+        log(f"{scene_plan['scene']} second look: {len(idx)} open clauses, {len(page)} more assets, "
+            f"{sum(1 for i in idx if picks[i].get('second_look'))} picked")
+    return page, [dict(a, step="second_look") for a in attempts]
+
+
 def edit_scene(seats, scene_plan: dict, clauses: list[Clause], narration: Narration, old: ShotList,
                sheet_dir: Path, used_before: dict[str, str], ai_tail: int, log=None, *,
                settings: Any = None, extra: Optional[list] = None, previous: Optional[list[dict]] = None,
-               ladder: Optional[Callable] = None, shown_end: Optional[dict[str, float]] = None) -> dict:
+               ladder: Optional[Callable] = None, shown_end: Optional[dict[str, float]] = None,
+               near: Optional[list[tuple[float, float]]] = None) -> dict:
     shots = shots_of(scene_plan["clauses"], clauses)
     lo, hi = clauses[0].start, clauses[-1].end
     pool_all = scene_pool(old, lo, hi, extra)
@@ -657,6 +825,12 @@ def edit_scene(seats, scene_plan: dict, clauses: list[Clause], narration: Narrat
     picks, attempts, raw = pick_call(seats, scene_plan.get("scene_purpose", ""), shots, narration, pool, recs,
                                      sheet_dir, scene_plan["scene"], used_before, ai_tail, previous or [], log,
                                      shown_end=shown_end)
+    if SECOND_LOOK and not (isinstance(raw, dict) and raw.get("_mock")):
+        rest = list(dropped) + [c for a, b in (near or []) for c in scene_pool(old, a, b, extra)]
+        added, more = second_look(seats, scene_plan, shots, narration, pool, recs, picks, rest, sheet_dir,
+                                  used_before, ai_tail, previous or [], log, settings=settings, shown_end=shown_end)
+        pool = pool + added
+        attempts += more
     out = {"scene": scene_plan["scene"], "pool": pool, "picks": picks, "attempts": attempts, "records": recs,
            "pool_all": len(pool_all), "blocked": [c.id for c in blocked], "shortlist_dropped": [c.id for c in dropped],
            "mock": bool(isinstance(raw, dict) and raw.get("_mock")), "shots": shots}
@@ -695,10 +869,12 @@ def edit_all(seats, scene_plans: list[dict], clauses: list[Clause], narration: N
     shown_end: dict[str, float] = {}
     ai_tail = 0
     previous: list[dict] = []
-    for sp in scene_plans:
+    for j, sp in enumerate(scene_plans):
         cl = [c for c in clauses if c.scene == sp["scene"]]
+        near = [(cs[0].start, cs[-1].end) for k in (j - 1, j + 1) if 0 <= k < len(scene_plans)
+                for cs in [[c for c in clauses if c.scene == scene_plans[k]["scene"]]] if cs]
         e = edit_scene(seats, sp, cl, narration, old, sheet_dir, used, ai_tail, log, settings=settings,
-                       extra=extra, previous=previous, ladder=ladder, shown_end=shown_end)
+                       extra=extra, previous=previous, ladder=ladder, shown_end=shown_end, near=near)
         for c, cid in _used_after(e):
             used.setdefault(asset_key(c), cid)
         for p, s in zip(e["picks"], e["shots"]):

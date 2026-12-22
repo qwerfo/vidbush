@@ -217,6 +217,7 @@ def ydl_download(url: str, opts: dict[str, Any], dest_stem: Path) -> Path:
     files = sorted(p for p in dest_stem.parent.glob(dest_stem.name + ".*") if not p.name.endswith((".part", ".ytdl")))
     if not files:
         raise base.provider_http.TransportError("yt-dlp produced no file")
+    base.count_bytes(url, files[0].stat().st_size)
     return files[0]
 
 

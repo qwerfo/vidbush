@@ -173,7 +173,8 @@ def test_audit_command_returns_1_and_keeps_its_cost_file(tmp_path, monkeypatch) 
 
 
 def test_describe_stops_on_a_cheap_seat_down_and_keeps_cached_records(tmp_path, monkeypatch) -> None:
-    """Adam: the describe step stops rather than pay a dear provider; already described assets still serve."""
+    """Adam: the describe step stops rather than pay a dear provider. Every asset is still tried (stored records
+    are served and kept), then the stop is raised: a thinned pool never lets the pick stage end done."""
     from vidbush.judge import describe as DS
     from vidbush.models import Candidate, SourceKind
     a, b = tmp_path / "a.jpg", tmp_path / "b.jpg"
@@ -188,5 +189,8 @@ def test_describe_stops_on_a_cheap_seat_down_and_keeps_cached_records(tmp_path, 
         raise CheapSeatDown("describer", "judge", ["closerouter"], ["openlux"])
     monkeypatch.setattr(DS, "describe_one", fake)
     notes = []
-    out = DS.describe_pool(object(), [ca, cb], None, notes.append, root=tmp_path / "d")
-    assert set(out) == {"a"} and any("describe stopped" in n for n in notes)
+    seen = []
+    monkeypatch.setattr(DS, "describe_one", lambda s, c, r: seen.append(c.id) or fake(s, c, r))
+    with pytest.raises(CheapSeatDown):
+        DS.describe_pool(object(), [ca, cb], None, notes.append, root=tmp_path / "d")
+    assert sorted(seen) == ["a", "b"] and any("describe stopped" in n for n in notes)

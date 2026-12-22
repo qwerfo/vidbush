@@ -20,7 +20,7 @@ QUERY_CAP = 8
 LAYOUT_LEAD_S = 0.25  # a full layout's cut comes this long before its first anchored word
 LAYOUT_MIN_S = V.LAYOUT_MIN_S  # Adam: every layout and panel is visible for at least 3 s
 LATE_WORDS_S = 0.75  # a full layout whose first word comes later than this after its cut shows bare ground
-ALT_FLAGS = {"_fit": "alt:fitting", "_loose": "alt:loose"}  # the picker's real alternates kept on the shot
+ALT_FLAGS = {"_fit": "alt:fitting", "_kept": "alt:removed_pick", "_loose": "alt:loose"}  # the picker's real alternates kept on the shot
 # order in which per-class queries are flattened into Shot.queries for the current sourcing stage
 CLASS_ORDER = ("encyclopedic", "archive", "web_image", "newspaper", "web_video", "stock")
 

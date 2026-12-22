@@ -60,3 +60,21 @@ def test_black_outside_a_fade_fails_and_a_fade_does_not(tmp_path):
     bad = gate.black_stretches([gate.Seg(shot, 10.0, seg, 0.0, 0.0)])
     assert [(p["at"], round(p["to"], 1)) for p in bad] == [(10.0, 11.0), (13.0, 14.0)]  # to the last frame
     assert gate.black_stretches([gate.Seg(shot, 10.0, seg, 1.0, 1.0)]) == []  # deliberate fades
+
+
+def test_the_renderer_searches_a_clip_for_faces_on_the_frames_the_gate_checks(tmp_path, monkeypatch):
+    """A face the gate can find is one the crop already knew about."""
+    from types import SimpleNamespace
+
+    from vidbush.render import segment
+    clip = tmp_path / "c.mp4"
+    clip.write_bytes(b"x")
+    asked: list[tuple[float, ...]] = []
+    monkeypatch.setattr(segment, "_clip_faces", lambda path, mtime, times, pre: asked.append(times) or ())
+    monkeypatch.setattr(segment, "probe_cached", lambda p: {"streams": []})
+    plan = SimpleNamespace(start=2.0, read=4.0, aspect=16 / 9)
+    monkeypatch.setattr(segment, "footage_plan", lambda *a: plan)
+    cand = Candidate(id="v", source=SourceKind.local, media="video", local_path=str(clip), width=1920, height=1080)
+    shot = _shot(0, 0.0, 4.0, cand, ShotType.footage)
+    gate.clip_face_cuts(shot, StyleProfile(id="t", name="t"), load_settings(use_dotenv=False))
+    assert len(asked) == 2 and asked[0] == asked[1]

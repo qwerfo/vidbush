@@ -26,10 +26,10 @@ FILMS = ("alaska", "dunkirk")  # the two test films: no prompt may lean on eithe
 # sha256[:16] of each original text, computed from origin/v2/fix:vidbush/judge/pick_prompts.py
 # (scratch/fable_prompts_picker/rw/hashes.py); a list or dict is hashed as json.dumps(x, ensure_ascii=False)
 ORIGINAL = {
-    "PICK_SYSTEM": "be92ee83e2fcc881", "PICK_RULES": "5c9262201417b239", "PICK_OUTPUT": "cba00722d0920042",
+    "PICK_SYSTEM": "be92ee83e2fcc881", "PICK_RULES": "8e7a5ddbd8967a7a", "PICK_OUTPUT": "cba00722d0920042",
     "RESTATE_SYSTEM": "a9c2df4f8bb16ba1", "RESTATE_KINDS": "f656b178f332843f",
     "RESTATE_RULES": "1242d2bf1800b23b", "RESTATE_OUTPUT": "bba741ecfa26f945",
-    "pick_prompt": "24a72ce6647ce8ac", "pick_retry": "7849987b03558e02", "restate_prompt": "1b574c0369d31d76",
+    "pick_prompt": "dad38180a7ee12ae", "pick_retry": "26945d95fce3e336", "restate_prompt": "1b574c0369d31d76",
 }
 CLAUSES = [{"clause": "c001", "words": "the mill closed"}]
 ASSETS = [{"n": 1, "shows": "a mill", "facts": {"title": "Mill", "size": "1x1"}}]
