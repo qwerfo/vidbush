@@ -234,15 +234,16 @@ def legacy_panel(shot: Shot, words: Any = ()) -> Optional[Any]:
     if ov.kind != MotionKind.map and len(pay.series) > 1:
         return None
     if ov.kind == MotionKind.map:
-        names: list[str] = []
+        names: dict[str, Optional[list[float]]] = {}  # the coordinates the map was checked with, never a new lookup
         for m in pay.markers:
-            if m.label and m.label not in names:
-                names.append(m.label)
+            if m.label:
+                names.setdefault(m.label, [m.lat, m.lon])
         for r in pay.routes:
-            for n in (r.from_place, r.to_place):
-                if n and n not in names:
-                    names.append(n)
-        els = [LayoutElement(role="place", text=n, anchor=n if _said_in(n, words, shot) else "") for n in names]
+            for n, p in ((r.from_place, r.points[:1]), (r.to_place, r.points[-1:])):
+                if n:
+                    names.setdefault(n, list(p[0][:2]) if p else None)
+        els = [LayoutElement(role="place", text=n, anchor=n if _said_in(n, words, shot) else "", at=at)
+               for n, at in names.items()]
         for r in pay.routes:
             if r.from_place and r.to_place:
                 via = f" by {r.via}" if r.via else ""

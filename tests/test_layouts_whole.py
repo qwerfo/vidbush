@@ -130,7 +130,7 @@ def test_panel_with_no_clear_position_is_shown_full_frame_for_the_whole_shot(tmp
 
 def test_a_classic_inset_the_panel_cannot_show_whole_keeps_its_old_path(tmp_path, monkeypatch):
     """Shaded regions, arrows, free labels and extra series are not drawn by a placed panel, so such an inset
-    is never converted; one converted whose panel is then not shown (a place that does not resolve) goes back
+    is never converted; one converted whose panel is then not shown (no word timings) goes back
     to the old inset."""
     from vidbush.mg.layouts.stage import legacy_panel
     from vidbush.models import MotionSpec
@@ -141,7 +141,7 @@ def test_a_classic_inset_the_panel_cannot_show_whole_keeps_its_old_path(tmp_path
     shaded = inset("map", {"center": [64, -152], "markers": [marker], "shaded_regions": ["Alaska"]})
     two = inset("bar_chart", {"labels": ["a", "b"], "series": [{"values": [1, 2]}, {"values": [3, 4]}]})
     plain = inset("map", {"center": [64, -152], "markers": [marker]})
-    lost = inset("map", {"center": [64, -152], "markers": [dict(marker, label="Qwxzyville")]})
+    lost = inset("map", {"center": [64, -152], "markers": [marker]})
     for ov, conv in ((shaded, False), (two, False), (plain, True)):
         s = Shot(id="s", beat_id="b", start=0, end=6, duration=6.0, type="image_overlay", intent="x", overlay=ov)
         assert (legacy_panel(s) is not None) == conv
@@ -150,7 +150,7 @@ def test_a_classic_inset_the_panel_cannot_show_whole_keeps_its_old_path(tmp_path
                 candidates=[own], selected="s_pic")
     from vidbush.mg.layouts import stage
     monkeypatch.setattr(stage, "underlying_frames", lambda *a, **k: [])  # default corner, no media read
-    ctx = _ctx(tmp_path, Narration(audio_path="", duration=10, words=_words(0.2)))
+    ctx = _ctx(tmp_path, Narration(audio_path="", duration=10, words=[]))
     render_shot_layouts(ShotList(project_id="p", duration=6, shots=[shot]), ctx)
     assert shot.layout is None and shot.overlay == lost  # the old inset renders at its own lat, lon
     assert shot.selected == "s_pic" and "graphic_dropped" not in shot.flags

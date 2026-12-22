@@ -501,6 +501,7 @@ class LayoutElement(Model):
     text: str = ""
     anchor: str = ""  # the exact narration words this element appears on
     picture: Optional[str] = None  # a candidate reference (Candidate.id, or a local path), or null
+    at: Optional[list[float]] = None  # place: [lat, lon] already checked, so no name is looked up again; set by code
     stage: Literal[1, 2] = 1  # stage 2 elements appear only after a panel_then_expand has grown
 
 

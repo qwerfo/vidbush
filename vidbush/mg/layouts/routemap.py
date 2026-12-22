@@ -103,6 +103,12 @@ def resolve(name: str, qual: str = "", near: Any = ()) -> Any:
     return hit
 
 
+def stored_place(name: str, at: Any) -> Any:
+    """GeoHit of a place whose coordinates the plan already holds."""
+    from .. import geo
+    return geo.GeoHit(name=name, lat=float(at[0]), lon=float(at[1]), kind="place")
+
+
 def route_window(from_cue: Any, to_cue: Any, own_cue: Any) -> tuple[float, float]:
     """(reveal_start, reveal_end) of a route line: from the from place's word to the to place's word when
     both are separate spoken elements, else across the route element's own anchor span. At least 0.5 s."""
@@ -300,7 +306,7 @@ class RouteMap(LayoutComp):
         for _, e, c in job.els("place"):
             name, qual = split_place(e.text)
             if name:
-                first[e.text] = resolve(name, qual)
+                first[e.text] = stored_place(name, e.at) if e.at else resolve(name, qual)
         near = [(h.lat, h.lon) for h in first.values() if h is not None]
         for _, e, c in job.els("place"):
             name, qual = split_place(e.text)
@@ -308,7 +314,8 @@ class RouteMap(LayoutComp):
                 continue
             # each place near the map's other places: alone, Dover is Dover, Delaware (a Dunkirk map, 4 Dec)
             others = [(h.lat, h.lon) for k, h in first.items() if k != e.text and h is not None]
-            hit = (resolve(name, qual, others) if others else None) or first.get(e.text) or resolve(name, qual, near)
+            hit = first[e.text] if e.at else ((resolve(name, qual, others) if others else None) or first.get(e.text)
+                                              or resolve(name, qual, near))
             if hit is None:
                 job.missing.append(f"place '{e.text}' did not resolve (unknown or two homonyms on this map)")
                 continue
