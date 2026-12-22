@@ -196,7 +196,8 @@ def text_kind(raw: RawResult) -> RawResult:
     """The result with the wrong-kind flags its own text shows."""
     ex = raw.extra or {}
     return with_flags(raw, kind.kind_flags(raw.title, str(ex.get("description") or ex.get("snippet") or ""),
-                                           raw.author, raw.source, raw.duration, list(ex.get("tags") or [])))
+                                           raw.author, raw.source, raw.duration, list(ex.get("tags") or []),
+                                           str(ex.get("date") or "")))
 
 
 def wrong_kind(raw: RawResult) -> bool:

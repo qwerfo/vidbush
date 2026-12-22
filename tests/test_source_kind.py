@@ -88,3 +88,24 @@ def test_archive_still_flags_unambiguous_modern_formats():
 def test_tags_and_empty_input():
     assert kind_flags("Harbour", tags=["#shorts"], source="youtube") == ["other_edit"]
     assert kind_flags("") == []
+
+
+def test_a_modern_edit_on_a_public_archive_is_flagged_by_its_date_or_its_channel_talk():
+    edit = lambda t, d="", a="", date="": kind_flags(t, d, a, "archive", date=date)  # noqa: E731
+    assert edit("The Battle of the River (1940) - A Forgotten Battle", "", "History Corner", "2022-02-01") == ["other_edit"]
+    assert edit("Who were the Guards?", "", "Someone", "2019-08-28T00:00:00Z") == ["other_edit"]
+    assert edit("The Lost Column", "Today we investigate the story of a column", "Someone") == ["other_edit"]
+    assert edit("Harbour Walk", "Support my work: patreon.com/someone", "Someone") == ["other_edit"]
+    # the same words on a record of its own time, and period film put up by a footage channel, stay primary
+    assert edit("Interview with a veteran", "", "Army", "1946-01-01") == []
+    assert edit("Weekly Newsreel No. 595 (January 28, 1942)", "Support my channel", "Footage", "2025-01-01") == []
+    assert edit("Victory in the West - Reel 7", "They cross the Channel coast", "High Command", "1941-01-01") == []
+
+
+def test_an_old_feature_film_is_flagged_and_a_film_of_record_is_not():
+    f = lambda d, s="wikimedia": kind_flags("Along the River (1926)", d, "", s, date="1926")  # noqa: E731
+    assert f("Along the River is a 1926 American silent film featuring two comedians") == ["feature_film"]
+    assert f("It is a 1942 cartoon directed by someone") == ["feature_film"]
+    assert f("Director: A B Screenplay: C D Producers: E", "archive") == ["feature_film"]
+    assert f("It is a 1941 German propaganda film that shows the campaign") == []
+    assert f("This silent black and white military film was produced in the 1940s") == []

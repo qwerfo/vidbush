@@ -149,6 +149,14 @@ _FILM_DESC = _rx(
 # Description markers that a catalogue also uses for period films ("starring" newsreaders, "drama film" 1942).
 _FILM_DESC_UPLOAD = _rx(r"\bstarring\b", r"\b(drama|war|feature) (film|movie)\b")
 
+# A catalogue's opening sentence for an acted film of any age: "is a 1926 American silent film featuring ...".
+# A film of record ("is a 1941 German propaganda film") is primary material.
+_FILM_RECORD = re.compile(r"\bis an? (18|19|20)\d\d ((?:[\w'-]+,? ){0,7}?)(film|movie|cartoon|serial|melodrama|comedy)\b",
+                          re.IGNORECASE)
+_RECORD_KIND = _rx(r"documentar", r"propaganda", r"newsreel", r"training", r"educational", r"industrial",
+                   r"instructional", r"travelogue", r"actuality", r"\bnews\b", r"\bamateur\b", r"\bhome\b")
+_FILM_CREDITS = _rx(r"\bscreenplay( by)?\s*:", r"\bsilent (drama|comedy|melodrama|western|romance|feature)\b")
+
 # Clip channel kinds, read from the author name.
 _FILM_AUTHOR = _rx(r"\bmovie ?clips?\b", r"\bcinema\b", r"\bfilm ?clips?\b", r"\bscenes\b")
 
@@ -167,6 +175,21 @@ _VLOG = _rx(
 )
 
 
+MODERN_UPLOAD_YEAR = 2005  # user videos start here; a public archive's older dates are the record's own
+# An uploader talking about a channel or today's episode: never a catalogue record.
+_CHANNEL_TALK = _rx(
+    r"\bpatreon\.com\b", r"\bbuymeacoffee\b", r"\b(my|our) (2nd |second )?channel\b",
+    r"\bsubscribe (to|for|now|and)\b", r"\bcheck out (my|our|\w+( \w+)?'s) (video|channel)",
+    r"\btoday,? (we|i|i'm|we're) (\w+ )?(look|investigat|explor|showcas|discuss|cover|tell)",
+    r"\bviewer discretion\b", r"\bmade by me\b",
+)
+
+
+def _year(date: str) -> int:
+    m = re.match(r"\s*(\d{4})\b", date or "")
+    return int(m.group(1)) if m else 0
+
+
 def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", (s or "").replace("\u2019", "'")).strip()
 
@@ -178,11 +201,13 @@ def kind_flags(
     source: str = "",
     duration: float = 0.0,
     tags: list[str] | None = None,
+    date: str = "",
 ) -> list[str]:
     """Return the wrong-kind flags ("other_edit", "feature_film", "vlog") the free metadata shows.
 
     ``duration`` is accepted for callers that have it; no text rule needs it yet (a short clip is not by
-    itself the wrong kind).
+    itself the wrong kind). ``date`` is the record's own date: a video a public archive dates in the upload age
+    is an upload like any other, so the upload platforms' edit rules apply to it.
     """
     title, description, author = _norm(title), _norm(description), _norm(author)
     src = (source or "").lower()
@@ -195,10 +220,17 @@ def kind_flags(
     if upload:
         edit = edit or bool(_EDIT_UPLOAD.search(head) or _HOOK.search(title) or _EDIT_DESC_UPLOAD.search(description))
         edit = edit or (not primary and bool(_EDIT_AUTHOR.search(author)))
+    elif src == "archive" and not primary:
+        edit = edit or bool(_CHANNEL_TALK.search(description))
+        if _year(date) >= MODERN_UPLOAD_YEAR:
+            edit = edit or bool(_EDIT_UPLOAD.search(head) or _EDIT_AUTHOR.search(author)
+                                or _EDIT_DESC_UPLOAD.search(description) or re.search(r"\?|\byou(r|'re)?\b", title, re.I))
     if edit:
         flags.append("other_edit")
 
-    film = bool(_FILM_ANY.search(head) or _FILM_DESC.search(description))
+    film = bool(_FILM_ANY.search(head) or _FILM_DESC.search(description) or _FILM_CREDITS.search(description))
+    record = _FILM_RECORD.search(description)
+    film = film or bool(record and not _RECORD_KIND.search(record.group(2)))
     if upload:
         film = film or bool(_FILM_SCENE.search(title) or _FILM_AUTHOR.search(author))
         film = film or bool(_FILM_DESC_UPLOAD.search(description))
