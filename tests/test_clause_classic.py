@@ -6,6 +6,7 @@ from typing import Any, Optional
 
 from test_judge_director import cand, ctx, fake_vision, img, registry  # noqa: F401  fixtures
 from vidbush.judge import classic_rulings
+from vidbush.judge import director_loop as dl
 from vidbush.judge import clause_classic as H
 from vidbush.models import (LayoutElement, LayoutKind, LayoutSpec, Narration, RealThing, Shot, ShotList, ShotType,
                             StyleProfile, Word)
@@ -140,3 +141,33 @@ def test_the_judge_stage_routes_the_setting_to_the_hybrid(monkeypatch):
         stages.stage_judge(SimpleNamespace(load=lambda *a: "sl", save=lambda *a: "p", extra={},
                                            profile=SimpleNamespace(planner=planner)))
     assert calls == ["hybrid", "classic"]
+
+
+def test_a_borrowed_picture_is_judged_on_the_words_of_its_new_clause(ctx, monkeypatch, registry):
+    """Its score for the neighbour's words says nothing here (waves scored 85 played over marching soldiers)."""
+    monkeypatch.setattr("vidbush.plan.vocab.AI_OPENING_S", 0.0)
+
+    def run(planner: str) -> tuple[Any, list[str]]:
+        needy = clause(0, 0.0, 3.0, "Soldiers walk along the pier", [cand("shot_000", 1, 4)])
+        donor = clause(1, 3.0, 3.0, "Waves break on rocks", [cand("shot_001", 1, 1), cand("shot_001", 2, 3)])
+        base, asked = fake_vision({"sample_image_01.jpg": 90, "sample_image_03.jpg": 80, "sample_image_04.jpg": 20}), []
+
+        def vision_json(*a: Any, **k: Any) -> dict[str, Any]:
+            out = base(*a, **k)
+            if "Soldiers walk" in a[3] and str(a[4][0]).endswith("sample_image_03.jpg"):
+                asked.append(planner)
+                out = {**out, "score": 10.0}
+            return out
+
+        monkeypatch.setattr(ctx.seats, "vision_json", vision_json)
+        ctx.profile.planner = planner
+        return dl.judge_and_select(listed(needy, donor), ctx).shots[0], asked
+
+    before = ctx.profile.planner
+    try:
+        shot, asked = run("clause_classic")
+        assert asked and dl.BORROWED_FLAG not in shot.selected_candidate().flags
+        shot, asked = run("")  # the pacing table's beat shares one subject: the score still carries over
+        assert not asked and dl.BORROWED_FLAG in shot.selected_candidate().flags
+    finally:
+        ctx.profile.planner = before

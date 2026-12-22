@@ -1029,3 +1029,6 @@ One line each: the decision and why.
 - Story passages: the serum run (267 to 357 s) and the mole (125 to 215 s), chosen before any result was seen.
 - The films are compared by word, not by clock: the two Dunkirk narrations are up to 14 seconds apart.
 - Scratch work moved to C: when the main lane reported controller errors on drive E:; stored films are only read.
+- Blind round 1: the hybrid led on Alaska (80 of 184 seconds fitting, classic 49) and trailed on Dunkirk (79 of 185, classic 100), so the one allowed fix was used.
+- The fix: a picture borrowed from a neighbouring clause is judged again on its new clause. Borrowed pictures filled 49 seconds and 4 of them fitted, because their score came from other words; classic beats keep the old rule, since their shots share one subject.
+- Known and left alone: a route map is dropped when a plain place name is ambiguous in the gazetteer (Santa Monica fails, Santa Monica, California resolves).
