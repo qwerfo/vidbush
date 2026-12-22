@@ -36,7 +36,8 @@ STAGE_INPUTS: dict[str, tuple[str, ...]] = {
     "judge": ("sourcing",),
     "visuals": ("judge",),
     "motion": ("visuals",),
-    "mix": ("script", "narration", "shotlist"),
+    # the sound plan reads shot types, overlays and layouts, which judge, visuals and motion change after shotlist
+    "mix": ("script", "narration", "shotlist", "motion"),
     "assembly": ("motion", "mix"),
     "packaging": ("assembly",),
 }

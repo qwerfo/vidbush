@@ -5,7 +5,8 @@ the house style on top: ink chips with paper type, an amber route and accent. Ev
 same check as a director map (vidbush/shots/seat.verify_map: geocoded, a route is real geometry over the
 bundled road, rail or river lines, a distance in its label within 25 percent of the drawn line). A place
 that does not resolve or a route with no line makes the map incomplete (job.missing), so it is not shown at
-all. A trail has no bundled line, so it is drawn as a dashed great circle with a note, and a
+all; a qualified place found only outside its state or country does not resolve either. A state or
+country named as a place is shaded and framed whole. A trail has no bundled line, so it is drawn as a dashed great circle with a note, and a
 distance claimed for it is only checked to be no shorter than the straight line.
 
 Timing: a place marker and chip settle on the place's cue (nothing before). A route draws from the from
@@ -78,9 +79,13 @@ def split_place(text: str) -> tuple[str, str]:
     return name.strip(), US_STATES.get(qual.upper().replace(".", ""), qual) if len(qual) <= 3 else qual
 
 
+QUAL_SLACK_DEG = 3.0  # a qualified place may sit this far outside its state's main outline (islands, coasts)
+
+
 def resolve(name: str, qual: str = "", near: Any = ()) -> Any:
     """GeoHit of a place as verify_map resolves it (small places allowed, the map's other places breaking ties
-    between homonyms, two homonyms equally near: none). A qualifier (state or country) picks among homonyms."""
+    between homonyms, two homonyms equally near: none). A qualifier (state or country) picks among homonyms, and
+    a hit outside the qualifier's region is none: 'Barrow, Alaska' is not Barrow, Illinois."""
     from .. import geo
     if qual:
         q = geo.norm(qual)
@@ -90,7 +95,12 @@ def resolve(name: str, qual: str = "", near: Any = ()) -> Any:
             return max(got, key=lambda h: h.pop)
     # the map's other places first: a plain lookup alone put Dover in Delaware on a Dunkirk map (the near lookup
     # keeps the plain hit when it is about as close)
-    return (geo.lookup(name, near=near, small=True) if near else None) or geo.lookup(name, small=True)
+    hit = (geo.lookup(name, near=near, small=True) if near else None) or geo.lookup(name, small=True)
+    box = geo.region_bbox(geo.region_name(qual) or "") if (qual and hit is not None) else None
+    if box is not None and not (box[0] - QUAL_SLACK_DEG <= hit.lat <= box[2] + QUAL_SLACK_DEG
+                                and box[1] - QUAL_SLACK_DEG <= hit.lon <= box[3] + QUAL_SLACK_DEG):
+        return None
+    return hit
 
 
 def route_window(from_cue: Any, to_cue: Any, own_cue: Any) -> tuple[float, float]:
@@ -280,8 +290,10 @@ class RouteMap(LayoutComp):
         The checks of seat.verify_map, made here because a layout knows each place's own cue and may qualify a
         name ('Santa Monica, California': geocoded with the qualifier, labelled 'Santa Monica')."""
         from ...shots import seat
+        from .. import geo
         from .. import routes as R
         job = self.job
+        self.area_pts: list[tuple[float, float]] = []
         mp = MapPayload(center=[0.0, 0.0], title=self.spec.title)  # never a drawn title: it names places unspoken
         hits: dict[str, Any] = {}
         first = {}
@@ -302,6 +314,11 @@ class RouteMap(LayoutComp):
                 continue
             hits[e.text] = (hit, c)
             mp.markers.append(MapMarker(lat=hit.lat, lon=hit.lon, label=name, appear_at=round(c.appear, 3)))
+            area = geo.region_name(name, [(hit.lat, hit.lon)]) if geo.is_area(name) else None
+            box = geo.region_bbox(area) if area else None
+            if box is not None:  # a state or country is its shaded outline, framed whole, never one dot on blank land
+                mp.shaded_regions.append(area)
+                self.area_pts += [(box[0], box[1]), (box[2], box[3])]
         dist = job.first("distance")
         self.route_chip_cues = []
         for _, e, c in job.els("route"):
@@ -352,7 +369,7 @@ class RouteMap(LayoutComp):
         return mp
 
     def _fit(self, mp: MapPayload) -> None:
-        pts = [(m.lat, m.lon) for m in mp.markers] + [(q[0], q[1]) for r in mp.routes for q in r.points]
+        pts = [(m.lat, m.lon) for m in mp.markers] + [(q[0], q[1]) for r in mp.routes for q in r.points] + self.area_pts
         if not pts:
             self.job.missing.append("route_map: nothing resolved, an empty map")
             mp.center, mp.zoom, mp.zoom_end = [20.0, 0.0], 1.0, 1.0 + PUSH

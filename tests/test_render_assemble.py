@@ -43,6 +43,7 @@ def save_narration(ctx, seconds: float, spoken: float) -> Path:
 @pytest.fixture
 def ready_ctx(make_ctx):
     ctx = make_ctx(mode="script")
+    ctx.settings.render.gate = False  # a 3.6 s film of 1 s shots tests the assembly mechanics; the gate only reports
     shotlist = build_shotlist(ctx.work / "media")
     write_captions(ctx.work)
     save_narration(ctx, shotlist.duration, shotlist.duration - 0.1)

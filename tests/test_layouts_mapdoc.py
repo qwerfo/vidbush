@@ -219,3 +219,27 @@ def test_a_place_on_a_map_resolves_near_the_maps_other_places():
     comp = RouteMap(job, 640, 360, True)
     dover = next(mk for mk in comp.map.p.markers if mk.label == "Dover")
     assert 50 < dover.lat < 52 and 0 < dover.lon < 2  # Dover, Kent, not Dover, Delaware
+
+
+def test_a_place_outside_its_named_state_is_unresolved_and_an_area_is_shaded_and_framed():
+    """'Barrow, Alaska' has no Alaska entry: the Illinois homonym is a wrong dot, so the map is incomplete (the
+    stage drops it). 'Texas' is an area: it is shaded and framed whole, never one dot on blank land."""
+    from vidbush.mg.layouts.routemap import resolve
+    assert resolve("Barrow", "Alaska") is None
+    assert resolve("Barrow").state == "Illinois"  # unqualified, the homonym stays
+    spec = LayoutSpec(kind="route_map", elements=[LayoutElement(role="place", text="Barrow, Alaska", anchor="Barrow")])
+    job = LayoutJob(spec=spec, cues=[Cue(0, 0.5, 0.75, 1.0, True)], duration=3.0)
+    RouteMap(job, 640, 360, False)
+    assert any("Barrow, Alaska" in m and "did not resolve" in m for m in job.missing)
+    spec = LayoutSpec(kind="route_map", elements=[LayoutElement(role="place", text="Texas", anchor="Texas")])
+    job = LayoutJob(spec=spec, cues=[Cue(0, 0.5, 0.75, 1.0, True)], duration=3.0)
+    comp = RouteMap(job, 640, 360, False)
+    assert not job.missing and comp.map.p.shaded_regions == ["Texas"]
+    assert comp.map.p.zoom_end < 6  # the whole state in view, not the 0.8 degree point zoom
+    # a classic map inset is checked the same way before it renders
+    from vidbush.mg.renderer import unresolved_map
+    from vidbush.models import MotionSpec
+    ok = MotionSpec(kind="map", duration=4.0, payload={"center": [40, -100], "shaded_regions": ["Texas", "Alaska"]})
+    assert unresolved_map(ok) == ""
+    assert "Atlantis" in unresolved_map(ok.model_copy(update={"payload": {"center": [0, 0], "shaded_regions": ["Atlantis"]}}))
+    assert unresolved_map(ok.model_copy(update={"payload": {"center": [0, 0], "title": "Nowhere"}})) != ""

@@ -37,6 +37,7 @@ def test_demo_end_to_end_with_the_clause_planner(settings):
     work = Path(proj.paths.work)
     work.mkdir(parents=True, exist_ok=True)
     (work / "profile_override.json").write_text(json.dumps({"planner": "clause"}), encoding="utf-8")
+    settings.render.gate = False  # offline mock sources give no pictures: the picture gate would (rightly) fail
     proj = run_project(settings, "democlause", echo=False)
     assert proj.status in ("done", "needs_review"), proj.status_note
     root = Path(settings.output_folder) / "democlause"

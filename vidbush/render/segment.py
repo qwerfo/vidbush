@@ -39,7 +39,9 @@ EASE_SHARE = 0.35  # share of smoothstep blended into linear Ken Burns progress
 SLATE = "0x0d0d0d"
 HOLD_WARN_S = 0.25  # a held last frame longer than this is logged and flagged held_frame
 PORTRAIT_ASPECT = 1.2  # a still video with display aspect below this gets a blurred fill (stills: _prepare_still)
-MAX_STILL_UPSCALE = 1.5  # a still needing more than this to cover the frame sits whole, framed on a blurred fill
+MAX_STILL_UPSCALE = 1.5  # a still needing more than this to cover the frame is small: shown whole, in a frame
+FRAMED_UPSCALE = 2.5  # a small picture in its designed frame may be enlarged this much, so it reads at a glance
+FRAMED_HEIGHT = 0.8  # share of the visible picture height a framed still is fitted to
 HDR_TRANSFERS = {"smpte2084", "arib-std-b67"}
 
 
@@ -253,23 +255,74 @@ def _video_input(cand: Candidate, path: Path, plan: FootagePlan, settings: Setti
     pre = fc.chain(deint, "" if motion else tonemap_chain(plan.transfer), timing, anamorphic,
                    fc.crop_fraction(cand.crop))
     hold = "tpad=stop_mode=clone:stop=-1"
-    at = (0.5, 0.5) if motion else video_cover_at(cand, plan.aspect, r.width / r.height)
-    if not motion and (plan.aspect < PORTRAIT_ASPECT or at is None):
+    win = None if motion or plan.aspect < PORTRAIT_ASPECT else video_window(
+        cand, path, plan, r.width / r.height, vis_h / r.height)
+    if not motion and (plan.aspect < PORTRAIT_ASPECT or win is None):
+        # a portrait clip, or one no cover crop can show with every face whole between the bars, sits whole
         fill = fc.blur_fill(r.width, r.height, vis_h)
         chain = f"{pre},{fill},{hold}" if pre else f"{fill},{hold}"
-    else:
-        chain = fc.chain(pre, fc.cover_scale(r.width, r.height, at), hold)
+    else:  # the cover crop placed so every face stays whole (centred when there is none)
+        chain = fc.chain(pre, fc.crop_fraction(list(win)) if win else "", fc.cover_scale(r.width, r.height), hold)
     return ["-ss", f"{plan.start:.3f}", "-t", f"{plan.read:.3f}", "-i", str(path)], chain
+
+
+FACE_SAMPLES = (0.1, 0.5, 0.9)  # shares of the read window where a clip is searched for faces
+
+
+@functools.lru_cache(maxsize=512)
+def _clip_faces(path: str, mtime_ns: int, times: tuple[float, ...], pre: str) -> tuple[tuple[float, ...], ...]:
+    """Face boxes (0..1 of the picture after pre) found in frames of a clip at the given seconds."""
+    import cv2
+
+    from ..mg.layouts.placement import FACE_W, face_boxes
+    out: list[tuple[float, ...]] = []
+    for t in times:
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{t:.3f}", "-i", path, "-frames:v", "1",
+               "-vf", fc.chain(pre, f"scale={FACE_W}:-2", "format=gray"), "-f", "image2pipe", "-vcodec", "png", "-"]
+        try:
+            png = subprocess.run(cmd, capture_output=True, timeout=60).stdout
+            grey = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_GRAYSCALE) if png else None
+        except (OSError, subprocess.SubprocessError):
+            grey = None
+        if grey is not None:
+            out.extend(face_boxes(grey))
+    return tuple(out)
+
+
+def clip_faces(cand: Candidate, path: Path, plan: FootagePlan) -> tuple[tuple[float, ...], ...]:
+    """Faces in the part of a clip a shot plays (start, middle and end of its read window), in the 0..1 space
+    of the displayed picture (square pixels, after the candidate crop). A face that walks through counts."""
+    vs = next((s for s in probe_cached(path).get("streams", []) if s.get("codec_type") == "video"), {})
+    sar = vs.get("sample_aspect_ratio", "1:1")
+    anamorphic = "scale=trunc(iw*sar/2)*2:ih,setsar=1" if sar not in ("1:1", "0:1", "N/A", "") else ""
+    times = tuple(round(plan.start + plan.read * k, 3) for k in FACE_SAMPLES)
+    played = _clip_faces(str(path), Path(path).stat().st_mtime_ns, times,
+                         fc.chain(anamorphic, fc.crop_fraction(cand.crop)))
+    return played + keyframe_faces(cand)
+
+
+def keyframe_faces(cand: Candidate) -> tuple[tuple[float, ...], ...]:
+    """Faces on a clip's stored keyframes, in the space of its candidate crop."""
+    from ..mg.layouts.placement import faces_in_crop, faces_of
+    crop = cand.crop if cand.crop and len(cand.crop) == 4 else None
+    return tuple(f for k in cand.keyframes if k and Path(k).is_file() for f in faces_in_crop(faces_of(k), crop))
+
+
+def video_window(cand: Candidate, path: Path, plan: FootagePlan, aspect: float,
+                 band: float) -> Optional[tuple[float, float, float, float]]:
+    """The aspect window (x, y, w, h, 0..1) of a clip's cover crop: centred, moved so every face in the played
+    part stays whole inside the visible band (share band of the height between the letterbox bars); None
+    when no window of that shape can (the clip is shown whole on its fill). The same rule as still crops."""
+    from ..mg.layouts.placement import cover_window
+    return cover_window(clip_faces(cand, path, plan), plan.aspect, aspect, band=band)
 
 
 def video_cover_at(cand: Candidate, aspect: float, dst_aspect: float) -> Optional[tuple[float, float]]:
     """Where a clip's cover crop sits (fractions of the spare width and height, fc.cover_scale) so that every
     face found on its keyframes (in the candidate crop) stays whole: centred when no face is found or centred
     keeps them, None when no crop of the frame's shape can (the clip is then shown whole on its blurred fill)."""
-    from ..mg.layouts.placement import cover_window, faces_in_crop, faces_of
-    crop = cand.crop if cand.crop and len(cand.crop) == 4 else None
-    faces = [f for k in cand.keyframes if k and Path(k).is_file() for f in faces_in_crop(faces_of(k), crop)]
-    win = cover_window(faces, aspect, dst_aspect)
+    from ..mg.layouts.placement import cover_window
+    win = cover_window(keyframe_faces(cand), aspect, dst_aspect)
     if win is None:
         return None
     x, y, cw, ch = win
@@ -305,16 +358,22 @@ def blur_fill_image(im: Any, w: int, h: int, vis_h: int, max_scale: float = MAX_
     return bg
 
 
-def framed_image(im: Any, w: int, h: int, vis_h: int, max_scale: float = MAX_STILL_UPSCALE) -> Any:
-    """A narrow still as a framed picture on the house ink ground (paper border, soft shadow), fitted to
-    about 80 percent of the picture height and never enlarged more than max_scale."""
+def framed_scale(iw: int, ih: int, w: int, vis_h: int, max_scale: float = FRAMED_UPSCALE) -> float:
+    """Scale of a framed still: fitted to FRAMED_HEIGHT of the visible picture (and 0.9 of the width), never
+    enlarged more than max_scale."""
+    return min(FRAMED_HEIGHT * vis_h / max(ih, 1), 0.9 * w / max(iw, 1), max_scale)
+
+
+def framed_image(im: Any, w: int, h: int, vis_h: int, max_scale: float = FRAMED_UPSCALE) -> Any:
+    """A small or narrow still as a framed picture on the house ink ground (paper border, soft shadow), at a
+    readable size: fitted to FRAMED_HEIGHT of the visible picture, enlarged at most max_scale."""
     from PIL import Image
 
     from ..mg.house import DEFAULT
     from ..mg.layouts.base import framed, ink_ground
     from ..mg.textdraw import blit
     k = h / 1080.0
-    scale = min(0.8 * vis_h / max(im.height, 1), 0.9 * w / max(im.width, 1), max_scale)
+    scale = framed_scale(im.width, im.height, w, vis_h, max_scale)
     fw, fh = max(8, int(im.width * scale)), max(8, int(im.height * scale))
     ground = np.dstack([ink_ground(w, h, DEFAULT), np.full((h, w), 255, np.uint8)])
     spr = framed(np.asarray(im.resize((fw, fh), Image.LANCZOS)), fw, fh, DEFAULT, k)
@@ -332,7 +391,7 @@ def _prepare_still(path: Path, crop: Optional[list[float]], kb: dict[str, float]
     zmax = max(kb["zoom0"], kb["zoom1"], 1.0)
     w, h = int(np.ceil(r.width * zmax)), int(np.ceil(r.height * zmax))
     vis = int(np.ceil((vis_h or r.height) * zmax))
-    key = stable_hash("still-7", content_fingerprint(path), crop, w, h, vis)
+    key = stable_hash("still-9", content_fingerprint(path), crop, w, h, vis)
     cached = cache_dir / f"{key}.png"
     if cached.exists():
         return np.asarray(Image.open(cached).convert("RGB"))
@@ -344,12 +403,13 @@ def _prepare_still(path: Path, crop: Optional[list[float]], kb: dict[str, float]
         x, y, cw, ch = crop
         im = im.crop((int(x * im.width), int(y * im.height), int((x + cw) * im.width), int((y + ch) * im.height)))
     from .stillmotion import cover_box, is_narrow
-    win = cover_box(str(path), crop, im.width, im.height, w / h)
+    win = cover_box(str(path), crop, im.width, im.height, w / h, vis / h)  # faces whole between the bars
     # a still with the pixels to cover the frame, whose cover crop keeps every face whole, fills it whatever its
     # shape: a tall picture held small and static on a ground read as a dead stretch to the viewer (night 4)
-    if (small or win is None) and is_narrow(im.width, im.height, w, vis):  # framed on the house ground
+    # a small picture is shown in its designed frame at a readable size, never tiny on a blurred fill
+    if small or (win is None and is_narrow(im.width, im.height, w, vis)):  # framed on the house ground
         im = framed_image(im, w, h, vis)
-    elif small or win is None:
+    elif win is None:
         im = blur_fill_image(im, w, h, vis)
     else:  # the cover crop placed so every face stays whole
         x, y, cw, ch = win
