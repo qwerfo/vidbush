@@ -107,7 +107,8 @@ def graphic_spans(shotlist: ShotList, settings: Any) -> list[tuple[Shot, str, fl
     out = []
     for s in shotlist.shots:
         c = s.selected_candidate()
-        if s.type == ShotType.motion_graphic or (c is not None and c.source == SourceKind.motion):
+        # a graphic shot that shows a picture instead (its graphic was dropped) is no graphic
+        if c.source == SourceKind.motion if c is not None else s.type == ShotType.motion_graphic:
             what = s.layout.kind if s.layout is not None else (s.motion.kind if s.motion is not None else "graphic")
             out.append((s, f"full frame {what}", s.start, s.end))
             continue
@@ -223,7 +224,7 @@ def face_cuts(shotlist: ShotList, profile: Any, settings: Any) -> list[dict[str,
     out = []
     for s in shotlist.shots:
         c = s.selected_candidate()
-        if c is None or c.source == SourceKind.motion or s.type == ShotType.motion_graphic:
+        if c is None or c.source == SourceKind.motion:
             continue
         if not resolve_media(c.local_path, settings).is_file():
             continue

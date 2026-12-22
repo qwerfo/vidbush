@@ -414,6 +414,54 @@ def cover(film: Film, shots: Sequence[Shot], s: Shot) -> list[Shot]:
     return out
 
 
+def fill_empty(shots: Sequence[Shot], words: Sequence[Any] = ()) -> list[str]:
+    """Shots without a picture (their graphic was dropped before the render) in the same fill order: a fitting real
+    candidate of the shot, the previous picture held on, an AI still of the shot the rulings allow, a loose real
+    candidate, a picture of the film. The cuts stay where they are, so a hold is the same asset once more."""
+    from .classic_rulings import ai_breaks, repeat_break
+    from .director_loop import asset_key
+    from .judge import AI_PHOTO, picture_kind
+    film, notes = None, []
+    for i, s in enumerate(shots):
+        if s.selected_candidate() is not None:
+            continue
+        film = film or film_of(shots, words)
+        found = _own_loose(shots, s, s.start, s.end)
+        how = "own real picture"
+        prev = shots[i - 1] if i else None
+        pc = prev.selected_candidate() if prev is not None else None  # a filled graphic shot counts too
+        if found is None and pc is not None and is_real(pc) and holds(pc, prev.start, s.end) \
+                and not repeat_break(list(shots), i, asset_key(pc)):
+            found, how = pc.model_copy(deep=True, update={"id": f"{s.id}_held"}), f"{prev.id} holds on"
+            if found.media == "video":
+                found.in_point = round((pc.in_point or 0.0) + prev.duration, 3)
+                found.out_point = round(found.in_point + s.duration, 3)
+        if found is None:
+            for c in sorted((c for c in s.candidates if picture_kind(c) == AI_PHOTO and c.local_path
+                             and not c.reject_reason), key=lambda c: c.score or 0.0, reverse=True):
+                kind, s.selected, s.type = s.type, c.id, ShotType.ai_image
+                fine = not ai_breaks(list(shots), i) and not repeat_break(list(shots), i)
+                s.selected, s.type = None, kind
+                if fine:
+                    found, how = c, "own AI still"
+                    break
+        if found is None:
+            own = [c for c in s.candidates if usable(c, s) and not unreal(c) and holds(c, s.start, s.end)
+                   and not shown_near(shots, asset_key(c), s.start, s.end, skip=(s,))]
+            found, how = max(own, key=lambda c: c.score or 0.0, default=None), "own loose picture"
+        if found is None:
+            found, how = film_pick(film, shots, s, s.start, s.end), "film picture"
+        if found is None:
+            notes.append(f"{s.id}: no picture in the film can cover it")
+            continue
+        if all(c.id != found.id for c in s.candidates):
+            s.candidates.append(found)
+        s.selected = found.id
+        s.flags.append("ruling:no_picture:filled")
+        notes.append(f"{s.id}: {how} {found.id}")
+    return notes
+
+
 # ---------------------------------------------------------------- layout
 
 def _clean(w: str) -> str:

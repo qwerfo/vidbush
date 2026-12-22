@@ -244,7 +244,9 @@ def _still_notes_and_grades(shotlist: ShotList, ctx: Any) -> None:
 def picture_instead(shot, real: bool = False):  # noqa: ANN001, ANN201
     """The shot's best usable picture: real before generated (real=True: real only), the planner's fitting
     alternate before its loose one, not rejected, highest judge score."""
+    from ..judge.ruling_fill import LOOSE_MIN  # a picture the judge scored under this is junk, never shown
     cands = [c for c in shot.candidates if c.source != SourceKind.motion and not c.reject_reason and c.local_path
+             and (c.score is None or c.score >= LOOSE_MIN or any(f.startswith("alt:") for f in c.flags))
              and not (real and c.source in GENERATED_SOURCES)]
     if not cands:
         return None
@@ -260,7 +262,7 @@ def show_picture(shot, ctx: Any) -> None:  # noqa: ANN001
         shot.layout_notes.append(f"motion spec not drawn; shows {real.id} instead")
     else:
         shot.selected = None
-        ctx.log.warn("motion spec not drawn and the shot has no picture", shot=shot.id)
+        ctx.log.warn("motion spec not drawn and the shot has no picture of its own", shot=shot.id)
 
 
 def _run_jobs(todo: list[tuple[MotionSpec, Path, bool]], ctx: Any) -> dict[Path, Optional[Path]]:
@@ -330,7 +332,18 @@ def render_all_motion(shotlist: ShotList, ctx: Any) -> tuple[ShotList, list[Path
                          height=spec.height, in_point=0.0, out_point=spec.duration, title=spec.kind.value)
         shot.candidates = [c for c in shot.candidates if c.source != SourceKind.motion] + [cand]
         shot.selected = cand.id
+    fill_dropped(shotlist, ctx)
     return shotlist, outs
+
+
+def fill_dropped(shotlist: ShotList, ctx: Any) -> None:
+    """A shot whose graphic was dropped and that has no picture of its own goes through the rulings' fill order."""
+    from ..judge.judge import narration_words
+    from ..judge.ruling_fill import fill_empty
+    if all(s.selected_candidate() is not None for s in shotlist.shots):
+        return
+    for note in fill_empty(shotlist.shots, narration_words(ctx)):
+        ctx.log.info("empty shot filled", note=note)
 
 
 def mid_frame(video: Path, spec: MotionSpec) -> Path:
