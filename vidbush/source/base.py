@@ -467,13 +467,14 @@ def _stream(url: str, dest: Path, headers: dict[str, str], timeout: float, max_b
 
 def ffmpeg_section(url: str, start: float, length: float, out: Path) -> Path:
     """Copy one section of a remote (or local) video without downloading the rest."""
-    proxy = ["-http_proxy", HTTP_PROXY] if HTTP_PROXY and "://" in url else []
+    remote = "://" in url  # ffmpeg refuses http options on a local file
+    http = ["-user_agent", USER_AGENT, *(["-http_proxy", HTTP_PROXY] if HTTP_PROXY else [])] if remote else []
     def call() -> Path:
         run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{start:.2f}", "-t", f"{length:.2f}",
-             "-user_agent", USER_AGENT, *proxy, "-i", url, "-map", "0:v:0", "-c", "copy", "-avoid_negative_ts",
+             *http, "-i", url, "-map", "0:v:0", "-c", "copy", "-avoid_negative_ts",
              "make_zero", str(out)], timeout=600)
         return out
-    if "://" not in url:
+    if not remote:
         return call()
     with throttle.slot(throttle.host_of(url), max_wait=RATE_LIMIT_MAX_WAIT_S):
         call()

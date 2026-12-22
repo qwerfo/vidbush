@@ -265,3 +265,11 @@ def test_cut_clips_bounds() -> None:
     assert clips and len(clips) <= 4
     assert all(3.0 <= b - a <= 12.0 for a, b in clips)
     assert base.cut_clips([(0.0, 1.0)], 5.0) == []
+
+
+def test_ffmpeg_section_reads_a_local_file(tiny_mp4, tmp_path) -> None:
+    """The whole-file fallback of cached_section cuts a file on disk, where ffmpeg refuses http options."""
+    src = tmp_path / "whole.mp4"
+    src.write_bytes(tiny_mp4)
+    out = base.ffmpeg_section(str(src), 0.0, 1.0, tmp_path / "cut.mp4")
+    assert out.stat().st_size > 0

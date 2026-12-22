@@ -84,7 +84,7 @@ def test_search_sends_key_short_query_and_material_type(monkeypatch, online) -> 
     assert len(out) == 2
     url, params, headers = calls[0]
     assert url == nara.SEARCH and headers["x-api-key"] == "test-key"
-    assert params["q"] == "sled dog resting" and params["typeOfMaterials"] == nara.PHOTOS
+    assert params["q"] == "sled dog resting snow" and params["typeOfMaterials"] == nara.PHOTOS
     NaraAdapter().search("Alaska film", "video", 2, online)
     assert calls[1][1]["typeOfMaterials"] == nara.FILMS
 

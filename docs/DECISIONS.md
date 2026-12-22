@@ -1010,3 +1010,7 @@ One line each: the decision and why.
 - AI still brief: one function (plan_setting) reads the film plan's place, period and season, and they are always sent as binding facts; the season is locked into the picture prompt under every prompt set. V2's separate setting_text and season_lock are removed, because on classic shots setting_text would have sent the assembler's stub prompt as the setting.
 - Small stills: the planner now asks the renderer's own small_still on the whole 1920 x 1080 frame (it used 1920 x 940, so some stills were small to one and not to the other); framed at a readable size, at most 4 s.
 - The full suite runs in two halves at once, not more: 95.6 of 105.7 GB of memory was already committed by other programs.
+- Full suite on the merge: 2,217 passed, 4 failed, 17 skipped; every failure had a cause and none was a load flake. After the fixes the render, source, picker, prompt and both end-to-end tests were run again (914 passed, 1 skipped); the rest was not repeated.
+- The renderer searches a clip for faces on the same five frames the picture gate checks (it used three), so the gate cannot fail a film on a face the crop never knew about; segment cache seg-13.
+- ffmpeg gets http options only for a remote address: the whole-file fallback of a failed section download refused every local file.
+- The NARA test expects the four word archive form source/fix introduced, and the picker prompt guard pins the PICK_RULES text of v2/fix.
