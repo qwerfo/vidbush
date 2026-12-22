@@ -614,8 +614,8 @@ def scene_brief(shot: Shot, ctx: Any, problem: str = "") -> dict[str, Any]:
     """agent, action, object, place, era, people, moment and stub for the shot, from one editor call grounded
     in the narration spoken during the shot. A stub intent never reaches the prompt: its moment comes from the
     narration. An unusable answer falls back to must_show, the de-stubbed intent or the narration.
-    Under the fable1 prompt set the film plan's setting goes in as fact and its period and season are written
-    back by code; problem (a retry whose last picture had the wrong subject or setting) goes in as well."""
+    The film plan's place, period and season always go in as fact and its season is written back by code; the
+    fable1 prompt set writes the period back too, and problem (a retry whose last picture had the wrong subject or setting) goes in as well."""
     from ..judge.judge import narration_by_beat
     window = shot_window_text(shot, ctx)
     beat = narration_by_beat(ctx).get(shot.beat_id, "")
@@ -623,10 +623,10 @@ def scene_brief(shot: Shot, ctx: Any, problem: str = "") -> dict[str, Any]:
     stub = is_stub(shot, title)
     shown = _shown(shot, stub, title)
     fable = prompt_set.active() == "fable1"
-    plan = plan_setting(shot) if fable else {}
+    plan = plan_setting(shot)
+    facts = "; ".join(f"{k} {plan[k]}" for k in ("place", "period", "season") if plan.get(k))
     if fable:
         planned = "" if stub else (plan.get("picture") or shot.intent)
-        facts = "; ".join(f"{k} {plan[k]}" for k in ("place", "period", "season") if plan.get(k))
         user = "\n".join(
             [f"Narration during this shot: {window or beat or '(none)'}"]
             + ([f"Narration around it: {beat}"] if beat else [])
@@ -641,7 +641,10 @@ def scene_brief(shot: Shot, ctx: Any, problem: str = "") -> dict[str, Any]:
             + ([f"Beat narration (context): {beat}"] if beat else [])
             + ([f"Video title (context for the place): {title}"] if title else [])
             + ([] if stub else [f"Director intent (secondary): {shot.intent}"]
-               + ([f"Must show (secondary): {'; '.join(shown)}"] if shown else [])))
+               + ([f"Must show (secondary): {'; '.join(shown)}"] if shown else []))
+            + ([f"Planned picture: {plan['picture']}"] if plan.get("picture") else [])
+            + ([f"Planned setting (binding: the place, period and season the picture is in): {facts}"]
+               if facts else []))
     try:
         raw = ctx.seats.llm_json("editor", "ai_scene_brief",
                                  prompt_set.choose(BRIEF_SYSTEM, fable1=BRIEF_SYSTEM_FABLE1), user,
@@ -665,8 +668,8 @@ def scene_brief(shot: Shot, ctx: Any, problem: str = "") -> dict[str, Any]:
         # gets drawn, and "unspecified" is no period
         brief["place"] = _ABSENT.sub("", brief["place"]).strip(" ,;")
         brief["era"] = plan.get("period") or ("" if brief["era"].strip().lower() in _UNKNOWN else brief["era"])
-        if plan.get("season"):
-            brief["season"] = plan["season"]
+    if plan.get("season"):  # locked into the prompt after the name removal, under every prompt set
+        brief["season"] = plan["season"]
     return brief
 
 
@@ -682,10 +685,8 @@ def _brief_prompt(brief: dict[str, Any], shown: list[str]) -> str:
 def _lock(brief: dict[str, Any]) -> str:
     """'Place: ... Period: ...' from the brief. It is added after safe_prompt, because a heuristic name guess
     (when the editor gives no answer) deletes capitalised words and would take the place names with it."""
-    labels = (("Place", "place"), ("Period", "era"))
-    skip: set[str] = set()
-    if prompt_set.active() == "fable1":  # the plan's season is locked too, and "unspecified" is not a period
-        labels, skip = (("Place", "place"), ("Season", "season"), ("Period", "era")), _UNKNOWN
+    labels = (("Place", "place"), ("Season", "season"), ("Period", "era"))
+    skip = _UNKNOWN if prompt_set.active() == "fable1" else set()  # "unspecified" is not a period
     return " ".join(f"{label}: {brief[k].strip().rstrip('.')}." for label, k in labels
                     if brief.get(k, "").strip() and brief[k].strip().lower() not in skip)
 

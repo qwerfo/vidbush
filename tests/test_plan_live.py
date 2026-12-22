@@ -107,7 +107,7 @@ def test_an_empty_shot_with_nothing_to_hold_is_flagged_and_never_given_words(tmp
     s = _showing(_shot(0, ShotType.footage), _cand(tmp_path, "U"), selected=False)
     sl = ShotList(project_id="p", duration=3.0, shots=[s])
     notes = L.fill_empty_shots(sl)
-    assert s.selected is None and "filled:nothing" in s.flags and notes
+    assert s.selected is None and "filled:card" in s.flags and s.type == ShotType.motion_graphic and notes
     assert _no_words(sl)
 
 
@@ -291,7 +291,7 @@ def test_the_setting_fill_never_guesses_without_a_period(tmp_path):
     s.flags.append("setting:Anchorage, Alaska|1958|summer")
     sl = ShotList(project_id="p", duration=3.0, shots=[s])
     L.fill_empty_shots(sl, film=[(_cand(tmp_path, "x"), _rec("Anchorage, Alaska", ""))])
-    assert s.selected is None and "filled:nothing" in s.flags
+    assert s.selected is None and "filled:card" in s.flags
 
 
 def test_periods_agree_within_ten_years_or_both_present_day():
@@ -312,7 +312,7 @@ def test_an_empty_shot_too_long_for_one_still_takes_two_pictures_of_its_setting(
     one = ShotList(project_id="p", duration=9.3, shots=[_shot(0, ShotType.footage, dur=9.3)])
     one.shots[0].flags.append("setting:Anchorage, Alaska|1958|summer")
     L.fill_empty_shots(one, film=film[:1])  # one picture never fills both halves
-    assert len(one.shots) == 1 and "filled:nothing" in one.shots[0].flags
+    assert len(one.shots) == 1 and "filled:card" in one.shots[0].flags
 
 
 def test_without_a_picture_of_the_period_the_place_unchanged_by_time_fills(tmp_path):
@@ -333,7 +333,7 @@ def test_the_setting_fill_needs_the_town_not_only_its_state(tmp_path):
     film = [(_cand(tmp_path, "sitka"), _rec("Sitka, Alaska", "1950s", shows="A street with a hotel sign"))]
     sl = ShotList(project_id="p", duration=3.0, shots=[s])
     L.fill_empty_shots(sl, film=film)
-    assert s.selected is None and "filled:nothing" in s.flags  # another town's street never stands for Anchorage
+    assert s.selected is None and "filled:card" in s.flags  # another town's street never stands for Anchorage
     s2 = _shot(0, ShotType.footage)
     s2.flags.append("setting:Anchorage, Alaska|1958|summer")
     film.append((_cand(tmp_path, "range"), _rec("Brooks Range, Alaska", "Contemporary", look="modern_digital",
@@ -376,3 +376,60 @@ def test_one_still_fetched_twice_is_one_asset_for_the_repeat_rule(tmp_path):
     sl = ShotList(project_id="p", duration=12.0, shots=[a, m, b])
     L.enforce_repeats(sl)
     assert b.selected is None and "repeat:removed" in b.flags
+
+
+def test_no_plan_leaves_a_shot_without_a_picture(tmp_path):
+    """Never black: whatever the plan and the pool, every shot leaves the fill with a picture or a designed
+    card, and the card carries the setting or the film's title, never the narration."""
+    import itertools
+    film = [(_cand(tmp_path, "far"), _rec("Paris, France", "1900", shows="a boulevard")),
+            (_cand(tmp_path, "dog", media="video", in_point=0.0, out_point=30.0),
+             _rec("Nome, Alaska", "1925", look="black_and_white", shows="a sled dog team on snow"))]
+    settings = ["", "setting:Nome, Alaska|1925|winter", "setting:|2020s|", "setting:Ottawa, Canada|1867|"]
+    for dur, tag, intent, pool in itertools.product((2.0, 7.0, 13.0, 30.0), settings, ("x", "sled dog team"),
+                                                     (film, [], film[:1])):
+        s = _shot(0, ShotType.footage, dur=dur)
+        s.intent = intent
+        if tag:
+            s.flags.append(tag)
+        sl = ShotList(project_id="p", duration=dur, shots=[s])
+        L.fill_empty_shots(sl, film=pool, title="The Serum Run")
+        for x in sl.shots:
+            assert not L.needs_picture(x), (dur, tag, intent)
+            if x.layout is not None:
+                texts = [e.text for e in x.layout.elements]
+                assert texts and all(t in ("1925", "Nome", "2020s", "1867", "Ottawa", "The Serum Run") for t in texts), texts
+        assert abs(sum(x.duration for x in sl.shots) - dur) < 1e-6
+
+
+def test_the_best_described_loose_picture_comes_before_the_card(tmp_path):
+    s = _shot(0, ShotType.footage, dur=5.0)
+    s.intent = "sled dog team"
+    s.flags.append("setting:Nome, Alaska|1925|winter")
+    film = [(_cand(tmp_path, "far"), _rec("Paris, France", "1900", shows="a boulevard")),
+            (_cand(tmp_path, "dog"), _rec("a snowy trail", "1920s", shows="a dog team pulling a sled"))]
+    sl = ShotList(project_id="p", duration=5.0, shots=[s])
+    L.fill_empty_shots(sl, film=film, title="T")
+    assert s.selected == "dog" and "filled:loose" in s.flags
+
+
+def test_a_small_still_on_its_dark_fill_is_held_at_most_4_s(tmp_path):
+    from vidbush.plan import edit as E
+    small = _cand(tmp_path, "small", width=416, height=300)
+    big = _cand(tmp_path, "big", width=3000, height=2000)
+    assert E.small_still(small) and not E.small_still(big)
+    assert not L.can_cover(small, 0.0, 6.0) and L.can_cover(small, 0.0, 4.0) and L.can_cover(big, 0.0, 6.0)
+
+
+def test_a_picture_inside_a_layout_counts_for_the_repeat_rule(tmp_path):
+    a = _cand(tmp_path, "a")
+    first = _showing(_shot(0, ShotType.image), a)
+    lay = _shot(1, ShotType.motion_graphic)
+    lay.layout = LayoutSpec(kind=LayoutKind.split_comparison, elements=[
+        LayoutElement(role="left", text="then", picture="a2"), LayoutElement(role="right", text="now", picture="b")])
+    a2 = a.model_copy(update={"id": "a2"})
+    lay.candidates += [a2, _cand(tmp_path, "b")]
+    later = _showing(_shot(2, ShotType.image), a.model_copy(update={"id": "a3"}))
+    sl = ShotList(project_id="p", duration=9.0, shots=[first, lay, later])
+    notes = L.enforce_repeats(sl)
+    assert lay.layout is None and "layout_dropped" in lay.flags and notes

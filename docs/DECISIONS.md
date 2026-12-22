@@ -973,3 +973,40 @@ One line each: the decision and why.
 - A result found by a name or real thing query whose own title, description and tags share no word of the film's subject other than the name is a homonym: flagged and made a filler.
 - A shot whose first look finds nothing fitting searches once more in sourcing (spoken names with the year, must_show with the year, the first planned query); once per shot and run, never inside a requery.
 - The picker ladder's re-search step (judge.ladder_resource) is on by default: once per scene, now bounded by the first look and the fetch cap.
+
+## V2: picking (parallel1, 2026-12-10, branch v2/fix)
+
+- The "before" count replays the stored replies through the code at fb31648 (the commit the alaska_v3 pick ran on), because the current code builds different pools (assets keyed by URL since b96d250), so most stored picker requests miss on today's code; the "after" count replays the same way on the fixed code, and a miss is counted, never paid.
+- The identity check passes when the record supports the distinguishing words of the plan's name: its proper nouns minus kind words (port, harbour, destroyer, parade, map...), at least half of them, from the picker's quote or the record's own title, description or visible text. The quote's field is a hint, not a test.
+- A date alone never identifies anything: digits are never distinguishing words (reverses the earlier test that accepted a date for a place).
+- A named person needs the surname, and a different given name right before it refuses the record (Constance Seppala is not Leonhard Seppala); a title (Mrs., Captain) before it does not.
+- When the picker's quote is in exactly one other card's record and not in the card it numbered, code takes that card (three or more quoted words, one match only, the start time cleared).
+- A pick the identity check removes stays on the clause as the alternate `alt:removed_pick` and is the ladder's rung after hold and before an AI still: it is the picture the picker chose by eye, shown plain with no label. It may be a page or a drawing (the stand-in look rule is for stand-ins).
+- The fill's last real rung is the film pool's best described loose asset: it must share a word with the shot's subject or real thing, or name the setting's town; with a period in the setting its record agrees or it is timeless. A long shot is cut into two or three parts, each its own picture.
+- The fill's final rung is a designed card (the date title on the house ground): the setting's year large and its town beneath, else the film's title. Never the narration's words. Black is no longer an outcome of the fill.
+- The shortlist ranks first by the proper names of the clause (its real thing's distinguishing words and the names spoken in it) found in an asset's title, then by word overlap: a short exact title beats a long caption.
+- When the picker leaves clauses without a pick, one more call per scene offers them the next page of the pool (the best of what the shortlist left out) and the neighbouring scenes' unused real assets, before the ladder. A real pick found there replaces the empty one; an alternate found there fills an empty alternate. AI stills are not offered again.
+- The record the picker reads starts with the source's title, cut at a word boundary at 200 characters (descriptions at 300, never in mid word); facts no longer carry a second, cut copy of the title.
+- describe_pool serves every stored record and writes every new one, then raises the first cost cap or cheap-seat stop: a pick on a thinned pool never ends "done" (reverses 9249837's choice to finish on what was described).
+- The AI still brief is given the clause's planned setting (place, period, season, circumstance) as binding, and the image prompt ends with the season beside place and period.
+- A describe record whose frame paths no longer exist looks for its frames beside the record, else draws them again from the asset, and is rewritten: a moved cache no longer empties the pools.
+- OpenLux fails the live probe for Sonnet (it answers as another assistant: the system prompt is dropped) and CloseRouter is out of balance, so the picker and director use Adam's Anthropic key (listed last in seats.yaml, preferred by VIDBUSH_PREFER_PROVIDER=anthropic_direct for these runs). Wellflow serves the describer (Gemini, probe passed).
+- The stored v3 picks cannot be replayed on today's code: the pools of 5 of 11 alaska scenes differ (a still is keyed by its URL since b96d250), and every picker request changes anyway with the title field. So the "before" is the stored v3 outcome, alaska_v4 is a live re-pick through the new code (the money goes to the film that is judged), and dunkirk_v4 is the stored v3 pick through the new post-pick code (repeat rule and fill), free.
+- A small still (one the renderer cannot enlarge 1.5 times to cover the picture area, so it sits whole on a dark blurred fill) is held at most 4 s like an AI still, in the picker's limit, the alternates, the holds and every fill rung. Under a layout, where it is dimmed, the layout's longer limit stands.
+- The repeat rule counts a picture shown inside a layout (split, list, name card) like a selected picture, and a layout whose own picture was shown within a minute is not drawn: the shot keeps its picture or alternate, then the fill.
+- The second look is one picker call with no retry: it is a bonus pass, and a retry doubled its cost on a scene that already had its first answer.
+- A setting picture held under the hold limit now covers its shot in parts (up to three distinct pictures of the same setting), so a small still no longer turns a whole shot into a designed card.
+- The live alaska re-pick stopped after two scenes (35 minutes, 0.78 USD on the direct Anthropic key): too slow and too dear for the cap, so both v4 renders take the stored v3 pick and run today's post-pick code on it (identity on stored picks is not re-run).
+- The operator refill builds its film pool from the shot list's own candidates, not the whole sourced pool: hashing every sourced file to find its describe record took over 25 minutes on the shared E: disk.
+- The full suite was stopped at 3 percent after 17 minutes: with two renders on the shared laptop it ran out of memory and took the alaska motion stage down with it (numpy could not allocate 6 MB). The renders came first; the targeted picker, live and cheap-seat test files passed.
+
+## Night 23 December (main lane, branch night/main)
+
+- Drive E: passed the 1 GB write and read test (21 MB/s write, 61 MB/s read, hashes match) but the System log holds six controller errors on it since boot (22 December 06:53:18 to 06:53:20, as the laptop went to sleep), so by the drive rule nothing is rendered and Step 2 runs on C: until Adam rules on them.
+- The uncommitted vidbush/judge/ladder.py in the source worktree on E: is 23,816 zero bytes (a write lost on 10 December); it is not committed, the good version is in source/fix. Every other uncommitted file there is already in committed history.
+- alaska_prod3, alaska_v4 and dunkirk_v4 have no final.mp4; none is resumed, and no resume loop was running.
+- The laptop sleeps after 2 hours on mains, so a small process holds it awake for the night; power settings are unchanged.
+- Merge order into prod/main: render/fix, source/fix, v2/fix. DECISIONS.md keeps both sides, seats.yaml keeps the prod/main side.
+- AI still brief: one function (plan_setting) reads the film plan's place, period and season, and they are always sent as binding facts; the season is locked into the picture prompt under every prompt set. V2's separate setting_text and season_lock are removed, because on classic shots setting_text would have sent the assembler's stub prompt as the setting.
+- Small stills: the planner now asks the renderer's own small_still on the whole 1920 x 1080 frame (it used 1920 x 940, so some stills were small to one and not to the other); framed at a readable size, at most 4 s.
+- The full suite runs in two halves at once, not more: 95.6 of 105.7 GB of memory was already committed by other programs.

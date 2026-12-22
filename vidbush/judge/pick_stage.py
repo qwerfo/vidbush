@@ -175,7 +175,8 @@ def pick_shotlist(shotlist: ShotList, ctx: Any) -> ShotList:
             p = by.get(r["clauses"][0])
             if p is not None and "edit" in r:
                 r["edit"].update(filled_by=p.get("filled_by", ""), identity=p.get("identity", ""),
-                                 start=p.get("start"), restated=p.get("restated"))
+                                 start=p.get("start"), restated=p.get("restated"),
+                                 second_look=bool(p.get("second_look")), moved=p.get("_moved", ""))
     _finalize(sl, ctx.profile)
     from concurrent.futures import ThreadPoolExecutor
     todo = [s for s in sl.shots if s.type == ShotType.ai_image and s.selected_candidate() is None]

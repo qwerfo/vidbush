@@ -351,3 +351,23 @@ def test_a_named_face_loses_to_every_other_take_and_people_are_kept_small(make_c
     monkeypatch.setattr(ctx.seats, "vision_json", lambda *a, **k: {"answers": answers})
     ai_checks.check_still(s, cand, ctx)
     assert cand.score == 0.0 and "no_named_face" in cand.reject_reason
+
+
+@pytest.mark.parametrize("prompt_set", ["", "fable1"])
+def test_the_planned_setting_reaches_the_brief_and_the_picture_under_every_prompt_set(make_ctx, monkeypatch, prompt_set):
+    from vidbush import prompt_set as PS
+    monkeypatch.setattr(PS, "_active", prompt_set)
+    ctx = with_story(make_ctx())
+    calls = fake_llm(ctx, monkeypatch, BRIEF)
+    sent = image_prompts(ctx, monkeypatch)
+    A.generate_ai_candidate(shot(flags=["setting:Nome, Alaska|1925|winter"]), ctx)
+    brief = next(user for task, user in calls if task == "ai_scene_brief")
+    assert "place Nome, Alaska; period 1925; season winter" in brief
+    assert "Season: winter." in sent[0] and "Period: 1925." in sent[0]
+
+
+def test_a_shot_without_a_planned_setting_sends_no_setting_line(make_ctx, monkeypatch):
+    ctx = with_story(make_ctx())
+    calls = fake_llm(ctx, monkeypatch, BRIEF)
+    A.scene_brief(shot(), ctx)
+    assert "Planned setting" not in calls[0][1]
