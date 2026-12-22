@@ -268,21 +268,41 @@ def country_name(name: str) -> Optional[str]:
     return hit.name if hit else None
 
 
+PART_SHARE = 0.01  # an island of at least this share of the largest part belongs to the outline
+PART_GAP_DEG = 3.0  # and lies at most this far from the parts already taken (Hawaii's islands, not French Guiana)
+
+
+def parts_bbox(geom: dict) -> tuple[float, float, float, float]:
+    """(min_lat, min_lon, max_lat, max_lon) of the largest polygon and every sizeable one near it: a state or
+    country made of several islands is framed whole, a far off territory does not stretch the frame."""
+    polys = geom["coordinates"] if geom["type"] == "MultiPolygon" else [geom["coordinates"]]
+    parts = []
+    for p in polys:
+        lon, lat = [pt[0] for pt in p[0]], [pt[1] for pt in p[0]]
+        area = abs(sum(lon[i - 1] * lat[i] - lon[i] * lat[i - 1] for i in range(len(lon)))) / 2
+        parts.append((area * math.cos(math.radians(sum(lat) / len(lat))), (min(lat), min(lon), max(lat), max(lon))))
+    parts.sort(reverse=True)
+    main, box = parts[0]
+    left = [b for area, b in parts[1:] if area >= PART_SHARE * main]
+    while True:
+        near = [b for b in left if max(b[0] - box[2], box[0] - b[2], b[1] - box[3], box[1] - b[3]) <= PART_GAP_DEG]
+        if not near:
+            return box
+        for b in near:
+            box = (min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3]))
+        left = [b for b in left if b not in near]
+
+
 @lru_cache(maxsize=512)
 def country_bbox(name: str) -> Optional[tuple[float, float, float, float]]:
-    """(min_lat, min_lon, max_lat, max_lon) of the largest polygon of a country."""
+    """(min_lat, min_lon, max_lat, max_lon) of a country's main part (parts_bbox)."""
     hit = countries().get(norm(name))
     if hit is None:
         return None
     for f in _country_features():
         if f["properties"]["NAME"] != hit.name:
             continue
-        geom = f["geometry"]
-        polys = geom["coordinates"] if geom["type"] == "MultiPolygon" else [geom["coordinates"]]
-        ring = max((p[0] for p in polys), key=len)
-        lons = [pt[0] for pt in ring]
-        lats = [pt[1] for pt in ring]
-        return min(lats), min(lons), max(lats), max(lons)
+        return parts_bbox(f["geometry"])
     return None
 
 
@@ -320,16 +340,13 @@ def region_name(name: str, near: Sequence[tuple[float, float]] = ()) -> Optional
 
 @lru_cache(maxsize=512)
 def region_bbox(name: str) -> Optional[tuple[float, float, float, float]]:
-    """(min_lat, min_lon, max_lat, max_lon) of the largest polygon of a country, state or province (a name
-    region_name gives)."""
+    """(min_lat, min_lon, max_lat, max_lon) of the main part of a country, state or province (a name region_name
+    gives; parts_bbox)."""
     box = country_bbox(name)
     f = admin1().get(norm(name)) if box is None else None
     if f is None:
         return box
-    geom = f["geometry"]
-    polys = geom["coordinates"] if geom["type"] == "MultiPolygon" else [geom["coordinates"]]
-    ring = max((p[0] for p in polys), key=len)
-    return min(pt[1] for pt in ring), min(pt[0] for pt in ring), max(pt[1] for pt in ring), max(pt[0] for pt in ring)
+    return parts_bbox(f["geometry"])
 
 
 def distance_deg(a: tuple[float, float], b: tuple[float, float]) -> float:
