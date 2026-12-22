@@ -102,6 +102,7 @@ def test_requery_then_ai_conversion_keeps_overlay(ctx, monkeypatch, registry):
     overlay = MotionSpec(kind=MotionKind.lower_third, duration=1.0, background="transparent",
                          payload={"title": "May 1910"})  # a date: a name on an AI still breaks ruling A
     s = shot(0, ShotType.image_overlay, [cand("shot_000", 1, 1)], overlay=overlay)
+    s.end = s.duration = 4.0  # long enough to show the overlay whole (3 s ruling)
     registry["result"] = [cand("shot_000", 2, 2)]
     monkeypatch.setattr(ctx.seats, "vision_json", fake_vision(
         {"sample_image_01.jpg": 40, "sample_image_02.jpg": 50}, ai_score=82))

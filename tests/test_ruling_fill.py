@@ -1,0 +1,120 @@
+"""What an AI still that breaks a ruling becomes (judge/ruling_fill.py), on the classic planner path."""
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from test_classic_rulings import _Ctx, ai, real, shot
+from test_judge_director import img
+from vidbush.judge import classic_rulings as R
+from vidbush.judge import judge as J
+from vidbush.judge import ruling_fill as F
+from vidbush.models import LayoutKind, MotionKind, MotionSpec, Shot, ShotList, ShotType, SourceKind, Word
+
+
+def say(text: str, start: float, end: float) -> list[Word]:
+    toks = text.split()
+    step = (end - start) / len(toks)
+    return [Word(text=t, start=start + k * step, end=start + (k + 1) * step) for k, t in enumerate(toks)]
+
+
+def run(shots: list[Shot], words: list[Word], monkeypatch) -> list[Shot]:
+    monkeypatch.setattr(J, "narration_words", lambda ctx: words)
+    sl = ShotList(project_id="t", duration=shots[-1].end, shots=shots)
+    R.enforce_rulings(sl, _Ctx())
+    assert all(s.type == ShotType.motion_graphic or s.selected_candidate() is not None for s in sl.shots)  # no empty shot
+    return sl.shots
+
+
+def picture(sid: str, n: int, title: str, **kw: Any):
+    c = real(sid, n, n, title=title, **kw)
+    return c
+
+
+def far_shot(title: str, reason: str = "", start: float = 200.0, **kw: Any) -> Shot:
+    """A shot of another scene, over a minute away, whose picture the film may use again."""
+    c = picture("shot_009", 4, title, **kw)
+    c.judge_reason = reason or title
+    return shot(9, start, 4.0, [c], scene="s9", beat="b9")
+
+
+def test_a_long_still_is_split_and_the_other_real_candidate_of_the_shot_takes_the_rest(monkeypatch):
+    own = real("shot_000", 2, 2, score=50.0)
+    own.reject_reason = "wrong_subject"
+    out = run([shot(0, 30.0, 7.0, [ai("shot_000", 1, 1), own])], [], monkeypatch)
+    assert [s.id for s in out] == ["shot_000", "shot_000b"]
+    assert out[0].duration == 4.0 and out[1].selected == own.id and out[1].end == 37.0
+
+
+def test_a_named_person_still_takes_a_film_picture_of_the_same_subject(monkeypatch):
+    s = shot(0, 30.0, 4.0, [ai("shot_000", 1, 1, brief={"people": ["Ann Reed"]})])
+    s.intent, s.must_show = "Fishing boats leaving a harbour at dawn", ["fishing boats", "harbour"]
+    out = run([s, far_shot("Fishing boats in a harbour")], say("the boats left the harbour", 30, 34), monkeypatch)
+    assert out[0].selected_candidate().title == "Fishing boats in a harbour" and "from_film" in out[0].selected_candidate().flags
+
+
+@pytest.mark.parametrize("title, kw", [
+    ("Ai generated, fishing boats, harbour", {}),  # a generated picture filed as stock
+    ("Fishing boats in a harbour", {"score": 20.0}),  # junk by its verdict
+    ("Fishing boats in a harbour", {"reject_reason": "watermark"}),
+    ("Portrait of John Smith, fishing boats, harbour", {}),  # a portrait stands only for the person it names
+    ("Driving on empty: how far can you drive with low fuel, boats and a harbour", {}),  # chance words of a long title
+])
+def test_pictures_that_never_stand_in(title, kw, monkeypatch):
+    s = shot(0, 30.0, 4.0, [ai("shot_000", 1, 1, brief={"people": ["Ann Reed"]})])
+    s.intent, s.must_show = "Fishing boats leaving a harbour at dawn", ["fishing boats", "harbour"]
+    out = run([s, far_shot(title, **kw)], say("the boats left the harbour", 30, 34), monkeypatch)
+    assert R.is_ai(out[0].selected_candidate()) and any(f.startswith(R.KEPT_FLAG) for f in out[0].flags)
+
+
+def test_a_picture_shown_within_a_minute_is_not_used_again(monkeypatch):
+    s = shot(0, 30.0, 4.0, [ai("shot_000", 1, 1, brief={"people": ["Ann Reed"]})])
+    s.intent, s.must_show = "Fishing boats leaving a harbour at dawn", ["fishing boats", "harbour"]
+    out = run([s, far_shot("Fishing boats in a harbour", start=60.0)], say("the boats left", 30, 34), monkeypatch)
+    assert R.is_ai(out[0].selected_candidate())
+
+
+def test_summer_pictures_never_stand_in_a_winter_scene():
+    s = shot(0, 30.0, 4.0, [ai("shot_000", 1, 1)])
+    s.intent, s.must_show = "A river valley under snow", ["river", "valley"]
+    film = F.film_of([far_shot("River valley", "A lush green river valley in summer")], say("deep snow lay there", 30, 34))
+    assert F.fit(film, s, next(iter(film.assets.values())), 30.0, 34.0) == 0.0
+
+
+def test_a_colour_clip_of_people_from_a_video_site_never_stands_for_1940():
+    c = picture("shot_009", 4, "Soldiers on a beach", source=SourceKind.youtube, description="1940")
+    a = F.Asset(c, shot(9, 0, 4, [c]), set(), 1940, False, text="Soldiers on a beach", staged=None)
+    s = shot(0, 30.0, 4.0, [ai("shot_000", 1, 1)])
+    s.intent = "Soldiers on a beach, 1940"
+    assert F._colourful(c) and not F.period_ok(s, a)
+    a2 = F.Asset(c.model_copy(update={"source": SourceKind.archive}), a.donor, set(), 1940, False, text=a.text)
+    assert F.period_ok(s, a2)
+
+
+def test_a_counted_number_becomes_a_number_over_a_film_picture_never_the_sentence(monkeypatch):
+    s = shot(0, 30.0, 6.0, [ai("shot_000", 1, 1)])
+    s.intent, s.must_show = "Fishing boats leaving a harbour at dawn", ["fishing boats", "harbour"]
+    words = say("Around eight hundred small vessels took part that day in the end", 30, 36)
+    out = run([s, far_shot("Fishing boats in a harbour")], words, monkeypatch)
+    assert out[0].layout.kind == LayoutKind.number_over_footage
+    assert [e.text for e in out[0].layout.elements if e.text] == ["800 SMALL VESSELS"]
+    assert out[0].layout.elements[0].picture == out[0].selected
+
+
+def test_words_with_nothing_to_lay_out_make_no_layout(monkeypatch):
+    s = shot(0, 30.0, 6.0, [ai("shot_000", 1, 1)])
+    s.intent, s.must_show = "Fishing boats leaving a harbour at dawn", ["fishing boats", "harbour"]
+    out = run([s, far_shot("Fishing boats in a harbour")], say("It was an astonishing thing to see", 30, 36), monkeypatch)
+    assert all(x.layout is None for x in out)
+
+
+@pytest.mark.parametrize("start_at, dur, kept", [(3.4, 6.0, True), (4.5, 6.0, False)])
+def test_an_overlay_is_shown_whole_for_3_s_or_not_at_all(start_at, dur, kept, monkeypatch):
+    s = shot(0, 30.0, dur, [real("shot_000", 1, 1)], typ=ShotType.image_overlay)
+    s.overlay = MotionSpec(kind=MotionKind.callout, duration=dur, background="transparent", start_at=start_at,
+                           payload={"title": "11,800 lakes"})
+    out = run([s], [], monkeypatch)[0]
+    assert (out.overlay is not None) == kept
+    if kept:
+        assert out.duration - out.overlay.start_at == pytest.approx(3.0)

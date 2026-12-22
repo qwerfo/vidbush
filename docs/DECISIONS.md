@@ -952,3 +952,17 @@ One line each: the decision and why.
 - A gated role with no passing pair fails like an outage and never mocks; an unreadable gate file keeps the last good read (29 mock judge verdicts in the first alaska_prod3 attempt came from a gate file read mid-replace). The render was restarted on that fix; its stored Wellflow replies make the rescoring free.
 - alaska_prod3 runs under scratch/prod2/resume_until.py, detached: when the judge stops for want of a provider (Wellflow at its 0.30 USD floor, CloseRouter 402) it resumes every 30 min, 12 times, so a CloseRouter top-up finishes the film unattended inside the 3 USD cap.
 - The prefilter (local ONNX) took 32 min against alaska_prod1's 3.5 min: drive E: was 100 percent busy with the other lanes' work all session.
+
+## Rulings to zero (2026-12-23)
+
+- An AI still that breaks a ruling is repaired in Adam's fill order from what the film already holds (judge/ruling_fill.py): own or beat real picture, layout, hold, trim, split with a real part, loose own picture, film picture. No search and no judge call.
+- A long AI still is split on a clause start; the still keeps at most 4 s and its graphic, the real part is at least 2 s.
+- Holds made by the repair stop at 7 s (they could reach 9 s before); a small still stops at 4 s.
+- A layout is made only from a counted number, a date or two places in the shot's own words, 30 s from any other graphic, and its text is the figure or the names, never the sentence.
+- A film picture stands in for a subject only when two words of the shot's brief are in the picture's own title and make up 40% of it: the judge's reason describes the shot the picture was judged for, not always the picture.
+- Without a shared subject only a picture of the setting is used: its title names the place the narration names most, or it is a landscape of the same scene. Words that name a place far away never take a picture of the film's own place unless it shares a subject word.
+- Refused as a stand-in: judge score under 45 (under 30 for the shot's own), generated pictures filed as stock, portraits of someone the words do not name, green or summer pictures in a cold scene, colour clips of people from a video site for years before 1950, modern machines in an old scene.
+- A repeat with no other take and no allowed AI still also takes a film picture, last.
+- An overlay with under 3 s on screen appears up to 0.8 s before its words, else it is dropped; this runs before the picture repairs so a doomed overlay never blocks one.
+- The small still cap may no longer lengthen an AI still neighbour past 4 s.
+- The replay counts a name as shown when the ruling's own evidence (judge's reason included) names it, and counts shots without a picture.
