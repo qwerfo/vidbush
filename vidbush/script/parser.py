@@ -3,6 +3,8 @@
 Handles markdown titles and headings, ALL CAPS headings, "Scene 3:" and
 "Part II" headings, top10 markers ("#10", "Number 10:", "10.", "No. 10"),
 plain paragraphs with no headings, YAML front matter and stage directions.
+A word spelled for the voice carries its written spelling as {Leel|Lille}: the
+voice reads the first, captions and titles show the second, everywhere in the film.
 Beats are one to three sentences of roughly 12 to 45 words.
 
 Public helpers reused by the writer: split_sentences, make_beat_texts,
@@ -78,6 +80,7 @@ class _Section:
 
 def parse_script(text: str, fmt: Optional[VideoFormat | str] = None) -> Script:
     """Parse pasted script text into a Script. fmt="top10" forces top10; top10 markers also set it."""
+    text, shown = _spellings(text)
     meta, body = _front_matter(text)
     title, sections, top10 = _sections(body)
     is_top10 = top10 or _wanted_format(meta.get("format") or fmt) == VideoFormat.top10
@@ -94,8 +97,25 @@ def parse_script(text: str, fmt: Optional[VideoFormat | str] = None) -> Script:
     if sections and not sections[0].title and any(s.explicit for s in sections[1:]):
         sections[0].title = "Introduction"
     scenes = _build_scenes(sections, is_top10, title)
-    return Script(title=no_em_dash(title).strip(), format=VideoFormat.top10 if is_top10 else VideoFormat.documentary,
-                  scenes=scenes)
+    for sc in scenes:
+        sc.title = _as_shown(sc.title, shown)
+    return Script(title=no_em_dash(_as_shown(title, shown)).strip(),
+                  format=VideoFormat.top10 if is_top10 else VideoFormat.documentary, scenes=scenes, shown=shown)
+
+
+SPELLING = re.compile(r"\{\s*([^{}|\n]*\w[^{}|\n]*?)\s*\|\s*([^{}|\n]*\w[^{}|\n]*?)\s*\}")
+
+
+def _spellings(text: str) -> tuple[str, dict[str, str]]:
+    """The script with every {spoken|shown} pair as its spoken spelling, and the pairs."""
+    shown = {no_em_dash(a): no_em_dash(b) for a, b in SPELLING.findall(text)}
+    return SPELLING.sub(r"\1", text), shown
+
+
+def _as_shown(title: str, shown: dict[str, str]) -> str:
+    for spoken, written in shown.items():
+        title = re.sub(rf"(?<!\w){re.escape(spoken)}(?!\w)", lambda _: written, title, flags=re.I)
+    return title
 
 
 def _wanted_format(value: object) -> VideoFormat:

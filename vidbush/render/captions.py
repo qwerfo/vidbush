@@ -125,6 +125,30 @@ def display_text(words: list[Word], uppercase: bool = False) -> str:
     return text.upper() if uppercase else text
 
 
+_CORE = re.compile(r"^(\W*)(.*?)((?:['\u2019]s)?\W*)$", re.S)  # opening marks, the word, a possessive and closing marks
+
+
+def shown_words(words: list[Word], shown: dict[str, str]) -> list[Word]:
+    """Words in their written spelling: each run that is a spoken spelling becomes the written one as one word
+    over the run's time, with the punctuation around it kept."""
+    pairs = sorted(((k.lower().split(), v) for k, v in shown.items()), key=lambda p: -len(p[0]))
+    cores = [_CORE.match(w.text).groups() for w in words]
+    out, i = [], 0
+    while i < len(words):
+        for spoken, written in pairs:
+            n = len(spoken)
+            run = cores[i:i + n]
+            if [c[1].lower() for c in run] == [_CORE.match(t).group(2) for t in spoken]:
+                out.append(words[i].model_copy(update={"text": run[0][0] + written + run[-1][2],
+                                                       "end": words[i + n - 1].end}))
+                i += n
+                break
+        else:
+            out.append(words[i])
+            i += 1
+    return out
+
+
 def group_words(words: list[Word], style: CaptionStyle) -> list[CaptionLine]:
     """Caption lines of style.min_words to style.max_words words (shorter only for tiny narrations)."""
     words = [w for w in words if w.text.strip()]
@@ -329,15 +353,17 @@ def write_sidecars(lines: list[CaptionLine], profile: StyleProfile, out_root: Pa
             write_ass(moved, profile, out_root / "captions.ass", w, h, settings.repo_root)]
 
 
-def build_captions(narration: Narration, profile: StyleProfile, out_root: Path, settings: Settings) -> list[Path]:
+def build_captions(narration: Narration, profile: StyleProfile, out_root: Path, settings: Settings,
+                   shown: Optional[dict[str, str]] = None) -> list[Path]:
     """Write captions.srt and captions.ass in out_root and work/captions.json. Returns the three paths.
 
+    shown is Script.shown: words spelled for the voice are captioned in their written spelling.
     work/captions.json stays in body (narration) time for the segment burn-in; assembly
     rewrites the srt and ass sidecars shifted by the intro duration.
     """
     out_root = Path(out_root)
     w, h = settings.render.width, settings.render.height
-    lines = group_words(narration.words, profile.captions)
+    lines = group_words(shown_words(narration.words, shown or {}), profile.captions)
     srt, ass = write_sidecars(lines, profile, out_root, settings)
     geo = caption_geometry(profile, w, h)
     js = write_json(out_root / "work" / "captions.json",

@@ -276,6 +276,7 @@ class Script(Model):
     title: str = ""
     format: VideoFormat = VideoFormat.documentary
     scenes: list[Scene]
+    shown: dict[str, str] = Field(default_factory=dict)  # spelling for the voice -> spelling on screen (captions)
 
     def beats(self) -> list[Beat]:
         return [b for s in self.scenes for b in s.beats]

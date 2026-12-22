@@ -1034,3 +1034,4 @@ One line each: the decision and why.
 - An area on a map is framed by all its parts of at least 1% of its size that lie within 3 degrees of the rest, so Hawaii is whole and France is without Guiana.
 - A map panel draws the coordinates stored in the plan; a name is looked up only when none are stored.
 - A shot whose graphic was dropped is filled before the render: own real picture, the previous picture held, own AI still where the rulings allow it, own loose picture, film picture. The shot keeps its cut, so the hold is a second shot of the same picture.
+- A word spelled for the voice is written {Leel|Lille} in the script, once: the voice, the alignment and the planner read the first spelling, captions and titles show the second everywhere in the film. Several spoken words may stand for one written word. Labels the planner writes on maps still use the spoken spelling, because vidbush/plan is another lane's.

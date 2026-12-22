@@ -186,7 +186,7 @@ def stage_mix(ctx: StageContext) -> list[str]:
     shotlist = ctx.load("shotlist", ShotList)
     nar = ctx.load("narration", Narration)
     script = ctx.load("script", Script)
-    cap_paths = build_captions(nar, ctx.profile, ctx.root, ctx.settings)
+    cap_paths = build_captions(nar, ctx.profile, ctx.root, ctx.settings, script.shown)
     mix_path = build_mix(nar, script, shotlist, ctx.brand, ctx.profile, ctx.settings, ctx.work, ctx.log,
                          ctx.rng("music"))
     return [str(p) for p in cap_paths] + [str(mix_path)]
