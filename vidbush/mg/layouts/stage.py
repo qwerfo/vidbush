@@ -205,6 +205,14 @@ def _said_in(name: str, words: Any, shot: Shot) -> bool:
     return span is not None and -1.0 <= span[0] - shot.start < shot.duration
 
 
+def _value_text(v: float, units: str) -> str:
+    """'239,000 men', '$1,200', '82%', '3.5 km'."""
+    from ..chartdraw import unit_affixes
+    pre, suf = unit_affixes(units)
+    num = f"{abs(v):,.2f}".rstrip("0").rstrip(".")
+    return f"{'-' if v < 0 else ''}{pre}{num}{suf or (' ' + units.strip() if units.strip() and not pre else '')}"
+
+
 def legacy_panel(shot: Shot, words: Any = ()) -> Optional[Any]:
     """A planned map or chart inset (old MotionSpec overlay) as a panel LayoutSpec: every marker or bar named
     inside the shot is an element anchored on its name, so it appears when named; one not named there appears
@@ -244,7 +252,7 @@ def legacy_panel(shot: Shot, words: Any = ()) -> Optional[Any]:
     else:
         vals = pay.series[0].values if pay.series else []
         role = "point" if ov.kind == MotionKind.line_chart else "bar"
-        els = [LayoutElement(role=role, text=f"{lab}: {v:g}{pay.units}",
+        els = [LayoutElement(role=role, text=f"{lab}: {_value_text(v, pay.units)}",
                              anchor=lab if _said_in(lab, words, shot) else "") for lab, v in zip(pay.labels, vals)]
         kind = LayoutKind.chart
     if not els:

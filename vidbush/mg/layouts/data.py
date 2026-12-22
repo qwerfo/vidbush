@@ -36,11 +36,20 @@ _NUMERIC_CELL = re.compile(r"^[~<>]?\s*[$£€]?\s*-?\d")
 
 # ---------------------------------------------------------------- parsing and helpers
 
+def tidy_value(val: str) -> str:
+    """'239000men' -> '239,000 men': separators in a number of four or more digits (a year, 1000 to 2099 with no
+    unit or currency, keeps its form), and a space before a unit written as a word."""
+    val = re.sub(r"(?<![\d.,])(?!(?<![$£€])(?:1\d|20)\d\d(?!\d|\s*[^\W\d_]))\d{4,}(?![\d,])",
+                 lambda m: f"{int(m.group()):,}", val)
+    return re.sub(r"(?<=\d)(?=[^\W\d_]{3,})", " ", val)
+
+
 def parse_value(text: str) -> tuple[str, str, Optional[float]]:
     """'No road: 82%' -> ('No road', '82%', 82.0). No colon: the whole text is the label."""
     label, sep, val = (text or "").rpartition(":")
     if not sep:
         label, val = text or "", ""
+    val = tidy_value(val.strip())
     m = _NUM.search(val)
     return label.strip(), val.strip(), float(m.group().replace(",", "")) if m else None
 
