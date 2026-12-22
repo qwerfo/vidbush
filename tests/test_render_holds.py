@@ -44,3 +44,12 @@ def test_small_still_over_four_seconds_gives_the_rest_to_its_footage_neighbours(
     assert s.duration <= SMALL_STILL_MAX_S + 1e-6 and "small_still_capped" in s.flags
     assert a.end == s.start and s.end == b.start and a.start == 0.0 and b.end == 20.0  # no gap, same film length
     assert abs((b.start + b.overlay.start_at) - 16.0) < 1e-6  # the lower third stays on its words
+
+
+def test_an_ai_still_neighbour_is_never_lengthened_past_its_ruling():
+    from vidbush.plan.vocab import AI_HOLD_MAX_S
+    from vidbush.render.holds import spare
+    still = Candidate(id="a", source=SourceKind.ai_image, media="image", width=1920, height=1080)
+    settings = load_settings(use_dotenv=False)
+    assert spare(_shot(0, 0.0, 3.0, still, ShotType.ai_image), settings) == AI_HOLD_MAX_S - 3.0
+    assert spare(_shot(0, 0.0, 4.0, still, ShotType.ai_image), settings) == 0.0

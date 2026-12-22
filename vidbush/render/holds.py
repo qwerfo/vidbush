@@ -13,7 +13,8 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from ..models import Shot, ShotList, ShotType, SourceKind
+from ..models import PHOTO_AI_SOURCES, Shot, ShotList, ShotType, SourceKind
+from ..plan.vocab import AI_HOLD_MAX_S
 from .cache import resolve_media
 
 SMALL_STILL_MAX_S = 4.0
@@ -40,7 +41,8 @@ def spare(shot: Optional[Shot], settings: Any) -> float:
         return 0.0
     r = settings.render
     if c.media == "image":
-        return 0.0 if is_small_still(shot, r.width, r.height) else max(0.0, STILL_HOLD_MAX_S - shot.duration)
+        limit = AI_HOLD_MAX_S if c.source in PHOTO_AI_SOURCES else STILL_HOLD_MAX_S  # an AI still never outstays its ruling
+        return 0.0 if is_small_still(shot, r.width, r.height) else max(0.0, limit - shot.duration)
     path = resolve_media(c.local_path, settings)
     if not path.is_file():
         return 0.0
