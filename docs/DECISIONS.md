@@ -1014,3 +1014,18 @@ One line each: the decision and why.
 - The renderer searches a clip for faces on the same five frames the picture gate checks (it used three), so the gate cannot fail a film on a face the crop never knew about; segment cache seg-13.
 - ffmpeg gets http options only for a remote address: the whole-file fallback of a failed section download refused every local file.
 - The NARA test expects the four word archive form source/fix introduced, and the picker prompt guard pins the PICK_RULES text of v2/fix.
+
+## Hybrid planner (parallel1, 2026-12-23, branch hybrid/planner)
+
+- `planner: clause_classic` joins the V2 clause plan to the classic judge; the default stays as it was. Design: docs/HYBRID.md.
+- The clause plan already emits the shot list the classic judge reads, so there is no converter: one module (vidbush/judge/clause_classic.py) merges, briefs and shortlists, then calls the classic judge and its rulings unchanged.
+- Neighbouring clauses under 2.5 seconds that want the same picture (same place and period, and half their brief words shared) become one shot before the judge is asked.
+- Each clause gets six candidates, ranked by shared words weighted by rarity, proper names in titles first; plain counts let a word like the film's own subject win every row.
+- A candidate is offered to three clauses at most before others go first, so one good title does not fill every shortlist.
+- Layouts that hold several pictures become plain picture shots, because the classic judge picks one picture per shot; full-screen maps, charts and numbers keep their timing.
+- A number or date is drawn over the picked picture, and dropped when that pick is a generated still, because the renderer refuses generated backgrounds.
+- The classic art layer is off for clause plans: the V2 plan already decides where graphics go.
+- The test runs without the judge's second search, since the main film owns the internet line, so the hybrid is measured at a disadvantage there.
+- Story passages: the serum run (267 to 357 s) and the mole (125 to 215 s), chosen before any result was seen.
+- The films are compared by word, not by clock: the two Dunkirk narrations are up to 14 seconds apart.
+- Scratch work moved to C: when the main lane reported controller errors on drive E:; stored films are only read.

@@ -119,9 +119,9 @@ def stage_shotlist(ctx: StageContext) -> list[str]:
 
 def stage_sourcing(ctx: StageContext) -> list[str]:
     from ..source.registry import source_all
-    from ..plan.live import is_clause, source_clause
+    from ..plan.live import plans_clauses, source_clause
     shotlist = ctx.load("shotlist", ShotList)
-    if is_clause(ctx.profile):
+    if plans_clauses(ctx.profile):
         shotlist = source_clause(shotlist, ctx)
     else:
         shotlist = source_all(shotlist, ctx, force="sourcing" in ctx.extra.get("forced", ()))
@@ -130,12 +130,14 @@ def stage_sourcing(ctx: StageContext) -> list[str]:
 
 def stage_judge(ctx: StageContext) -> list[str]:
     from ..judge.director_loop import judge_and_select
-    from ..plan.live import is_clause, pick_clause
+    from ..plan.live import is_clause, is_clause_classic, pick_clause
     shotlist = ctx.load("shotlist", ShotList)
     if is_clause(ctx.profile):  # the picker: describe once, pick by comparison, the ladder (judge/pick_stage)
         return [str(ctx.save("shotlist", apply_trim(pick_clause(shotlist, ctx), ctx)))]
     if "judge" in ctx.extra.get("forced", ()) and not ctx.snapshot_used():
         clear_verdicts(shotlist)  # a project from before snapshots: its working copy holds old verdicts
+    if is_clause_classic(ctx.profile):
+        from ..judge.clause_classic import judge_clauses as judge_and_select  # noqa: F811
     shotlist = apply_trim(judge_and_select(shotlist, ctx), ctx)
     return [str(ctx.save("shotlist", shotlist))]
 
