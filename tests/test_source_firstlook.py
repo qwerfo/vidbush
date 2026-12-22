@@ -104,3 +104,26 @@ def test_research_queries_never_one_bare_noun() -> None:
     shot = _shot(queries=["finger on wall map 1959"], must_show=["map"])
     qs = registry.research_queries(shot, ctx)
     assert qs[0] == "National Atlas 1959" and "map 1959" not in qs
+
+
+def _hit(title: str, description: str = "") -> RawResult:
+    return RawResult(source="nasa", url="u", title=title, media="video", score=0.7, extra={"description": description})
+
+
+def test_a_ship_named_after_the_place_is_a_homonym_unless_the_query_names_the_ship() -> None:
+    ship = _hit("Capsule recovery test", "Navy divers and USS Anchorage (LPD 23) recover a capsule")
+    assert firstlook.vessel_namesake(ship, "Anchorage 1950s")
+    assert not firstlook.vessel_namesake(ship, "USS Anchorage at sea")
+    town = _hit("Anchorage harbour", "USS Anchorage visits the city of Anchorage")
+    assert not firstlook.vessel_namesake(town, "Anchorage 1950s")
+
+
+def test_every_search_is_checked_for_another_thing_of_the_name() -> None:
+    terms = {"army", "retreat", "beach"}
+    storm = _hit("Hurricane Jeanne", "Footage of trees falling in Tampa, Florida")
+    q = "damaged Hurricane fighter"
+    assert firstlook.other_subject(storm, q, terms)
+    assert not firstlook.other_subject(_hit("Hurricane", "a fighter pilot, his ground crew and a field in France"), q, terms)
+    assert not firstlook.other_subject(_hit("Hurricane"), q, terms)  # says too little to tell
+    assert not firstlook.other_subject(_hit("Hurricane, 1940", "Trees, a hangar, ground crew, sheep"), q + " 1940", terms)
+    assert not firstlook.other_subject(storm, q, set())

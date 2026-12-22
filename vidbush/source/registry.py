@@ -476,24 +476,25 @@ def _ranked(query: str, results: list[RawResult]) -> list[RawResult]:
 def _screen(adapter: Any, query: str, results: list[RawResult], shot: Shot, ctx: "StageContext",
             cls: str = "") -> list[RawResult]:
     """Record query and rank, flag the wrong kind of material by its own text (firstlook.text_kind), then
-    rank by relevance (off-topic results become fillers). A result of a name or real thing query whose own
-    text shares nothing with the film's subject is a homonym: flagged and made a filler. There is no era
+    rank by relevance (off-topic results become fillers). Every search is checked for homonyms: another thing
+    of the name asked for (firstlook.homonym for a name or real thing query, other_subject for a descriptive one)
+    and a ship called after it are flagged and made fillers. There is no era
     rule: a recent upload of old film is still old film (run 3 dropped such uploads on the title year)."""
     ranked = [firstlook.text_kind(r) for r in _ranked(query, results)]
-    if cls in ("name", "thing"):
-        terms = firstlook.film_context(ctx)["terms"]
-        name = shot.real_thing.name if cls == "thing" and shot.real_thing else query
-        name = base.YEAR_RE.sub("", name)
-        out = []
-        for r in ranked:
-            if firstlook.homonym(r, name, terms):
-                r = firstlook.with_flags(r, ["homonym"]).model_copy(update={"score": 0.0})
-            out.append(r)
-        if sum(1 for a, b in zip(ranked, out) if a is not b):
-            ctx.log.info("homonyms demoted to fillers", source=getattr(adapter, "name", adapter), query=query,
-                         demoted=sum(1 for a, b in zip(ranked, out) if a is not b))
-        ranked = out
-    return relevant(adapter, query, ranked, ctx)
+    terms = firstlook.film_context(ctx)["terms"]
+    name = shot.real_thing.name if cls == "thing" and shot.real_thing else query
+    name = base.YEAR_RE.sub("", name)
+    named = cls in ("name", "thing")
+    out = []
+    for r in ranked:
+        if (firstlook.homonym(r, name, terms) if named else firstlook.other_subject(r, query, terms)) \
+                or firstlook.vessel_namesake(r, name if named else query):
+            r = firstlook.with_flags(r, ["homonym"]).model_copy(update={"score": 0.0})
+        out.append(r)
+    if sum(1 for a, b in zip(ranked, out) if a is not b):
+        ctx.log.info("homonyms demoted to fillers", source=getattr(adapter, "name", adapter), query=query,
+                     demoted=sum(1 for a, b in zip(ranked, out) if a is not b))
+    return relevant(adapter, query, out, ctx)
 
 
 MIN_RELEVANCE = 1 / 3  # at least one in three of the query's specific words (2 of 6 counts)

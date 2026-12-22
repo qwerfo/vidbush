@@ -179,6 +179,47 @@ def homonym(raw: RawResult, name: str, terms: set[str]) -> bool:
     return not ((have - content_tokens(name)) & terms)
 
 
+VESSEL = r"(?:USS|USNS|USCGC|USAT|HMS|HMCS|HMAS|HMNZS|HMT|RMS|SS|MV|MS|RV|INS|FS|U\.S\.S\.|H\.M\.S\.|S\.S\.|M\.V\.)"
+HOMONYM_MIN_WORDS = 4  # a shorter text says too little to be about something else
+
+
+def vessel_namesake(raw: RawResult, query: str) -> bool:
+    """A ship that carries a name the query uses for something else: "USS Anchorage" for "Anchorage 1950s". The
+    name stands in the result only as a ship's name. A query that names the ship itself is served."""
+    ex = raw.extra or {}
+    text = f"{raw.title}. {ex.get('description') or ex.get('snippet') or ''}"
+    for name in query_names(query):
+        n = re.escape(name)
+        if re.search(rf"\b{VESSEL}\s+{n}\b", query):
+            continue
+        ship = rf"\b{VESSEL}\s+(?:\w+ )?{n}\b|\b{n}[- ]class\b|\b{n} \((?:[A-Z]{{1,4}}[- ]?)\d+\)"
+        if re.search(ship, text) and not re.search(rf"\b{n}\b", re.sub(ship, " ", text)):
+            return True
+    return False
+
+
+def query_names(query: str) -> list[str]:
+    """Capitalised words of a query that name a place, person or thing; months, peoples and years are not names."""
+    return [w for w in re.findall(r"\b[A-Z][A-Za-z'\-]{2,}\b", query or "")
+            if not w.isupper() and w.lower() not in MONTHS and not _demonym(w)]
+
+
+def other_subject(raw: RawResult, query: str, terms: set[str]) -> bool:
+    """The homonym test for a descriptive query: the result has the query's name, says enough to tell what it is
+    about, and shares neither another word of the query nor a word of the film's subject."""
+    names = " ".join(query_names(query))
+    name_tokens = content_tokens(names)
+    ex = raw.extra or {}
+    have = content_tokens(" ".join([raw.title, str(ex.get("description") or ex.get("snippet") or ""),
+                                    " ".join(map(str, ex.get("tags") or []))]))
+    year = YEAR_RE.search(query or "")
+    if (not terms or len(have & name_tokens) != 1  # two words of the name ("Royal Navy") are the thing itself
+            or len(have - name_tokens) < HOMONYM_MIN_WORDS
+            or (year and year.group(0) in f"{raw.title} {ex.get('description') or ''}")):
+        return False
+    return homonym(raw, names, terms | content_tokens(query))
+
+
 # ---------------------------------------------------------------- flags on a raw result
 
 def flags_of(raw: RawResult) -> list[str]:
