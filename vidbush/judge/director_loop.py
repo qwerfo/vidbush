@@ -755,8 +755,11 @@ def _borrow(shot: Shot, usage: _Usage, siblings: Sequence[Shot], ctx: Any,
             ahead: Optional["_Ahead"] = None) -> list[Candidate]:
     """A real candidate of another shot in the same beat (see _beat_pool), not a banned segment here and not
     shown in the last minute, copied into shot, best first. Its score carries over when the donor's brief
-    covered this shot's must_avoid; otherwise the copy is judged for this shot (one vision call, cheaper than
+    covered this shot's must_avoid and the shots of a beat share one subject (not so in a clause plan, where
+    every clause wants its own picture); otherwise the copy is judged for this shot (one vision call, cheaper than
     a generated still) and must reach the floor."""
+    from ..plan.live import is_clause_classic
+    own_picture = is_clause_classic(getattr(ctx, "profile", None))
     pool = [(o, c) for o, c in _beat_pool(shot, siblings) if not usage.banned(c, shot.scene_id, shot)
             and usage.penalty(c, shot.start) < DIVERSITY_GAP + RECENT_PENALTY]  # not shown in the last minute
     pool.sort(key=lambda oc: (oc[1].score or 0.0) - usage.penalty(oc[1], shot.start), reverse=True)
@@ -766,7 +769,7 @@ def _borrow(shot: Shot, usage: _Usage, siblings: Sequence[Shot], ctx: Any,
             n += 1
         update: dict[str, Any] = {"id": f"{shot.id}_{source_value(best)}_b{n}",
                                   "flags": sorted(set(best.flags) | {BORROWED_FLAG})}
-        rejudge = not _avoids_covered(shot, donor)
+        rejudge = own_picture or not _avoids_covered(shot, donor)
         if rejudge:
             update.update(score=None, judge_reason=None, reject_reason=None)
         added = add_candidates(shot, [best.model_copy(deep=True, update=update)])

@@ -28,7 +28,8 @@ def test_ai_rulings_are_measured_and_flagged_on_the_picked_list():
 
 
 @pytest.mark.slow
-def test_demo_end_to_end_with_the_clause_planner(settings):
+@pytest.mark.parametrize("planner", ["clause", "clause_classic"])
+def test_demo_end_to_end_with_the_clause_planner(settings, planner):
     from vidbush.cli import detect_input
     from vidbush.config import REPO_ROOT
     from vidbush.jobs.pipeline import create_project, run_project
@@ -36,7 +37,7 @@ def test_demo_end_to_end_with_the_clause_planner(settings):
     proj = create_project(settings, "democlause", mode, seed=11, **kw)
     work = Path(proj.paths.work)
     work.mkdir(parents=True, exist_ok=True)
-    (work / "profile_override.json").write_text(json.dumps({"planner": "clause"}), encoding="utf-8")
+    (work / "profile_override.json").write_text(json.dumps({"planner": planner}), encoding="utf-8")
     settings.render.gate = False  # offline mock sources give no pictures: the picture gate would (rightly) fail
     proj = run_project(settings, "democlause", echo=False)
     assert proj.status in ("done", "needs_review"), proj.status_note
@@ -44,6 +45,10 @@ def test_demo_end_to_end_with_the_clause_planner(settings):
     assert (root / "final.mp4").exists()
     for name in ("clauses.json", "direct.json", "plan_v2.json", "sourcing.shotlist.json", "judge.shotlist.json"):
         assert (root / "work" / name).exists(), name
+    if planner == "clause_classic":
+        sl = ShotList.model_validate_json((root / "work" / "judge.shotlist.json").read_text(encoding="utf-8"))
+        assert all(s.selected_candidate() is not None or s.type == ShotType.motion_graphic for s in sl.shots)
+        assert all(a.end == b.start for a, b in zip(sl.shots, sl.shots[1:]))
 
 
 def _cand(tmp_path, cid, media="image", flags=(), **kw):

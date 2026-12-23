@@ -817,6 +817,7 @@ class StyleProfile(Model):
     palette: str = "documentary_warm"
     top10: bool = False  # number cards, item lower thirds, recap grid
     planner: str = ""  # "clause" routes build_shotlist to vidbush/plan (clause-first); empty keeps the slot planner
+    # "clause_classic": the clause plan with the classic judge choosing the pictures (docs/HYBRID.md)
     provenance: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")

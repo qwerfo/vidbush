@@ -41,6 +41,7 @@ LABELS = ("burned_in_captions", "channel_logo", "talking_head")
 TRUSTED_SOURCES = {SourceKind.local, SourceKind.upload} | GENERATED_SOURCES
 
 _LOCK = threading.Lock()
+_SEEN: dict[tuple, Optional[str]] = {}  # (source, media, keyframes, config) -> reject reason or None, this process
 _OCR: list[Any] = []  # the lazily built engine; empty until first use
 _LOCAL = threading.local()  # one cascade per thread: CascadeClassifier is not thread safe
 _WARNED: set[str] = set()
@@ -338,8 +339,11 @@ def apply_prefilter(cands: list[Candidate], settings: Any, log: Any = None) -> l
         return []
 
     def one(c: Candidate) -> Optional[str]:
+        key = (c.source, c.media, tuple(c.keyframes), cfg.model_dump_json())
         try:
-            return prefilter_candidate(c, cfg, log)
+            if key not in _SEEN:  # one asset is a candidate of several shots, and OCR takes seconds a clip
+                _SEEN[key] = prefilter_candidate(c, cfg, log)
+            return _SEEN[key]
         except Exception as e:  # noqa: BLE001  a broken frame must never sink the stage; the judge still runs
             if log is not None:
                 log.warn("prefilter failed for candidate", candidate=c.id, error=str(e)[:200])

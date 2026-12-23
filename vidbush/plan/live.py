@@ -33,6 +33,15 @@ def is_clause(profile: Any) -> bool:
     return str(getattr(profile, "planner", "") or "") == "clause"
 
 
+def is_clause_classic(profile: Any) -> bool:
+    """The clause plan filled by the classic judge (judge/clause_classic.py)."""
+    return str(getattr(profile, "planner", "") or "") == "clause_classic"
+
+
+def plans_clauses(profile: Any) -> bool:
+    return is_clause(profile) or is_clause_classic(profile)
+
+
 # ---------------------------------------------------------------- sourcing
 
 def source_clause(shotlist: ShotList, ctx: Any) -> ShotList:
