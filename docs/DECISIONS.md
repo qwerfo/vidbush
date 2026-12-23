@@ -1083,11 +1083,13 @@ One line each: the decision and why.
 ### Trunk and tests
 - The lane ran on the laptop, not on a cloud machine. The clean machine is GitHub's Windows runner: every full suite result of this lane is from there.
 - Every push runs the fast tests in six shards at once; the full suite, renders included, runs on request (`gh workflow run tests --ref <branch> -f full=true`). The pull request trigger is gone, because the push already tested the same commit.
+- The CI machine installs espeak-ng, so the 15 narration tests run there too. Only the Remotion render test is skipped.
 - The final audio bitrate test accepts 170 kbit/s: another ffmpeg build averages 178 on a file of 3.6 seconds.
 - A probe result written within one tick of the file clock is read again; before, a pair could be probed and paid for twice.
 
 ### Speed
 - The timing model runs the real sourcing and judge code under a virtual clock; only sources, seats, ffmpeg and the line are fake. A second program that imitates the scheduler would have proved nothing about the real one.
+- `--picks serial` and `--picks scheduled` print a fingerprint of picks and calls. The trunk one shot after another and this branch give the same one on three model films.
 - Real run logs on this laptop were read, never changed, to set the delays. The repo is public, so only totals are in it.
 - The model said no outside limit held a film back: a faster line, more stills or more model calls at once each saved almost nothing. What waited was our own four places for second searches.
 - Second searches run 16 shots at once; four of them search and eight download at the same time, as sourcing already did, so no host or provider sees more than before.
