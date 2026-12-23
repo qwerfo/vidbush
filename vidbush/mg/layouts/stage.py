@@ -28,6 +28,7 @@ from ...models import (GENERATED_SOURCES, PANEL_LAYOUT_KINDS, Candidate, LayoutK
                        ShotType, SourceKind, StyleProfile)
 from ...util import stable_hash
 from ..house import house_style
+from ..places import film_of
 from . import comp_class, render_full, render_panel
 from .base import FrameProfile, LayoutJob
 from .jobs import make_job
@@ -336,7 +337,10 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
         extra: dict[str, Any] = {}
         if spec.kind == LayoutKind.timeline:
             extra["history"] = _history(shotlist.shots, idx, spec)
-        if spec.kind == LayoutKind.route_map:  # the art lane's registered painted bases for this project
+        if spec.kind == LayoutKind.route_map:
+            film = film_of(" ".join(w.text for w in words))  # settles a name with namesakes ("Santa Monica")
+            extra["film"] = [sorted(film.regions), [list(p) for p in film.points]]
+            # the art lane's registered painted bases for this project
             art = ctx.work / "art" / "maps"
             if art.is_dir():
                 extra["art_bases"] = [str(art)]

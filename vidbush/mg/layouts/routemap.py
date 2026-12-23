@@ -3,9 +3,10 @@
 The map is the existing documentary map (vidbush/mg/mapdraw.MapComp, documentary_warm land and water) with
 the house style on top: ink chips with paper type, an amber route and accent. Every place goes through the
 same check as a director map (vidbush/shots/seat.verify_map: geocoded, a route is real geometry over the
-bundled road, rail or river lines, a distance in its label within 25 percent of the drawn line). A place
-that does not resolve or a route with no line makes the map incomplete (job.missing), so it is not shown at
-all; a qualified place found only outside its state or country does not resolve either. A state or
+bundled road, rail or river lines, a distance in its label within 25 percent of the drawn line). A bare name
+with namesakes is settled by the map's other places, then by the film (job.extra["film"]), then by size
+(mg/places.py). A place that stays uncertain or a route with no line makes the map incomplete (job.missing),
+so it is not shown at all; a qualified place found only outside its state or country does not resolve either. A state or
 country named as a place is shaded and framed whole. A trail has no bundled line, so it is drawn as a dashed great circle with a note, and a
 distance claimed for it is only checked to be no shorter than the straight line.
 
@@ -79,28 +80,11 @@ def split_place(text: str) -> tuple[str, str]:
     return name.strip(), US_STATES.get(qual.upper().replace(".", ""), qual) if len(qual) <= 3 else qual
 
 
-QUAL_SLACK_DEG = 3.0  # a qualified place may sit this far outside its state's main outline (islands, coasts)
-
-
 def resolve(name: str, qual: str = "", near: Any = ()) -> Any:
-    """GeoHit of a place as verify_map resolves it (small places allowed, the map's other places breaking ties
-    between homonyms, two homonyms equally near: none). A qualifier (state or country) picks among homonyms, and
-    a hit outside the qualifier's region is none: 'Barrow, Alaska' is not Barrow, Illinois."""
-    from .. import geo
-    if qual:
-        q = geo.norm(qual)
-        got = [h for h in geo.candidates(name) if q in (geo.norm(h.state), geo.norm(h.country))
-               or geo.norm(h.country) == geo.norm(geo.country_name(qual) or "-")]
-        if got:
-            return max(got, key=lambda h: h.pop)
-    # the map's other places first: a plain lookup alone put Dover in Delaware on a Dunkirk map (the near lookup
-    # keeps the plain hit when it is about as close)
-    hit = (geo.lookup(name, near=near, small=True) if near else None) or geo.lookup(name, small=True)
-    box = geo.region_bbox(geo.region_name(qual) or "") if (qual and hit is not None) else None
-    if box is not None and not (box[0] - QUAL_SLACK_DEG <= hit.lat <= box[2] + QUAL_SLACK_DEG
-                                and box[1] - QUAL_SLACK_DEG <= hit.lon <= box[3] + QUAL_SLACK_DEG):
-        return None
-    return hit
+    """GeoHit of one place (places.resolve_places: its qualifier, then the known points near it, then the larger
+    place), or None when it is unknown or its homonyms cannot be told apart."""
+    from ..places import resolve_places
+    return resolve_places([(name, qual)], fixed=list(near))[0][0]
 
 
 def stored_place(name: str, at: Any) -> Any:
@@ -290,6 +274,30 @@ class RouteMap(LayoutComp):
 
     # ------------------------------------------------------------ checks (seat.verify_map's, through its functions)
 
+    def _places(self) -> dict[str, tuple[Any, str]]:
+        """{place as written: (GeoHit or None, how it was decided or why not)} for every place element and route
+        end, settled together, so each name is context for the others (places.resolve_places)."""
+        from ..places import Film, resolve_places
+        job = self.job
+        film = Film(*(frozenset(x) if k == 0 else tuple(map(tuple, x)) for k, x in enumerate(job.extra.get("film") or [])))
+        out: dict[str, tuple[Any, str]] = {}
+        ask: list[str] = []
+        for _, e, _ in job.els("place"):
+            name, _ = split_place(e.text)
+            if e.at and name:
+                out[e.text] = (stored_place(name, e.at), "")  # the plan's own coordinates: nothing to look up
+            elif name:
+                ask.append(e.text)
+        for _, e, _ in job.els("route"):
+            for x in (parse_route(e.text) or ("", ""))[:2]:
+                if x and not any(_same(split_place(k)[0], split_place(x)[0]) for k in [*out, *ask]):
+                    ask.append(x)
+        ask = list(dict.fromkeys(ask))
+        if ask:
+            fixed = [(h.lat, h.lon) for h, _ in out.values()]
+            out.update(zip(ask, resolve_places([split_place(x) for x in ask], film, fixed)))
+        return out
+
     def _verified(self) -> MapPayload:
         """Places geocoded, routes traced on real lines, distances checked; what cannot be drawn goes in job.missing.
 
@@ -301,24 +309,18 @@ class RouteMap(LayoutComp):
         job = self.job
         self.area_pts: list[tuple[float, float]] = []
         mp = MapPayload(center=[0.0, 0.0], title=self.spec.title)  # never a drawn title: it names places unspoken
+        found = self._places()
         hits: dict[str, Any] = {}
-        first = {}
         for _, e, c in job.els("place"):
-            name, qual = split_place(e.text)
-            if name:
-                first[e.text] = stored_place(name, e.at) if e.at else resolve(name, qual)
-        near = [(h.lat, h.lon) for h in first.values() if h is not None]
-        for _, e, c in job.els("place"):
-            name, qual = split_place(e.text)
+            name, _ = split_place(e.text)
             if not name:
                 continue
-            # each place near the map's other places: alone, Dover is Dover, Delaware (a Dunkirk map, 4 Dec)
-            others = [(h.lat, h.lon) for k, h in first.items() if k != e.text and h is not None]
-            hit = first[e.text] if e.at else ((resolve(name, qual, others) if others else None) or first.get(e.text)
-                                              or resolve(name, qual, near))
+            hit, how = found[e.text]
             if hit is None:
-                job.missing.append(f"place '{e.text}' did not resolve (unknown or two homonyms on this map)")
+                job.missing.append(f"place '{e.text}' did not resolve: {how}")
                 continue
+            if how:
+                job.notes.append(f"place '{e.text}' is {name}, {hit.state or hit.country}: {how}")
             hits[e.text] = (hit, c)
             mp.markers.append(MapMarker(lat=hit.lat, lon=hit.lon, label=name, appear_at=round(c.appear, 3)))
             area = geo.region_name(name, [(hit.lat, hit.lon)]) if geo.is_area(name) else None
@@ -337,10 +339,14 @@ class RouteMap(LayoutComp):
             ends = []
             for x in (a, b):
                 own = next((hits[k] for k in hits if _same(split_place(k)[0], split_place(x)[0])), None)
-                ends.append(own or (resolve(*split_place(x), near), None))
+                ends.append(own or (found[x][0], None))
             (ha, fc), (hb, tc) = ends
-            if ha is None or hb is None or (abs(ha.lat - hb.lat) + abs(ha.lon - hb.lon)) < 0.01:
-                job.missing.append(f"route '{e.text}': an end did not resolve, no line")
+            if ha is None or hb is None:
+                bad = a if ha is None else b
+                job.missing.append(f"route '{e.text}': '{bad}' did not resolve: {found.get(bad, (None, 'unknown'))[1]}")
+                continue
+            if (abs(ha.lat - hb.lat) + abs(ha.lon - hb.lon)) < 0.01:
+                job.missing.append(f"route '{e.text}': both ends are the same place, no line")
                 continue
             rs, re_ = route_window(fc, tc, c)
             via = via if via in R.VIAS else R.infer_via(e.text)

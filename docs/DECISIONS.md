@@ -1082,3 +1082,4 @@ One line each: the decision and why.
 
 - Base is the tag trunk-2, the same commit as origin/prod/main and origin/review/opus56 that night. The work ran on Adam's Windows machine in its own worktree, not in the cloud, with at most two drawing processes.
 - The test reel is `python -m vidbush.mg.reel --out DIR`: 342 cases through the real motion stage (placement, drops and all), with only the video writer replaced by a frame sampler. `--bench` measures draw time.
+- A bare place name with namesakes is settled in this order: the map's other places, the states, countries and places the narration names, then size (five times larger). A famous city beats a namesake unless the film is set around the namesake. Anything else drops the map with the reason ("could be in California, Texas"), never a guess.
