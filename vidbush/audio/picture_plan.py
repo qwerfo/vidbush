@@ -11,11 +11,12 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from ..judge.ruling_fill import _COLD, _MADE, _PEOPLE, _middle, shot_years
+from ..judge.ruling_fill import _COLD, _MADE, _NAMED, _PEOPLE, _middle, shot_years
 from ..models import Narration, ShotList
 from ..shots.ideas import extract_years, norm_tokens
 from . import sound_plan as sp
-from .library import Sound, review_rank
+from . import elevenlabs_sfx
+from .library import BED_GEN_SECONDS, BED_LOOP, Sound, review_rank
 from .picture_sound import Fit, View, evidence, fits, sound_text, stem, subjects, view_of
 
 LOSS_NEAR_S = 6.0  # words of loss this close to a shot are said over its picture
@@ -46,7 +47,8 @@ _SINCE: list[tuple[int, "re.Pattern[str]"]] = [(year, re.compile(rf"\b(?:{words}
 # states a picture and a sound cannot share: (in the picture's record, in the sound's)
 _APART = [(re.compile(rf"\b(?:{a})\b", re.I) if isinstance(a, str) else a, re.compile(rf"\b(?:{b})\b", re.I), why)
           for a, b, why in (
-    (_COLD, r"insects?|birds?|bird\w+|leaves|grass|grasses|flowing|lapping|rain", "a frozen picture"),
+    (_COLD, r"insects?|birds?|bird\w+|leaves|grass|grasses|flowing|lapping|rain|rivers?|streams?|rapids|waterfall",
+     "a frozen picture"),
     (r"night|midnight|after dark|moonlit", r"daytime|by day|midday|daylight|birds?|birdsong", "a night picture"),
     (r"interior|indoors|inside|room|office|kitchen|classroom", r"outdoors|open air|wide sky|open country|wind",
      "a picture of an interior"),
@@ -111,6 +113,58 @@ class PictureSound:
     shots: list[str]
     reason: str
 
+    @property
+    def cost_usd(self) -> float:
+        """Estimated price of a sound that has to be made; 0 for one that exists."""
+        s = self.sound
+        seconds = BED_GEN_SECONDS if s.category == "bed" else max(1.0, s.seconds * 1.5)
+        return round(seconds * elevenlabs_sfx.CREDITS_PER_SECOND * elevenlabs_sfx.USD_PER_CREDIT, 4) \
+            if is_new(s) else 0.0
+
+
+# ---------------------------------------------------------------- sounds the library does not hold
+
+MAX_NEW = 3  # sounds one film may have made, the ones heard longest first
+NEW = "new/"  # id of a sound that is only planned
+MOMENT_SECONDS = 2.0
+# Is there anything to hear at all? Only asked when no library sound fits, before money is planned: it never chooses
+# a sound, the picture's own words do.
+_STEADY = re.compile(
+    r"\b(?:steam|war|battle|motor|sail|row|snow)?(ships?|boats?|steamers?|ferry|tugs?|trains?|locomotives?|engines?|"
+    r"machinery|factory|sawmill|trucks?|cars?|traffic|aircraft|crowds?|cheering|applause|parade|waves|surf|sea|ocean|"
+    r"waterfall|river|stream|rapids|rain|storms?|blizzard|wind|horses?|sleds?|cattle|sheep|herd|gulls?|birds?|"
+    r"campfire|bonfire|fireworks)\b", re.I)
+_DOES = r"ring\w*|toll\w*|chim\w*|blow\w*|sound(?:s|ing)|fir(?:es|ing)|strik\w+|slam\w*"
+_THING = r"bells?|horns?|whistles?|cannons?|gavel|hammer|doors?|anvil"
+_MOMENT = re.compile(rf"\b(?:(?:{_DOES})\b[^.;,]{{0,30}}\b({_THING})|({_THING})\b[^.;,]{{0,30}}\b(?:{_DOES}))\b", re.I)
+_LEAD = re.compile(r"^\W*(?:(?:an?|the|authentic|genuine|real|archival|archive|historic\w*|black|and|white|colou?r|"
+                   r"vintage|period|wide|close|aerial|clear|old)\s+)*(?:footage|photo\w*|film|shot|view|image|clip|picture)\s+"
+                   r"(?:of|showing|shows)\s+", re.I)
+
+
+def is_new(sound: Sound) -> bool:
+    return sound.id.startswith(NEW)
+
+
+def _made_for(view: View, found: "re.Match[str]", category: str) -> Sound:
+    """The record of a sound to be made for what the picture shows, in the picture's own words. It is stored under
+    this record, so the next film finds it by its description."""
+    word = next(g for g in found.groups() if g).lower()
+    word = word[:-1] if word.endswith("s") and not word.endswith("ss") else word
+    said = next((p for p in re.split(r"[.;]", view.direct) if found.group(0) in p), found.group(0))
+    scene = " ".join(_NAMED.sub(" ", _LEAD.sub("", said)).split())[:140].strip(" ,")
+    era = f" in the {view.year // 10 * 10}s" if 0 < view.year < PRESENT else ""
+    key = f"picture_{word}" + (f"_{view.year // 10 * 10}s" if era else "")
+    if category == "bed":
+        return Sound(id=NEW + key, file="", category="bed", place=key, name=f"{word.capitalize()}, steady",
+                     depicts=f"the steady sound of a {word}{era}: {scene}", suits=f"pictures of a {word}",
+                     seconds=BED_GEN_SECONDS, prompt=f"{scene}{era}, heard from close by. The steady natural sound of "
+                     f"the {word} itself and the air around it. {BED_LOOP}")
+    return Sound(id=NEW + key, file="", category="effect", effect=key, family="picture",
+                 name=f"{word.capitalize()}, once", depicts=f"{scene}{era}, once", suits=f"pictures of a {word}", seconds=MOMENT_SECONDS,
+                 prompt=f"{scene}{era}, heard from a short way off. The {word} sounding once and dying away, "
+                        "the whole recording.")
+
 
 # ---------------------------------------------------------------- beds
 
@@ -128,7 +182,9 @@ def _run(vs: list[View], ok: list[dict[str, Fit]], i: int, sound: Sound) -> list
 
 def plan_beds(vs: list[View], sounds: list[Sound], usable: Callable[[Sound], bool] = lambda s: True
               ) -> tuple[list[PictureSound], list[dict[str, Any]]]:
-    """(beds, what was left out and why)."""
+    """(beds, what was left out and why). A shot no library sound fits, but whose picture shows something with a steady
+    sound, asks for one to be made; at most MAX_NEW of those are planned. None is made where a library sound fits but
+    was refused: a new one would contradict the picture in the same way."""
     weights = subjects(sounds)
     skipped: list[dict[str, Any]] = []
     ok: list[dict[str, Fit]] = []
@@ -137,6 +193,11 @@ def plan_beds(vs: list[View], sounds: list[Sound], usable: Callable[[Sound], boo
         ok.append({f.sound.id: f for f, why in found if not why})
         if found and not ok[-1]:
             skipped.append(_skip(v, found[0][0].sound, found[0][1]))
+        steady = None if found or v.why_not or v.loss else _STEADY.search(v.direct)
+        if steady:
+            new = _made_for(v, steady, "bed")
+            if not refused(new, v):
+                ok[-1][new.id] = Fit(new, 1.0, [stem(w) for w in norm_tokens(steady.group(0))])
     beds: list[PictureSound] = []
     i = 0
     while i < len(vs):
@@ -156,6 +217,15 @@ def plan_beds(vs: list[View], sounds: list[Sound], usable: Callable[[Sound], boo
                                  [vs[j].shot.id for j in run], f"the picture shows {evidence(vs[i], fit.hits)}"
                                  + (f"; {len(run)} shots share the setting" if len(run) > 1 else "")))
         i = run[-1] + 1
+    heard: dict[str, float] = {}
+    for b in beds:
+        if is_new(b.sound):
+            heard[b.sound.id] = heard.get(b.sound.id, 0.0) + b.end - b.start
+    kept = set(sorted(heard, key=heard.get, reverse=True)[:MAX_NEW])
+    for b in [b for b in beds if is_new(b.sound) and b.sound.id not in kept]:
+        beds.remove(b)
+        skipped.append({"t": b.start, "shot_id": b.shots[0], "sound_id": b.sound.id, "depicts": b.sound.depicts,
+                        "why": f"a film may have at most {MAX_NEW} new sounds made"})
     sp.meet(beds)
     return beds, skipped
 
@@ -195,7 +265,8 @@ def _happens(sound: Sound, view: View, hits: list[str]) -> bool:
 
 def plan_events(vs: list[View], sounds: list[Sound], words: list[Any], quiets: list[sp.QuietSpan],
                 scenes: list[sp.SceneInfo], taken: list[float],
-                usable: Callable[[Sound], bool] = lambda s: True) -> tuple[list[PictureSound], list[dict[str, Any]]]:
+                usable: Callable[[Sound], bool] = lambda s: True, new_left: int = MAX_NEW
+                ) -> tuple[list[PictureSound], list[dict[str, Any]]]:
     """Single effects for events a picture clearly shows. Clearly is the thing and what it does, both in what
     the picture itself is known to show, never in a video's title. None near a quiet clause, at a loss or in a scene
     about one; each sound plays once in a film. taken: the times of the graphic effects."""
@@ -206,6 +277,10 @@ def plan_events(vs: list[View], sounds: list[Sound], words: list[Any], quiets: l
     for v in vs:
         seen = View(v.shot, v.direct, v.direct, v.spoken, {w: x for w, x in v.words.items() if x == 1.0})
         found = [f for f in fits(seen, sounds, weights) if _happens(f.sound, v, f.hits)]
+        moment = _MOMENT.search(v.direct) if not found and not v.why_not and \
+            sum(is_new(e.sound) for e in out) < new_left else None
+        if moment:
+            found = [Fit(_made_for(v, moment, "effect"), 1.0, [stem(w) for w in norm_tokens(moment.group(0))])]
         if not found:
             continue
         t = _landing(v.shot, words)

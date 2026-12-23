@@ -1,13 +1,14 @@
 """Sound matched to the picture: the matcher, the beds, the event effects, the guards and the planned mix."""
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 
-from vidbush.audio import own_sound, picture_plan as pp, picture_sound as ps, sound_plan as sp
+from vidbush.audio import library, own_sound, picture_plan as pp, picture_sound as ps, sound_plan as sp
 from vidbush.audio.library import Sound
 from vidbush.audio.loudness import SR, read_audio, write_audio
 from vidbush.config import REPO_ROOT
@@ -246,3 +247,51 @@ def test_own_sound_is_taken_only_from_sound_era_archive_clips(tmp_path: Path, se
     assert "silent film" in own(date="1918")[1][0]["why"]
     assert "loss" in own(words=said("the wounded waited there", 0, 5))[1][0]["why"]
     assert own(source="pexels") == ([], [])
+
+
+# ---------------------------------------------------------------- sounds to be made
+
+
+def test_a_new_sound_is_planned_only_when_nothing_fits_with_its_cost() -> None:
+    ship = [shot(1, 0, 6, cand("Authentic archival footage of a ship under way at sea", date="1915")),
+            shot(2, 6, 12, cand("Another ship leaves the quay", date="1915"))]
+    assert [b.sound.id for b in plan(ship)[0]] == ["ship"]
+    beds, _ = plan(ship, sounds=[WIND, OFFICE])
+    b = beds[0]
+    assert spans(beds) == [("new/picture_ship_1910s", 0.0, 12.0)]  # both shots share it
+    assert b.sound.prompt.startswith("a ship under way at sea in the 1910s, heard from close by")
+    assert b.cost_usd == round(300 * 0.000182, 4) and plan(ship)[0][0].cost_usd == 0.0
+    # what is made is found by its description the next time
+    made = b.sound.model_copy(update={"id": "made", "file": "made.wav"})
+    assert [x.sound.id for x in plan(ship, sounds=[WIND, OFFICE, made])[0]] == ["made"]
+
+
+def test_no_new_sound_for_a_loss_a_silent_picture_or_words_alone() -> None:
+    few = [WIND, OFFICE]
+    assert plan([shot(1, 0, 12, cand("A ship under way"))], said("she sank that night", 0, 9), few)[0] == []
+    assert plan([shot(1, 0, 12, cand("A clerk at a ledger"))], said("the ship was late", 0, 9), few)[0] == []
+    many = [shot(i, i * 10, i * 10 + 10, cand(f"{x} fill the frame")) for i, x in
+            enumerate(["Ships", "Trains", "Horses", "Waves"])]
+    beds, skipped = plan(many, sounds=few)
+    assert len(beds) == pp.MAX_NEW and "at most" in skipped[-1]["why"]
+
+
+def test_a_new_event_effect_is_planned_for_a_thing_shown_sounding() -> None:
+    got, _ = events([shot(1, 0, 10, cand("A stationmaster blowing his whistle"))])
+    assert got[0].sound.id == "new/picture_whistle" and 0 < got[0].cost_usd < 0.01
+    assert events([shot(1, 0, 10, cand("A brass whistle on a chain"))])[0] == []
+
+
+def test_a_planned_sound_is_made_by_the_library_booked_and_kept(settings: Any, monkeypatch: Any) -> None:
+    beds, _ = plan([shot(1, 0, 12, cand("A ship under way"))], sounds=[WIND])
+    want = beds[0].sound
+    assert library.ensure(settings, "bed", want.key, wanted=want) is None  # offline: nothing is bought
+    asked = []
+    monkeypatch.setattr(library.elevenlabs_sfx, "generate", lambda text, seconds, *a: asked.append(text) or (b"x", 300.0))
+    monkeypatch.setattr(library, "decode", lambda data, channels: noise(12))
+    got = library.ensure(settings, "bed", want.key, wanted=want)
+    booked = library._PAID.pop(threading.get_ident())
+    assert asked == [want.prompt] and booked[0].cost_usd == pytest.approx(0.0546)
+    kept = library.load_catalogue(library.library_root(settings))[0]
+    assert kept.id == got.id != want.id and kept.depicts == want.depicts and kept.loopable
+    assert library.ensure(settings, "bed", want.key, wanted=want).id == got.id and len(asked) == 1  # reused

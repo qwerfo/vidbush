@@ -17,6 +17,7 @@ MAX_SECONDS = 30.0
 MIN_SECONDS = 0.5
 MAX_TEXT = 450
 USD_PER_CREDIT = 0.000182
+CREDITS_PER_SECOND = 10  # measured, for estimates: the reply says what was charged
 
 
 class SoundGenerationError(RuntimeError):

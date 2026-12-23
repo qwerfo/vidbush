@@ -62,8 +62,8 @@ def tone_share(x: np.ndarray) -> float:
         return 1.0
     frames = np.stack([x[i * hop: i * hop + n] for i in range(k)]) * np.hanning(n)
     db = 20 * np.log10(np.abs(np.fft.rfft(frames, axis=1))[:, 6:256] + 1e-9)
-    around = np.median(np.lib.stride_tricks.sliding_window_view(np.pad(db, ((0, 0), (10, 10)), mode="edge"), 21, axis=1),
-                       axis=2)
+    wide = np.pad(db, ((0, 0), (10, 10)), mode="edge")
+    around = np.median(np.lib.stride_tricks.sliding_window_view(wide, 21, axis=1), axis=2)
     side = np.pad(db, ((0, 0), (1, 1)), mode="edge")
     peak = (db - around > 10.0) & (db >= side[:, :-2]) & (db >= side[:, 2:])
     p = np.pad(peak, ((0, 0), (1, 1)))
