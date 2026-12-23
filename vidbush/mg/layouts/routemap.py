@@ -369,7 +369,8 @@ class RouteMap(LayoutComp):
                 continue
             rs, re_ = route_window(fc, tc, c)
             via = via if via in R.VIAS else R.infer_via(e.text)
-            pts, mode = next(((q, v) for v in R.modes(via) if (q := R.route_points((ha.lat, ha.lon), (hb.lat, hb.lon), v))),
+            said = " ".join([self.spec.title, *(x.text for x in self.spec.elements)])
+            pts, mode = next(((q, v) for v in R.modes(via) if (q := R.route_points((ha.lat, ha.lon), (hb.lat, hb.lon), v, said))),
                              (None, via))
             label = dist[1].text.strip() if (dist is not None and not mp.routes) else ""
             if pts is not None:
@@ -387,12 +388,16 @@ class RouteMap(LayoutComp):
                 job.notes.append(f"route '{e.text}': no bundled {via} line, drawn as a dashed great circle "
                                  f"({straight:.0f} mi straight)" + ("" if ok else f"; distance '{label}' implausible, dropped"))
                 label = label if ok else ""
+            elif via == "sea":  # the two places are still true; a line over land, or round the wrong cape, is not
+                job.notes.append(f"route '{e.text}': no way by sea, or it depends on a canal and no year is given: "
+                                 "the places are shown without a line")
             else:
                 job.missing.append(f"route '{e.text}': no {via} line joins the two places")
                 continue
-            mp.routes.append(MapRoute(points=pts, reveal_start=round(rs, 3), reveal_end=round(re_, 3), label=label,
-                                      dashed=dashed, via=mode, from_place=ha.name, to_place=hb.name))
-            self.route_chip_cues.append(dist[2] if label else None)
+            if pts is not None:
+                mp.routes.append(MapRoute(points=pts, reveal_start=round(rs, 3), reveal_end=round(re_, 3), label=label,
+                                          dashed=dashed, via=mode, from_place=ha.name, to_place=hb.name))
+                self.route_chip_cues.append(dist[2] if label else None)
             for h, at in ((ha, rs), (hb, re_)):  # an end that is not a place element shows on the route's timing
                 if not any(abs(h.lat - m.lat) + abs(h.lon - m.lon) < 0.05 for m in mp.markers):
                     mp.markers.append(MapMarker(lat=h.lat, lon=h.lon, label=h.name, appear_at=round(max(0.0, at - 0.25), 3)))

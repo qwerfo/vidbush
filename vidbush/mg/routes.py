@@ -215,11 +215,15 @@ def modes(via: str) -> tuple[str, ...]:
     return ("rail", "road") if via == "line" else (via,)
 
 
-def route_points(a: LatLon, b: LatLon, via: str) -> Optional[list[list[float]]]:
-    """Drawn geometry from a to b: the real line for rail, road and river, a great circle for sea and air,
+def route_points(a: LatLon, b: LatLon, via: str, text: str = "") -> Optional[list[list[float]]]:
+    """Drawn geometry from a to b: the real line for rail, road and river, a great circle for air, the way by water
+    for sea (seaway.sea_path; text is what the map says, for the years of the canals),
     None for a trail, 'line' (see modes) or a ground route with no line between the two places."""
     if via in LAYERS:
         return ground_path(a, b, via)
+    if via == "sea":
+        from .seaway import sea_path
+        return sea_path(a, b, text)
     if via in ARC_VIAS:
         return great_circle(a, b)
     return None
