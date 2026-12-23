@@ -56,7 +56,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterable, NamedTuple, Optional, Union
 
 from ..models import FOOTAGE_TYPES, GENERATED_SOURCES, Candidate, RealThing, Shot, ShotList, ShotType, SourceKind
-from . import base, firstlook, throttle
+from . import base, checkpoint, firstlook, throttle
 from .base import Media, RawResult, SourceAdapter
 from .blocklist import Blocklist
 
@@ -978,6 +978,17 @@ def source_all(shotlist: ShotList, ctx: "StageContext", force: bool = False,
     its new candidates as soon as they are ready (they are put on the shot at the end)."""
     adapters = active_adapters(ctx)
     net0, t0 = base.net_bytes(), time.monotonic()
+    kept = {}
+    for s in shotlist.shots:  # finished before the stage was stopped
+        if shot_media(s) and not force and not _has_sourced(s) and (got := checkpoint.load(checkpoint.path_for(s, ctx))):
+            kept[s.id] = got
+    if kept:
+        ctx.log.info("shots kept from the stopped run", shots=len(kept))
+    for s in shotlist.shots:
+        if s.id in kept:
+            s.candidates = [c for c in s.candidates if c.source in GENERATED] + kept[s.id]
+            if on_shot is not None:
+                on_shot(s, kept[s.id])
     targets = [s for s in shotlist.shots if shot_media(s) and (force or not _has_sourced(s))]
     ctx.log.info("sourcing", shots=len(targets), adapters=[a.name for a in adapters])
     if not targets or not adapters:
@@ -991,6 +1002,7 @@ def source_all(shotlist: ShotList, ctx: "StageContext", force: bool = False,
 
     def one(s: Shot) -> list[Candidate]:
         got = _source_with_plan(s, plans[s.id], adapters, ctx, shot_media(s), set(), [])
+        checkpoint.save(checkpoint.path_for(s, ctx), got)
         if on_shot is not None:
             on_shot(s, got)
         return got
@@ -1194,6 +1206,10 @@ def source_shot(shot: Shot, ctx: "StageContext", queries: QueriesIn = None,
     skip = {asset_key(c.url) for c in shot.candidates}  # every asset already on the shot, excluded ones included
     plan = query_plan(shot, queries)
     qs = plan.flat or [q for v in plan.by_class.values() for q in v]
+    kept = checkpoint.path_for(shot, ctx, qs)
+    if got := checkpoint.load(kept):
+        ctx.log.info("re-sourced shot kept from the stopped run", shot=shot.id, candidates=len(got))
+        return got
     with _SEARCHING, SearchPools(adapters) as pools:
         per = search_shot(shot, adapters, media, plan, ctx, pools)
     cap = ctx.settings.sources.max_candidates
@@ -1201,6 +1217,7 @@ def source_shot(shot: Shot, ctx: "StageContext", queries: QueriesIn = None,
     taken = {c.id for c in shot.candidates} | set(exclude_ids)
     cands = _source_with_plan(_thing_shot(shot, plan), plan_rows, adapters, ctx, media, skip, taken)
     record_usage(ctx)  # after the fetch: a still shot may search video sources again
+    checkpoint.save(kept, cands)
     ctx.log.info("re-sourced shot", shot=shot.id, queries=qs, candidates=len(cands))
     return cands
 

@@ -17,7 +17,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: tests-${{ github.ref }}-${{ github.event_name }}
+  group: tests-${{ github.ref }}-${{ github.event_name }}-${{ inputs.model }}
   cancel-in-progress: true
 jobs:
   model:

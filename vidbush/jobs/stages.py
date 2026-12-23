@@ -120,18 +120,22 @@ def stage_shotlist(ctx: StageContext) -> list[str]:
 
 def stage_sourcing(ctx: StageContext) -> list[str]:
     from ..judge.ahead import source_ahead
+    from ..source import checkpoint
     from ..plan.live import plans_clauses, source_clause
     shotlist = ctx.load("shotlist", ShotList)
     if plans_clauses(ctx.profile):
         shotlist = source_clause(shotlist, ctx)
     else:
         shotlist = source_ahead(shotlist, ctx, force="sourcing" in ctx.extra.get("forced", ()))
-    return [str(ctx.save("shotlist", shotlist))]
+    saved = [str(ctx.save("shotlist", shotlist))]
+    checkpoint.clear(ctx)
+    return saved
 
 
 def stage_judge(ctx: StageContext) -> list[str]:
     from ..judge.director_loop import judge_and_select
     from ..plan.live import is_clause, is_clause_classic, pick_clause
+    from ..source import checkpoint
     shotlist = ctx.load("shotlist", ShotList)
     if is_clause(ctx.profile):  # the picker: describe once, pick by comparison, the ladder (judge/pick_stage)
         return [str(ctx.save("shotlist", apply_trim(pick_clause(shotlist, ctx), ctx)))]
@@ -140,7 +144,9 @@ def stage_judge(ctx: StageContext) -> list[str]:
     if is_clause_classic(ctx.profile):
         from ..judge.clause_classic import judge_clauses as judge_and_select  # noqa: F811
     shotlist = apply_trim(judge_and_select(shotlist, ctx), ctx)
-    return [str(ctx.save("shotlist", shotlist))]
+    saved = [str(ctx.save("shotlist", shotlist))]
+    checkpoint.clear(ctx)
+    return saved
 
 
 def apply_trim(shotlist: ShotList, ctx: StageContext) -> ShotList:
