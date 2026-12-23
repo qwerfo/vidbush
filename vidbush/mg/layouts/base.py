@@ -22,10 +22,11 @@ import numpy as np
 from ...models import GENERATED_SOURCES, LayoutSpec
 from .. import easing as ez
 from ..house import DEFAULT, MIN_LABEL_PX, SETTLE_S, House
-from ..textdraw import Sprite, blit, coloured, fit_text, round_rect, text_block, text_sprite, with_shadow, _round_rect_mask
+from ..textdraw import ELLIPSIS, Sprite, blit, coloured, fit_text, round_rect, text_block, text_sprite, with_shadow, _round_rect_mask
 from .timing import Cue
 
 LETTERBOX_RATIO = 2.39
+MAX_LINES = 3  # a label wraps to this many lines before it is cut
 CAPTION_BAND = 0.135  # share of frame height captions use at the bottom when there is no letterbox
 
 
@@ -314,11 +315,15 @@ class LayoutComp:
     # text
     def label(self, text: str, base: float, color: str = "paper", weight: str = "SemiBold", caps: bool = True,
               max_w: Optional[float] = None, lines: int = 1, floor: float = MIN_LABEL_PX,
-              tracking_em: float = 0.12, shadow: float = 0.0, align: str = "left") -> Sprite:
-        """A text sprite in house type that fits max_w (shrinking to the floor, then wrapping, then ellipsis)."""
+              tracking_em: float = 0.12, shadow: float = 0.0, align: str = "left", most: int = MAX_LINES) -> Sprite:
+        """A text sprite in house type that fits max_w: shrinking to the floor in `lines` lines, then up to
+        `most` lines, and only then cut after a whole word."""
         t = text.upper() if caps else text
         size = self.fs(base, floor)
-        f, ln = fit_text(t, weight, size, max_w or self.bw, lines, self.fs(floor, floor), tracking_em if caps else 0.0)
+        for n in range(lines, max(lines, most) + 1):
+            f, ln = fit_text(t, weight, size, max_w or self.bw, n, self.fs(floor, floor), tracking_em if caps else 0.0)
+            if ELLIPSIS not in ln[-1] and (n > 1 or ln[0].split() == t.split()):
+                break
         tr = (tracking_em if caps else 0.0) * f.size
         col = self.house.rgb(color)
         if len(ln) == 1:

@@ -64,19 +64,45 @@ def wrap(text: str, f: ImageFont.FreeTypeFont, max_w: float, tracking: float = 0
     return lines or [""]
 
 
+_LOOSE_ENDS = {"a", "an", "and", "as", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with", "&"}
+
+
+def _hyphenate(text: str, f: ImageFont.FreeTypeFont, max_w: float, tracking: float) -> str:
+    """The text with every word wider than max_w split by hyphens, so it can wrap."""
+    out = []
+    for word in text.split():
+        while text_width(word, f, tracking) > max_w and len(word) > 4:
+            k = len(word) - 2
+            while k > 2 and text_width(word[:k] + "-", f, tracking) > max_w:
+                k -= 1
+            out.append(word[:k].rstrip("-") + "-")
+            word = word[k:]
+        out.append(word)
+    return " ".join(out)
+
+
 def _truncate(line: str, f: ImageFont.FreeTypeFont, max_w: float, tracking: float) -> str:
-    if text_width(line, f, tracking) <= max_w:
-        return line
-    while line and text_width(line + ELLIPSIS, f, tracking) > max_w:
-        line = line[:-1].rstrip()
-    return line + ELLIPSIS
+    """The whole words of line that fit before an ellipsis, never ending on "and" or "of"; a single word too
+    wide on its own is abbreviated with a full stop, never cut by an ellipsis."""
+    words = [w for w in line.split() if w != ELLIPSIS]
+    while len(words) > 1 and (words[-1].lower() in _LOOSE_ENDS
+                              or text_width(f"{' '.join(words)} {ELLIPSIS}", f, tracking) > max_w):
+        words.pop()
+    cut = f"{' '.join(words)} {ELLIPSIS}"
+    if text_width(cut, f, tracking) <= max_w:
+        return cut
+    word = words[0] if words else ""
+    while len(word) > 1 and text_width(word + ".", f, tracking) > max_w:
+        word = word[:-1]
+    return word + "."
 
 
 def fit_text(text: str, weight: str, size: float, max_w: float, max_lines: int = 1,
              min_size: Optional[float] = None, tracking_em: float = 0.0) -> tuple[ImageFont.FreeTypeFont, list[str]]:
     """Largest font (<= size) whose wrapped text fits max_w in at most max_lines lines.
 
-    Below min_size the text is truncated with an ellipsis, so it never overflows."""
+    At min_size a word wider than max_w is hyphenated when it may wrap, and what still does not fit is cut
+    after a whole word with an ellipsis, so it never overflows."""
     min_size = min_size or size * 0.4
     s = float(size)
     while True:
@@ -86,10 +112,11 @@ def fit_text(text: str, weight: str, size: float, max_w: float, max_lines: int =
         if len(lines) <= max_lines and all(text_width(ln, f, tr) <= max_w for ln in lines):
             return f, lines
         if s * 0.94 < min_size:
-            lines = lines[:max_lines]
-            if len(wrap(text, f, max_w, tr)) > max_lines:
-                lines[-1] = lines[-1] + " " + ELLIPSIS
-            return f, [_truncate(ln, f, max_w, tr) for ln in lines]
+            if max_lines > 1:
+                lines = wrap(_hyphenate(text, f, max_w, tr), f, max_w, tr)
+            if len(lines) > max_lines or text_width(lines[0], f, tr) > max_w:
+                lines = lines[:max_lines - 1] + [_truncate(lines[max_lines - 1], f, max_w, tr)]
+            return f, lines
         s *= 0.94
 
 
