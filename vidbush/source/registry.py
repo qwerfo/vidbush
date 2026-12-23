@@ -972,8 +972,10 @@ _FRAMES = threading.BoundedSemaphore(8)  # candidates whose keyframes are cut at
 
 # ---------------------------------------------------------------- entry points
 
-def source_all(shotlist: ShotList, ctx: "StageContext", force: bool = False) -> ShotList:
-    """Fill candidates for every footage and still shot. Never raises on source failures."""
+def source_all(shotlist: ShotList, ctx: "StageContext", force: bool = False,
+               on_shot: Optional[Callable[[Shot, list[Candidate]], None]] = None) -> ShotList:
+    """Fill candidates for every footage and still shot. Never raises on source failures. on_shot gets each shot with
+    its new candidates as soon as they are ready (they are put on the shot at the end)."""
     adapters = active_adapters(ctx)
     net0, t0 = base.net_bytes(), time.monotonic()
     targets = [s for s in shotlist.shots if shot_media(s) and (force or not _has_sourced(s))]
@@ -986,9 +988,15 @@ def source_all(shotlist: ShotList, ctx: "StageContext", force: bool = False) -> 
     with SearchPools(adapters) as pools:
         found = _search_all(targets, adapters, ctx, pools)
     plans = _plan_all(shotlist, found, order, blocklist, cap, force)
+
+    def one(s: Shot) -> list[Candidate]:
+        got = _source_with_plan(s, plans[s.id], adapters, ctx, shot_media(s), set(), [])
+        if on_shot is not None:
+            on_shot(s, got)
+        return got
+
     with ThreadPoolExecutor(max_workers=2 * _workers()) as pool:  # _FETCHING bounds the shots that download
-        futs = {s.id: pool.submit(_source_with_plan, s, plans[s.id], adapters, ctx, shot_media(s), set(), [])
-                for s in targets}
+        futs = {s.id: pool.submit(one, s) for s in targets}
         results = {sid: f.result() for sid, f in futs.items()}
     record_usage(ctx)  # still shots may have searched video sources again while fetching
     for s in targets:

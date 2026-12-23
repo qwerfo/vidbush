@@ -119,13 +119,13 @@ def stage_shotlist(ctx: StageContext) -> list[str]:
 
 
 def stage_sourcing(ctx: StageContext) -> list[str]:
-    from ..source.registry import source_all
+    from ..judge.ahead import source_ahead
     from ..plan.live import plans_clauses, source_clause
     shotlist = ctx.load("shotlist", ShotList)
     if plans_clauses(ctx.profile):
         shotlist = source_clause(shotlist, ctx)
     else:
-        shotlist = source_all(shotlist, ctx, force="sourcing" in ctx.extra.get("forced", ()))
+        shotlist = source_ahead(shotlist, ctx, force="sourcing" in ctx.extra.get("forced", ()))
     return [str(ctx.save("shotlist", shotlist))]
 
 

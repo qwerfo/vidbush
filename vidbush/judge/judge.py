@@ -516,7 +516,8 @@ class JudgeOutage(ProviderError):
     """No judge provider answered through every wait: the stage must stop, so no fallback may swallow it."""
 
 
-def score_many(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: Optional[int] = None) -> list[str]:
+def score_many(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: Optional[int] = None,
+               waits: Optional[tuple[float, ...]] = None) -> list[str]:
     """Score every pair in parallel and store the results. Concurrent model calls never exceed workers, by default
     the judge seat's max_concurrency (seat_workers); each provider's own semaphore caps its calls across pools.
     Returns the ids of the candidates the judge refused (left unjudged)."""
@@ -549,7 +550,8 @@ def score_many(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: Optional[
             return 0.0, f"judge error: {type(e).__name__}", "judge error"
 
     todo = list(pairs)
-    for wait_s in (0.0,) + OUTAGE_WAITS_S:
+    waits = OUTAGE_WAITS_S if waits is None else waits
+    for wait_s in (0.0,) + waits:
         if not todo:
             break
         if wait_s:
@@ -565,5 +567,5 @@ def score_many(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: Optional[
         cand.judge_reason = "judge unavailable (no provider answered)"
     if todo:  # no judge left (a balance floor, an empty relay): stop the stage; resume rescores from the reply cache
         raise JudgeOutage(f"all providers failed for judge: {len(todo)} candidates unjudged after "
-                          f"{sum(OUTAGE_WAITS_S):.0f} s of waits; resume the project when a judge pair passes")
+                          f"{sum(waits):.0f} s of waits; resume the project when a judge pair passes")
     return refused

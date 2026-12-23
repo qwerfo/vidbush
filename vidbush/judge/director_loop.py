@@ -136,9 +136,11 @@ def judge_and_select(shotlist: ShotList, ctx: Any) -> ShotList:
         return pick_shotlist(shotlist, ctx)
     threshold = float(ctx.settings.judge.threshold)
     active = [s for s in shotlist.shots if s.type != ShotType.motion_graphic]
-    _seed_ai(active, ctx)
-    todo = [(s, c) for s in active for c in s.candidates if c.score is None]
-    refused = _prefilter_and_score(todo, ctx) or []
+    ahead = getattr(ctx, "extra", {}).pop("judged_ahead", None)  # first scores made while sourcing ran (judge/ahead.py)
+    asked = ahead.asked if ahead else set()
+    _seed_ai([s for s in active if s.id not in asked], ctx)
+    todo = [(s, c) for s in active for c in s.candidates if c.score is None and c.id not in asked]
+    refused = (ahead.refused if ahead else []) + (_prefilter_and_score(todo, ctx) or [])
     # a generic http 400 or 404 is a refusal too: when no picture of these shots has a score, the seat is broken, not
     # the pictures (a local reject, the same text as reason and reject, never reached the judge)
     if len(refused) > 1 and not any(c.score is not None and c.judge_reason != c.reject_reason
