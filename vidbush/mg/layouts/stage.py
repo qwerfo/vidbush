@@ -12,7 +12,7 @@ For every shot carrying a LayoutSpec (Shot.layout, written by the planner):
   alpha overlay entering on its first words over the shot's own picture, so no bare ground is ever held;
 - a panel presentation is placed from the shot's own picture (placement.py) and renders to an alpha
   overlay that starts when its first element is spoken (Shot.layout_at) and ends when its content stops
-  being relevant (last element plus PANEL_HOLD_S), not at the cut. With no clear position it is shown full
+  being relevant (_panel_window), not at the cut. With no clear position it is shown full
   frame instead (whole beats not at all), under the full layout's own timing rules.
 A dropped layout is logged as a warning and flags the shot (GRAPHIC_DROPPED) for the QA report.
 Every decision goes into Shot.layout_notes. Clips are cached by a hash of everything that changes pixels.
@@ -33,12 +33,13 @@ from ..places import film_of
 from ..spelling import shown_of, written, written_layout
 from . import comp_class, render_full, render_panel
 from .base import FrameProfile, LayoutJob
+from .data import ROWS
 from .jobs import make_job
 from .panel import DOCK_S, NEVER, OUT_S, PanelPlan, change_time, large_rect
 from .timing import anchor_span
 
 LAYOUT_RENDER_VERSION = "layouts-13"  # bump when drawing code changes pixels
-PANEL_HOLD_S = 3.6  # a panel stays this long after its last element is spoken (COMPLETE_MIN_S and its fade), then leaves
+PANEL_READ_S = 0.8  # a panel stays at least this long after the last word it shows, whole for COMPLETE_MIN_S, then leaves
 PANEL_MIN_S = 3.0  # a panel is on screen at least this long from its first word, else it is not shown
 FULL_MIN_S, FULL_MAX_S = 3.0, 7.0  # a full layout lasts at least FULL_MIN_S from its first word to the cut
 FULL_LATE_S = 0.75  # first words later than this after the cut: the layout enters on them, over the picture
@@ -100,14 +101,15 @@ def enters(job: LayoutJob) -> float:
 
 
 def _panel_window(job: LayoutJob, presentation: str, shot_dur: float) -> Optional[tuple[float, float]]:
-    """(start, end) of a panel inside the shot: first element (lead included) to last element + hold, and at
+    """(start, end) of a panel inside the shot: from its first element (lead included) until it has stood whole for
+    COMPLETE_MIN_S and its last word is PANEL_READ_S old (longer only hides the picture), and at
     least PANEL_MIN_S from the first word; None when the cut comes sooner (never clipped short)."""
     found = [c for c in job.cues if c.found]
     start = enters(job)
     first = first_word(job)
     if shot_dur - first < PANEL_MIN_S - 1e-6:
         return None
-    end = max((c.word_end for c in found), default=start) + PANEL_HOLD_S
+    end = max((max(c.appear + SETTLE_S + COMPLETE_MIN_S, c.word_end + PANEL_READ_S) for c in found), default=start) + OUT_S
     if presentation in ("full_then_dock", "panel_then_expand"):
         end = max(end, start + 2 * DOCK_S + 4.0)
     return start, min(shot_dur, max(end, first + PANEL_MIN_S))
@@ -389,6 +391,9 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
                 _drop(shot, spec, "a panel needs the shot's own picture beneath it", ctx)
                 continue
             plan, why = _plan_panel(shot, job, pres, previous, ctx)
+            if plan is None and sum(e.role in ROWS for e in spec.elements) + len(extra.get("history") or []) == 1:
+                _drop(shot, spec, f"one line alone would be an almost empty full frame, and as a panel: {why[:120]}", ctx)
+                continue
             if plan is None:  # whole beats not at all: full frame, under the full layout's timing rules
                 spec.presentation = "full"
                 shot.layout_notes.append(f"panel not placed ({why[:120]}); shown full frame instead")
@@ -547,22 +552,29 @@ def _plan_panel(shot: Shot, job: LayoutJob, pres: str, previous: str, ctx: Any) 
         pos = "upper_right" if previous != "upper_right" else "upper_left"
         return PanelPlan(pres, rect_for(pos, size, visible, W), large_rect(job, pres == "panel_then_expand", page),
                          change, pos), f"{pos}: no picture to read beneath, default corner"
-    from .placement import analyse, choose
+    from .placement import THING_LOOSE, THING_OVERLAP, analyse, choose
     samples = [analyse(f) for f in frames]
     framed = _framed_rect(shot, ctx, W, H)
     if framed is not None:  # a framed narrow still: the whole framed picture is the subject
         for a in samples:
             a.protect.append(framed)
-    pl = choose(samples, size, visible, W, H, previous)
-    for k in PANEL_SHRINK:  # a smaller panel (content relaid out at the type floors) before giving up
+    sizes = [(1.0, size)]
+    for most in (THING_OVERLAP, THING_LOOSE):  # clear of people and things, else over part of one, never of a face
+        for i, k in enumerate((1.0, *PANEL_SHRINK)):  # a smaller panel (content relaid out at the type floors) before giving up
+            if i == len(sizes):
+                small = (size[0] * k, size[1] * k)
+                if not _fits(job, small):
+                    break  # smaller would cut or shrink text under the floors
+                sizes.append((k, small))
+            pl = choose(samples, sizes[i][1], visible, W, H, previous, most=most)
+            if pl.position is not None:
+                break
         if pl.position is not None:
+            if k < 1:
+                pl.reason += f"; panel at {k:.0%} of its preferred size to clear the subject"
+            if most == THING_LOOSE:
+                pl.reason += "; no place is wholly clear: it covers part of a person or thing"
             break
-        small = (size[0] * k, size[1] * k)
-        if not _fits(job, small):
-            break  # smaller would cut or shrink text under the floors
-        pl = choose(samples, small, visible, W, H, previous)
-        if pl.position is not None:
-            pl.reason += f"; panel at {k:.0%} of its preferred size to clear the subject"
     if pl.position is None:
         return None, pl.reason
     return PanelPlan(pres, pl.rect, large_rect(job, pres == "panel_then_expand", page), change, pl.position), pl.reason

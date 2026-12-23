@@ -81,10 +81,10 @@ def test_dock_after_stage1_read_and_expand_before_stage2():
 
 
 def test_panel_window_ends_with_content_not_at_cut():
-    from vidbush.mg.layouts.stage import PANEL_HOLD_S, _panel_window
+    from vidbush.mg.layouts.stage import COMPLETE_MIN_S, OUT_S, SETTLE_S, _panel_window
     j = _job([1, 1], [1.0, 2.0], dur=12.0)
     start, end = _panel_window(j, "panel", 12.0)
-    assert start == pytest.approx(0.75) and end == pytest.approx(2.6 + PANEL_HOLD_S)
+    assert start == pytest.approx(0.75) and end == pytest.approx(j.cues[1].appear + SETTLE_S + COMPLETE_MIN_S + OUT_S)
 
 
 def test_matched_look_moves_toward_target_and_leaves_bw_colour_alone():

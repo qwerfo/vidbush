@@ -1107,3 +1107,12 @@ One line each: the decision and why.
 - Maps: in a crowded map a name may touch the route line, but never the dot of another place.
 - Line charts: a larger size that would lay a value on the line is passed over for the largest one that does not.
 - Speed: the paper background is painted with the first frame, so sizes that are only tried cost nothing. Draw cost is compared in processor cycles of the drawing thread, because wall time on a shared machine varied more than tenfold.
+- Two small open models are bundled in assets/models (YuNet faces, MIT, 0.2 MB; YOLOX-nano people, vehicles, ships and animals, Apache 2.0, 3.7 MB): OpenCV's old cascades miss turned heads, caps and second ships. They run on the processor through the OpenCV already installed; without the files the old detector is used.
+- A panel may cover at most 12 percent of any person or thing; when no place is that clear a second round allows 35 percent. Faces, heads and burned-in text stay clear in both rounds.
+- A chart, table or timeline with one line only is dropped, with the picture kept and the shot flagged, when it has no clear place as a panel. This follows the faults list and overrides "goes full frame" for that one case, because one line on a dark full frame reads as an empty screen.
+- A panel opens as tall as the rows named so far and grows downward just before the next row, instead of waiting half empty.
+- One line in a panel is set at 1.5 times the minimum type size and two lines at 1.3 times, unless the panel would become wider than half the frame.
+- A panel leaves when it has stood whole for 3 s and its last word is 0.8 s old, instead of 3.6 s after its last word.
+- A sea route follows the water (shortest way over a raster of the bundled coastlines) and keeps the great circle only where that stays at sea.
+- Suez and Panama are used only when the map's title or labels name the canal or give a year after it opened (1869, 1914). When the way depends on a canal and nothing says which, the two places are shown without a line.
+- Panel clips store one full picture instead of one every 12 frames: same pixels, about a third to a half smaller. Other formats with transparency were tested (PNG, ProRes 4444, FFV1, Ut Video) and were larger or five times slower.

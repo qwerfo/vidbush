@@ -12,6 +12,7 @@ The content is laid out twice, once at the large size and once at the panel size
 above the house floor; while the size changes (DOCK_S) the outgoing layout is scaled to the moving rectangle
 and the incoming one takes its place in one frame at the fastest point of the move (a cross-fade showed every
 word twice), so text is never shrunk below its floor once the move has settled.
+A panel of rows opens with its first row and grows downward as the next ones are named.
 A plain panel shows every element: stage 2 only waits when there is a larger size to wait for.
 The overlay clip runs from the panel's first element to the moment its content stops being relevant; it
 does not run to the cut.
@@ -144,6 +145,12 @@ class PanelComp:
             img = cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA)
         return img
 
+    def foot(self, t: float) -> float:
+        """Share of the panel's height that is open at t: a resting panel grows with its rows (DataComp.foot)."""
+        if self.plan.presentation == "full_then_dock" or t >= self.plan.change_at or not hasattr(self.small, "foot"):
+            return 1.0
+        return self.small.foot(t) / self.small.H
+
     def opacity(self, t: float) -> tuple[float, float]:
         o_in = ez.ease_out_cubic(ez.progress(t, 0.0, IN_S))
         o_out = 1.0 - ez.ease_in_cubic(ez.progress(t, self.dur - OUT_S, self.dur))
@@ -156,12 +163,16 @@ class PanelComp:
         if op <= 0.003:
             return frame
         x, y, w, h = self.rect_at(t)
+        share = self.foot(t)
         s = 0.94 + 0.06 * o_in  # a short settle as it opens
         cx, cy = x + w / 2, y + h / 2
         w2, h2 = max(8, int(w * s)) // 2 * 2, max(8, int(h * s)) // 2 * 2
         x2, y2 = int(round(cx - w2 / 2)), int(round(cy - h2 / 2))
         full = w2 >= self.W - 2  # the whole width: the visible frame, no panel chrome
         img = self.content(i, t, w2, h2)
+        if share < 1:  # as tall as the rows named so far, from the top edge down
+            h2 = max(8, int(h2 * share)) // 2 * 2
+            img = img[:h2]
         if full:  # nothing round it and nothing under it
             body = cv2.cvtColor(img, cv2.COLOR_RGB2RGBA)
             _paste(frame, body if op >= 0.997 else cv2.convertScaleAbs(body, alpha=op), x2, y2)

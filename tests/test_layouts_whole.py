@@ -73,7 +73,7 @@ def test_panel_with_under_3_s_before_the_cut_is_dropped_not_clipped():
     job = LayoutJob(spec=spec, cues=[Cue(0, 3.75, 4.0, 4.4, True)], duration=6.5)
     assert _panel_window(job, "panel", 6.5) is None  # 2.5 s from the first word to the cut
     start, end = _panel_window(job, "panel", 9.0)
-    assert start == 3.75 and end == pytest.approx(8.0)  # its last word plus the hold, not the cut
+    assert start == 3.75 and 7.0 < end < 8.0  # whole for 3 s, not until the cut
 
 
 def test_crop_keeps_a_face_near_the_edge_whole():

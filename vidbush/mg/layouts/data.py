@@ -31,6 +31,10 @@ from .timing import Cue
 
 PANEL_ROOM = 0.84  # share of the tallest panel its content may take (the rest is margin and SLACK)
 SLACK = 1.08  # panels get this much room over their measured need, so content breathes
+FEW = {1: 1.5, 2: 1.3}  # a panel with this many lines of content sets them this much larger than the floors
+FEW_MAX_W = 0.5  # unless the panel would become wider than this share of the frame
+GROW_S, GROW_APART_S = 0.35, 0.8  # a panel grows for its next row this fast; rows closer than this come as one
+ROWS = ("bar", "point", "row", "event")  # the roles that are lines of content
 HIDDEN = NEVER / 2  # a cue at or after this is never shown (stage 2 while a panel): left out of the layout
 _NUM = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
 _YEAR = re.compile(r"(?<!\d)(\d{4})(?!\d)")
@@ -217,6 +221,8 @@ class DataComp(LayoutComp):
                     NEVER if hide and e.stage == 2 else 0.0, True, e.stage) for i, e in enumerate(spec.elements)]
         job = LayoutJob(spec=spec, cues=cues, duration=1.0, width=W, height=H, extra={**(extra or {}), "_no_zoom": True})
         (w, h), (mw, mh) = cls.share_start, cls.share_max
+        if sum(e.role in ROWS for e in spec.elements) <= 2:  # little to say: no room beyond what it takes
+            w, h = 0.24 if spec.title.strip() else 0.16, 0.12
 
         def make(a: float, b: float) -> "DataComp":
             return cls(job, int(W * a) // 2 * 2, int(H * b) // 2 * 2, True)
@@ -227,6 +233,8 @@ class DataComp(LayoutComp):
                 break
             w = min(mw, w + max(0.0 if c.ok and not c.tight else 0.03, (c.need[0] * SLACK - c.bw) / W + 0.004))
             c = make(w, mh)
+        if c.grow > 1.0 and w > FEW_MAX_W and not job.extra.get("_plain"):  # larger type would take half the picture
+            return cls.panel_share(spec, {**(extra or {}), "_plain": True})
         c = make(w, h)
         for _ in range(8):
             if (c.ok and not c.tight and c.need[1] * SLACK <= c.bh + 0.5) or h >= mh:
@@ -235,12 +243,16 @@ class DataComp(LayoutComp):
             c = make(w, h)
         return round(w, 3), round(h, 3)
 
+    grow = 1.0  # FEW, for this content
+    steps: list[tuple[float, float]] = []  # (when a row appears, where it ends): a panel is as tall as its rows so far
     z = 1.0  # zoom over the design sizes; setup() picks the largest that fits the box
     tight = False  # readable, but a larger panel would be better
     full_zoom = 1.0  # how far a full frame with little content may grow past the design sizes
 
     def fs(self, base: float, floor: float = MIN_LABEL_PX) -> int:
         """Design px times the zoom, never under the floor of the output frame."""
+        if self.panel:
+            floor *= self.grow
         return int(round(max(base * self.k * self.z, floor * self.OH / 1080.0)))
 
     def fits(self) -> bool:
@@ -248,6 +260,16 @@ class DataComp(LayoutComp):
         return self.ok and self.need[0] <= self.bw + 0.5 and self.need[1] <= self.bh + 0.5
 
     def setup(self) -> None:
+        """Few lines are set larger (FEW); in a box too small for that, at the floors."""
+        few = sum(self.spec.elements[c.index].role in ROWS and _live(c) for c in self.job.cues) \
+            + len(self.job.extra.get("history") or [])
+        self.grow = 1.0 if self.job.extra.get("_plain") else FEW.get(few, 1.0)
+        self._fill()
+        if self.panel and self.grow > 1.0 and not self.fits() and not self.job.extra.get("_no_zoom"):
+            self.grow = 1.0
+            self._fill()
+
+    def _fill(self) -> None:
         """Lay out at the largest zoom that fits: design sizes (cells 64, title 72 at a full 1080 frame, times
         full_zoom) are the cap, the floors the minimum. panel_share() sizes at zoom 1 (the floors in a small panel)."""
         zmax = 1.0 if self.job.extra.get("_no_zoom") else max(1.0, (self.OH / 1080.0) / max(self.k, 1e-6))
@@ -270,8 +292,26 @@ class DataComp(LayoutComp):
         self.dx = max(0.0, (self.bw - self.used_w) / 2)
         self.dy = 0.0 if self.fills else max(0.0, (self.bh - self.used_h) / 2)
 
+    def foot(self, t: float) -> float:
+        """How much of the panel's height its content takes at t: it opens with its first row and grows for the next,
+        rather than standing half empty until the words come."""
+        if len(self.steps) < 2:
+            return self.H
+        rows = sorted(self.steps)
+        below = self.H - max(b for _, b in rows)
+        at, y = rows[0]
+        h: Optional[float] = None
+        for a, b in rows[1:] + [(NEVER, 0.0)]:
+            if a - at < GROW_APART_S:
+                y = max(y, b)
+                continue
+            h = y if h is None else ez.lerp(h, max(h, y), ez.ease_in_out_cubic(ez.progress(t, at - GROW_S, at)))
+            at, y = a, max(y, b)
+        return min(float(self.H), h + below)
+
     def _layout(self) -> None:
         self.ok = True
+        self.steps = []
         self.shrunk = self.fills = False
         self.need = [0.0, 0.0]
         self.t0 = min((c.appear for c in self.job.cues if _live(c)), default=NEVER)
@@ -406,6 +446,7 @@ class Chart(DataComp):
             it["vx"], it["by"] = self.box[2], y + hh + self.lgap
             if it["vs"] is not None:
                 it["vy"] = y + hh - it["vs"].h
+            self.steps.append((it["cue"].appear, it["by"] + self.bt))
             y += hh + self.lgap + self.bt + gap
         self.used_h = y - gap - self.box[1] if n > 1 else y - self.box[1]
         self.base_w = max(2, self.fs(4, 3)) if lo < 0 else 0  # without negatives the bars start flush with their labels
@@ -736,6 +777,8 @@ class Table(DataComp):
         block = self.hh + sum(self.rh)
         self.need[1] = self.title_h + block
         self.y0 = top
+        ends = np.cumsum([top + self.hh, *self.rh])[1:]
+        self.steps = [(c.appear, float(b)) for (_r, c), b in zip(self.rows, ends)]
         self.used_h = self.title_h + block
         self.used_w = max(self.table_w, self.title_spr.w if self.title_spr is not None else 0)
         self.line_h = max(2, self.fs(2, 2))
@@ -863,6 +906,7 @@ class Timeline(DataComp):
         self.used_h = self.title_h + rows + gap * (n - 1)
         y = self.a0 = self.box[1] + self.title_h
         for ev in order:
+            self.steps.append((0.0 if ev["cue"] is None else ev["cue"].appear, y + ev["bh"]))
             ev["x"] = y + max(ev["one"], ev["d_pap"].h if ev["d_pap"] is not None else 0) / 2
             y += ev["bh"] + gap
         self.a1 = y - gap
