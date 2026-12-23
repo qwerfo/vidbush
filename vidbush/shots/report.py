@@ -25,20 +25,11 @@ from typing import Optional
 from ..models import (Brand, DirectorPlan, Narration, Project, Script, Shot, ShotList, ShotType, StyleProfile,
                       VisualIdea, Word)
 from . import ideas as I
+from .placing import is_template
 
 RIGHT, NEIGHBOUR, TEMPLATE = "right", "neighbour", "template"
 EARLY_S = 0.6  # a subject whose first word starts this soon after the cut away still counts as shown on its words
 OWN_SHARE = 0.5  # share of the shot spoken in the subject's own sentence that makes the subject right
-_TEMPLATE_RE = re.compile(r"^(?:wide establishing |close detail |historical |documentary |archival )*"
-                          r"(?:footage|photograph|painting) of (.+?)(?:, \d{4}s)?\.$", re.I)
-
-
-def is_template(intent: str) -> bool:
-    """A code-built subject that names nothing: only common nouns, no name, no action, no setting."""
-    m = _TEMPLATE_RE.match(intent.strip())
-    if m is None:
-        return False
-    return not any(w[:1].isupper() for w in re.findall(r"[\w'-]+", m.group(1)))
 
 
 def sentences(words: list[Word]) -> list[tuple[float, float, str]]:

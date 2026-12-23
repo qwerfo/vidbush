@@ -1077,3 +1077,13 @@ One line each: the decision and why.
 - Judge pass mark: in the blind marks of the hybrid films, real pictures scored 70 to 79 fitted in 3 to 7 percent of rows, 90 and above in 70 to 78 percent. On classic films the score separates less (20 percent against 33 to 44, few rows). So the number ranks, but 70 is no proof of a fit.
 - Prompt set `fit` (judge only, off): the judge names the fit (exact, situation, loose, noun_only, none) and code caps a real picture's score by it, so a loose picture cannot pass. Not the default until scripts/judge_blind_replay.py --live (about 0.45 USD) shows it separates the marked pictures better.
 - Left open on purpose: old segments are never deleted (undo would have to render again); a writer reply that parses but is too short is still replayed from the cache (brief mode only).
+
+## Classic planner (parallel2, 2026-12-24, branch classic/planner)
+
+- Cuts and pictures are chosen together (vidbush/shots/placing.py): the narration is cut into the V2 planner's clauses, each seat idea claims the clauses that speak its words, and the cheapest covering inside the pacing limits wins. The old order (slot first, then the best idea of the beat at its midpoint) is kept only for narration without word timings.
+- One shot per subject, not per beat: the seat writes two picture ideas per beat of about 10 s, which is already 12 shots a minute, so no idea has to be invented to keep the pace.
+- Words nobody claims let the picture before them run on, across a beat change too. A subject is made from the words themselves only when they hold a name or a described thing; a lone capitalised word (Texan, Allied) is no name.
+- Code-built ideas speak only for beats the seat left empty, and one that names nothing ("Archival footage of people, 1950s") is never planned.
+- The planner weights were swept on both films (shot length 1.1 to 3.0, repeat 0.8 to 1.3). Shares moved by 2 points, so the first values stay: they are not fitted to the films.
+- A second view of the right subject is kept over a first view of the sentence next to it, so avoid_repeats may leave two shots of one idea in a row with another framing (Adam's rule allows two).
+- test_overlay_text now allows a label TEXT_LATE_S (1.0 s) after its word, the rule's own constant; it had 0.5 s and passed by where the cuts fell.

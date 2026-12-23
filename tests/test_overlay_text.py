@@ -122,7 +122,7 @@ def test_built_shotlist_text_overlays_follow_their_words() -> None:
     assert timed
     for s in timed:
         shown = s.start + s.overlay.start_at
-        assert I.anchor_time(s.overlay.anchor, nar.words, shown - 0.5, shown) is not None, (s.id, shown)
+        assert I.anchor_time(s.overlay.anchor, nar.words, shown - I.TEXT_LATE_S, shown) is not None, (s.id, shown)
         assert I.anchor_time(s.overlay.anchor, nar.words, s.start - 0.2, shown - 0.5) is None, (s.id, shown)
         assert s.overlay.start_at + I.read_seconds(s.overlay) <= s.duration + 1e-3
     kinds = {s.overlay.kind for s in sl.shots if s.overlay is not None}
