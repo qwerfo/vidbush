@@ -408,6 +408,9 @@ prompts costs nothing and returns the same decisions.
   never loops on one cached answer. A failed occurrence leaves a gap, and a
   replay asks live for it. `fresh=True` (the judge retry after an unusable
   reply) asks live and overwrites that occurrence.
+- A reply its caller refuses for good is dropped (`Seats.refuse_json`), so the
+  next run asks live: the writer does this with the replies behind a script it
+  fails as too short. Replies behind an accepted script stay.
 - Only real, non-empty replies are stored, never mock output. A hit is free
   and skips the cost cap check.
 - Switch: on by default. Off with the global flag `--no-reply-cache` (before

@@ -13,7 +13,9 @@ are assembled from the fact claims.
 Real mode (seats.is_real("writer")): a script under MIN_LENGTH_RATIO of the
 outline's target words is retried once (whole script, or each short
 section, with a "too short" note); still short raises ScriptTooShort so the
-stage fails. A writer that fails on every real provider raises ProviderError.
+stage fails, and the short replies leave the reply cache first, so the next
+run asks the writer again instead of refusing the same text again. A writer
+that fails on every real provider raises ProviderError.
 A section that still ships from fact-claim heuristics is reported through
 seats.note_fallback with its scene id, so QA lists it and the project ends
 needs_review instead of shipping it silently.
@@ -35,6 +37,8 @@ SINGLE_CALL_MAX_WORDS = 1800  # about 12 minutes; longer scripts are written per
 SINGLE_CALL_MAX_SECTIONS = 9
 MIN_LENGTH_RATIO = 0.5
 
+Asked = dict[str, list[tuple[str, str, Any]]]  # first section id of a request -> (system, user, reply) per ask
+
 
 class ScriptTooShort(RuntimeError):
     """A real writer produced under MIN_LENGTH_RATIO of the target words after one retry."""
@@ -47,15 +51,19 @@ def write_script(outline: Outline, research: Research, brief: Brief, brand: Bran
     whole = total <= SINGLE_CALL_MAX_WORDS and len(outline.sections) <= SINGLE_CALL_MAX_SECTIONS
     real = _is_real(seats)
     heuristic: set[int] = set()
-    title, scenes = _draft(outline, facts, brief, brand, seats, whole, "", heuristic)
+    asked: Asked = {}
+    title, scenes = _draft(outline, facts, brief, brand, seats, whole, "", heuristic, asked)
     if real and script_words(scenes) < MIN_LENGTH_RATIO * total:
         note = prompts.TOO_SHORT.format(got=script_words(scenes), want=total)
         if whole:
             heuristic.clear()
-            title, scenes = _draft(outline, facts, brief, brand, seats, True, note, heuristic)
+            title, scenes = _draft(outline, facts, brief, brand, seats, True, note, heuristic, asked)
         else:
-            scenes = _retry_short_sections(outline, scenes, facts, brief, brand, seats, heuristic)
+            scenes = _retry_short_sections(outline, scenes, facts, brief, brand, seats, heuristic, asked)
         if script_words(scenes) < MIN_LENGTH_RATIO * total:
+            for sec, scene in zip(outline.sections, scenes):
+                if whole or script_words([scene]) < MIN_LENGTH_RATIO * sec.target_words:
+                    _refuse(seats, asked.get(sec.id, []))
             raise ScriptTooShort(f"script has {script_words(scenes)} words for a target of {total} "
                                  f"(under {int(MIN_LENGTH_RATIO * 100)} percent after one retry)")
     for i in sorted(heuristic):
@@ -75,6 +83,13 @@ def _note_fallback(seats: Any, scene_id: str, reason: str) -> None:
         fn("writer", "script", scene_id, reason)
 
 
+def _refuse(seats: Any, replies: list[tuple[str, str, Any]]) -> None:
+    fn = getattr(seats, "refuse_json", None)
+    if callable(fn):
+        for system, user, reply in replies:
+            fn("writer", system, user, reply)
+
+
 def _is_real(seats: Any) -> bool:
     try:
         return bool(seats.is_real("writer"))
@@ -83,19 +98,21 @@ def _is_real(seats: Any) -> bool:
 
 
 def _draft(outline: Outline, facts: dict[str, FactCard], brief: Brief, brand: Brand, seats: Any, whole: bool,
-           note: str, heuristic: Optional[set[int]] = None) -> tuple[str, list[Scene]]:
-    """One pass over the outline: (title, scenes). Indices of sections built from heuristics go in heuristic."""
+           note: str, heuristic: Optional[set[int]] = None,
+           asked: Optional[Asked] = None) -> tuple[str, list[Scene]]:
+    """One pass over the outline: (title, scenes). Indices of sections built from heuristics go in heuristic,
+    every reply in asked."""
     title = outline.title or brief.topic
     raw_scenes: list[Optional[dict]] = [None] * len(outline.sections)
     if whole:
-        data = _ask(seats, brief, brand, outline, outline.sections, facts, "", note)
+        data = _ask(seats, brief, brand, outline, outline.sections, facts, "", note, asked)
         title = _title(data) or title
         raw_scenes = _match_scenes(data, outline.sections, 0)
     scenes: list[Scene] = []
     for i, sec in enumerate(outline.sections):
         raw = raw_scenes[i]
         if raw is None and not whole:
-            raw = _ask_section(seats, brief, brand, outline, i, facts, scenes, note)
+            raw = _ask_section(seats, brief, brand, outline, i, facts, scenes, note, asked)
         scenes.append(_scene(sec, raw, facts, brief, i, outline))
         if heuristic is not None and (raw is None or not _beats_from_raw(raw, facts)):
             heuristic.add(i)
@@ -103,7 +120,7 @@ def _draft(outline: Outline, facts: dict[str, FactCard], brief: Brief, brand: Br
 
 
 def _ask_section(seats: Any, brief: Brief, brand: Brand, outline: Outline, i: int, facts: dict[str, FactCard],
-                 previous: list[Scene], note: str) -> Optional[dict]:
+                 previous: list[Scene], note: str, asked: Optional[Asked] = None) -> Optional[dict]:
     """Per-section request with the whole outline, the facts used so far and the last beat."""
     last = previous[-1].beats[-1].text if previous and previous[-1].beats else ""
     used = sorted({f for sc in previous for b in sc.beats for f in b.facts_used})
@@ -112,7 +129,7 @@ def _ask_section(seats: Any, brief: Brief, brand: Brand, outline: Outline, i: in
                           for k, s in enumerate(outline.sections)),
         used=", ".join(used) or "none")
     extra = "\n".join(x for x in (context, note) if x)
-    data = _ask(seats, brief, brand, outline, [outline.sections[i]], facts, last, extra)
+    data = _ask(seats, brief, brand, outline, [outline.sections[i]], facts, last, extra, asked)
     return _match_scenes(data, [outline.sections[i]], i)[0]
 
 
@@ -127,7 +144,8 @@ def _scene(sec: OutlineSection, raw: Optional[dict], facts: dict[str, FactCard],
 
 
 def _retry_short_sections(outline: Outline, scenes: list[Scene], facts: dict[str, FactCard], brief: Brief,
-                          brand: Brand, seats: Any, heuristic: Optional[set[int]] = None) -> list[Scene]:
+                          brand: Brand, seats: Any, heuristic: Optional[set[int]] = None,
+                          asked: Optional[Asked] = None) -> list[Scene]:
     """Rewrite, once, every section under MIN_LENGTH_RATIO of its own target."""
     out = list(scenes)
     for i, sec in enumerate(outline.sections):
@@ -135,7 +153,7 @@ def _retry_short_sections(outline: Outline, scenes: list[Scene], facts: dict[str
         if got >= MIN_LENGTH_RATIO * sec.target_words:
             continue
         note = prompts.TOO_SHORT.format(got=got, want=sec.target_words)
-        raw = _ask_section(seats, brief, brand, outline, i, facts, out[:i], note)
+        raw = _ask_section(seats, brief, brand, outline, i, facts, out[:i], note, asked)
         if raw is not None:
             out[i] = _scene(sec, raw, facts, brief, i, outline)
             if heuristic is not None and _beats_from_raw(raw, facts):
@@ -157,7 +175,8 @@ def renumber(script: Script) -> Script:
 # ---------------------------------------------------------------- seat
 
 def _ask(seats: Any, brief: Brief, brand: Brand, outline: Outline, sections: list[OutlineSection],
-         facts: dict[str, FactCard], last_beat: str, note: str = "") -> Optional[Any]:
+         facts: dict[str, FactCard], last_beat: str, note: str = "",
+         asked: Optional[Asked] = None) -> Optional[Any]:
     wanted = {f for s in sections for f in s.fact_ids}
     fact_lines = [f"{fid}: {facts[fid].claim}" for fid in facts if fid in wanted or len(sections) > 1]
     sec_lines = []
@@ -175,11 +194,14 @@ def _ask(seats: Any, brief: Brief, brand: Brand, outline: Outline, sections: lis
                                       facts="\n".join(fact_lines[:150]) or "none", continuity=continuity)
     try:
         system = prompt_set.choose(prompts.SCRIPT_SYSTEM, fable1=prompts.SCRIPT_SYSTEM_FABLE1)
-        return seats.llm_json("writer", "script", system, user, stage="script")
+        reply = seats.llm_json("writer", "script", system, user, stage="script")
     except ProviderError:
         raise  # every real provider failed: the stage fails, resume retries
     except Exception:  # a malformed answer falls back to the heuristic writer
         return None
+    if asked is not None:
+        asked.setdefault(sections[0].id, []).append((system, user, reply))
+    return reply
 
 
 def _title(data: Any) -> str:
