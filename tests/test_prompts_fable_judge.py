@@ -481,3 +481,4 @@ def test_the_fit_text_adds_the_moment_step_and_its_reply_fields_to_the_fable1_te
     f = judge.JUDGE_SYSTEM_FIT
     assert f.index("name the moment") < f.index("2. Decide the fit.") and '"checks": {"subject"' in f
     assert chr(0x2014) not in f and judge._MOMENT_STEP not in judge.JUDGE_SYSTEM_FABLE1
+    assert judge._AVOID_AI in f and judge._AVOID_ANY not in f and judge._AVOID_ANY in judge.JUDGE_SYSTEM_FABLE1

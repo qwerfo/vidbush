@@ -105,6 +105,7 @@ class Asset:
 class Film:
     """The film's own usable real pictures, each once with its best verdict, and the narration words."""
     assets: dict[str, Asset] = field(default_factory=dict)
+    scenery: dict[str, Asset] = field(default_factory=dict)  # assets, and those from LOOSE_MIN up: the setting step only
     words: Sequence[Any] = ()
     weight: dict[str, float] = field(default_factory=dict)
     creatures: frozenset[str] = frozenset()  # people and animals named like places
@@ -162,19 +163,20 @@ def film_of(shots: Sequence[Shot], words: Sequence[Any] = ()) -> Film:
     film.centre = [(hits[p].lat, hits[p].lon) for p in film.setting]
     for s in shots:
         for c in s.candidates:
-            if not usable(c, s, FILM_MIN) or unreal(c):
+            if not usable(c, s, LOOSE_MIN) or unreal(c):
                 continue
             k = asset_key(c)
-            if k in film.assets and (film.assets[k].cand.score or 0.0) >= (c.score or 0.0):
+            if k in film.scenery and (film.scenery[k].cand.score or 0.0) >= (c.score or 0.0):
                 continue
             text = shown_text(c)
             own = c.title + " . " + (c.description if c.media == "image" else "")
             named = [1916] if _WW1.search(text) else [y for y in I.extract_years(own) if y >= 1800]
             still = timeless({"shows": text, "people": {"count": 0}}) and not _MADE.search(text)
-            film.assets[k] = Asset(c, s, _stems(text), _middle(named) or _middle(shot_years(s)), still,
+            film.scenery[k] = Asset(c, s, _stems(text), _middle(named) or _middle(shot_years(s)), still,
                                    _stems(own), places_in(own), bool(_PORTRAIT.search(text)), text)
-    for a in film.assets.values():
+    for a in film.scenery.values():
         a.places |= {p for p in film.setting if f" {p} " in _flat(a.cand.title)}  # 'river alaska drone'
+    film.assets = {k: a for k, a in film.scenery.items() if (a.cand.score or 0.0) >= FILM_MIN}
     n = len(film.assets)
     for w in {w for a in film.assets.values() for w in a.words}:
         film.weight[w] = math.log((n + 1) / (1 + sum(w in a.words for a in film.assets.values()))) + 0.2
@@ -246,6 +248,24 @@ def holds(c: Candidate, start: float, end: float, earlier: float = 0.0) -> bool:
     return end - start <= limit + 1e-6 and can_cover(c, start, end, earlier=earlier)
 
 
+def _around(film: Film, s: Shot, start: float, end: float) -> str:
+    """The words that tell the season of [start, end): the narration around it and the shot's own brief."""
+    return " ".join([w.text for w in spoken(film, start - SEASON_S, end + SEASON_S)]
+                    + [w.text for w in spoken(film, start - 1.0, end + 1.0)] + [s.intent, *s.must_show, s.ai_prompt, *s.queries])
+
+
+def _season_clash(around: str, a: Asset) -> bool:
+    return bool(_COLD.search(around) and _WARM.search(_NOT_SHOWN.sub(" ", a.cand.title + " . " + a.cand.judge_reason)))
+
+
+def _setting(film: Film, s: Shot, a: Asset, start: float, end: float) -> float:
+    """The last fill of all: a landscape, or a picture whose own record names the film's setting, of the right
+    season (period_ok checked the period). Under any value fit gives."""
+    if a.portrait or _season_clash(_around(film, s, start, end), a) or (a.places and not a.places & film.setting):
+        return 0.0
+    return (a.cand.score or 0.0) / 1e5 if a.timeless or a.places & film.setting else 0.0
+
+
 def fit(film: Film, s: Shot, a: Asset, start: float, end: float, last: bool = False) -> float:
     """How well a film picture serves the words spoken over [start, end) of shot s: over 1 when it shares their
     subject, over 0 when it only shows the setting, 0 when it does neither. last: the words are in a far place the film
@@ -263,8 +283,8 @@ def fit(film: Film, s: Shot, a: Asset, start: float, end: float, last: bool = Fa
         scene = _flat(" ".join([brief, *s.queries]))
         if not (a.places & far if far else any(p in film.setting or f" {p} " in scene for p in a.places)):
             return 0.0
-    around = " ".join([w.text for w in spoken(film, start - SEASON_S, end + SEASON_S)] + [brief, s.ai_prompt, *s.queries])
-    if _COLD.search(around) and _WARM.search(_NOT_SHOWN.sub(" ", a.cand.title + " . " + a.cand.judge_reason)):
+    around = _around(film, s, start, end)
+    if _season_clash(around, a):
         return 0.0
     here = {w[:5] for p in film.setting for w in p.split()} | _proper(s)
     total = sum(film.weight.get(w, 0.0) for w in want)
@@ -312,19 +332,22 @@ def _beside(shots: Sequence[Shot], s: Shot, key: str, c: Candidate, length: floa
     return at if can_cover(c.model_copy(update={"in_point": at}), 0.0, length) else None
 
 
-def film_pick(film: Film, shots: Sequence[Shot], s: Shot, start: float, end: float) -> Optional[Candidate]:
+def film_pick(film: Film, shots: Sequence[Shot], s: Shot, start: float, end: float,
+              setting: bool = False) -> Optional[Candidate]:
     """The film's best real picture for [start, end) of s, as a copy for that span, or None. A second pass, only
-    when the first finds nothing, looks past places for a picture of the shot's subject."""
-    return _film_pick(film, shots, s, start, end) or _film_pick(film, shots, s, start, end, last=True)
+    when the first finds nothing, looks past places for a picture of the shot's subject; with setting a third
+    takes one that only shows the film's setting (_setting), for a shot that would otherwise break a ruling."""
+    return (_film_pick(film, shots, s, start, end) or _film_pick(film, shots, s, start, end, last=True)
+            or (_film_pick(film, shots, s, start, end, setting=True) if setting else None))
 
 
 def _film_pick(film: Film, shots: Sequence[Shot], s: Shot, start: float, end: float,
-               last: bool = False) -> Optional[Candidate]:
+               last: bool = False, setting: bool = False) -> Optional[Candidate]:
     from .classic_rulings import _key
     best, top, best_at = None, 0.0, None
     seen = [_key(t) for t in shots]
     years = [y for t in shots if t.scene_id == s.scene_id for y in shot_years(t)]
-    for k, a in film.assets.items():
+    for k, a in (film.scenery if setting else film.assets).items():
         undated = last and a.year is None and not _MADE.search(a.text) and not staged(a)
         if not (undated or period_ok(s, a, years)) or not holds(a.cand, start, end):
             continue
@@ -333,11 +356,11 @@ def _film_pick(film: Film, shots: Sequence[Shot], s: Shot, start: float, end: fl
             at = _beside(shots, s, k, a.cand, end - start) if start <= s.start + 1e-6 else None
             if at is None:
                 continue
-        v = fit(film, s, a, start, end, last)
+        v = _setting(film, s, a, start, end) if setting else fit(film, s, a, start, end, last)
         if v <= 0:
             continue
         # a picture the film has not shown yet comes first, inside its tier
-        v = max(v - 0.08 * seen.count(k), 1.0 if v > 1 else 0.001)
+        v = max(v - 0.08 * seen.count(k), 1.0 if v > 1 else min(v, 0.001))
         if v > top:
             best, top, best_at = a, v, at
     if best is None:
@@ -375,7 +398,7 @@ def part(s: Shot, start: float, end: float, c: Candidate) -> Shot:
     return p
 
 
-def split(film: Film, shots: list[Shot], i: int, ahead: bool) -> Optional[tuple[Shot, bool]]:
+def split(film: Film, shots: list[Shot], i: int, ahead: bool, setting: bool = False) -> Optional[tuple[Shot, bool]]:
     """The real part of a too long still and whether it comes first; None when no picture serves. ahead: the
     real part must come first (it also ends a run of stills). The still keeps its overlay whole."""
     from .classic_rulings import _overlay_fits
@@ -390,7 +413,7 @@ def split(film: Film, shots: list[Shot], i: int, ahead: bool) -> Optional[tuple[
             a, b, keep = (s.start, cut, (cut, s.end)) if first else (cut, s.end, (s.start, cut))
             if not _overlay_fits(s, *keep):
                 continue
-            c = _own_loose(shots, s, a, b) or film_pick(film, shots, s, a, b)
+            c = _own_loose(shots, s, a, b) or film_pick(film, shots, s, a, b, setting)
             if c is not None:
                 return part(s, a, b, c), first
     return None
@@ -406,19 +429,19 @@ def _own_loose(shots: Sequence[Shot], s: Shot, start: float, end: float) -> Opti
     return best.model_copy(deep=True) if best is not None else None
 
 
-def cover(film: Film, shots: Sequence[Shot], s: Shot) -> list[Shot]:
+def cover(film: Film, shots: Sequence[Shot], s: Shot, setting: bool = False) -> list[Shot]:
     """s covered whole by one picture of the film, else by two in a row when it is too long for one; [] when none
     serves. The first part carries s's own overlay, so a shot with one is never cut."""
     from .director_loop import sync_type
-    c = film_pick(film, shots, s, s.start, s.end)
+    c = film_pick(film, shots, s, s.start, s.end, setting)
     if c is not None:
         out = [part(s, s.start, s.end, c)]
     elif s.overlay is None and s.layout is None and s.duration >= 2 * PIECE_MIN_S:
         mid = (s.start + s.end) / 2
         cut = cut_near(film, max(s.start + PIECE_MIN_S, mid - 1.0), min(s.end - PIECE_MIN_S, mid + 1.0), mid)
-        a = film_pick(film, shots, s, s.start, cut)
+        a = film_pick(film, shots, s, s.start, cut, setting)
         first = part(s, s.start, cut, a) if a is not None else None
-        b = film_pick(film, [t for t in shots if t is not s] + [first], s, cut, s.end) if first is not None else None
+        b = film_pick(film, [t for t in shots if t is not s] + [first], s, cut, s.end, setting) if first is not None else None
         out = [first, part(s, cut, s.end, b)] if b is not None else []
     else:
         out = []

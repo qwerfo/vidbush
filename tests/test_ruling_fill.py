@@ -149,3 +149,15 @@ def test_a_weak_picture_of_its_own_gives_way_to_a_usable_one_of_the_film(monkeyp
     out = run([s.model_copy(deep=True), far_shot("Fishing boats in a harbour")], said, monkeypatch)
     assert out[0].selected_candidate().title == "Fishing boats in a harbour"
     assert run([s], said, monkeypatch)[0].selected == weak.id  # nothing better in the film
+
+
+@pytest.mark.parametrize("title, reason, score, taken", [
+    ("Mountain range and glacier", "a wide landscape", 35.0, True),  # the setting, not the moment: a low score
+    ("Mountain range and glacier", "a wide landscape", 25.0, False),  # junk stays junk
+    ("Mountain valley", "a lush green valley in summer", 60.0, False),  # another season
+    ("Portrait of John Smith", "a portrait", 60.0, False)])
+def test_a_still_that_would_break_a_ruling_ends_on_a_picture_of_the_setting(title, reason, score, taken, monkeypatch):
+    s = shot(0, 30.0, 4.0, [ai("shot_000", 1, 1, brief={"people": ["Ann Reed"]})])
+    s.intent, s.must_show = "Ann Reed reads the telegram", ["telegram"]
+    out = run([s, far_shot(title, reason, score=score)], say("the telegram came through deep snow", 30, 34), monkeypatch)
+    assert R.is_ai(out[0].selected_candidate()) is not taken

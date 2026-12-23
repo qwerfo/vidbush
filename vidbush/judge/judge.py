@@ -165,7 +165,12 @@ _MOMENT_STEP = (
     "backdrop is no.\n"
     "A picture is exact or situation only when no check is no. With one no it is loose at best, and with subject no "
     "it is noun_only at best.\n")
-JUDGE_SYSTEM_FIT = JUDGE_SYSTEM_FABLE1.replace("2. Decide the fit. ", _MOMENT_STEP + "2. Decide the fit. ").replace(
+# the list is written for a picture made to order: on a real one, a stray letter on a right map scored it 35
+_AVOID_ANY = "A picture that shows something on the not to show list scores under 40."
+_AVOID_AI = ("An AI generated picture that shows something on the not to show list scores under 40. For a real picture the "
+             "list is a hint: an item on it counts only when it is against the words.")
+JUDGE_SYSTEM_FIT = JUDGE_SYSTEM_FABLE1.replace(_AVOID_ANY, _AVOID_AI).replace(
+    "2. Decide the fit. ", _MOMENT_STEP + "2. Decide the fit. ").replace(
     '{"fit": "exact', '{"moment": "one short line", "checks": {"subject": "yes|no|none", "action": "yes|no|none", '
     '"place": "yes|no|none", "time": "yes|no|none"}, "fit": "exact')
 # the highest score a real picture keeps under the fit the judge named (the top of its band above)

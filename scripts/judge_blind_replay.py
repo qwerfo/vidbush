@@ -6,7 +6,11 @@ python scripts/judge_blind_replay.py [<blind run folder>] [--live] [--cost-cap 0
 A blind run holds keys/<film>_<round>.json (which arm each letter was), verdicts_<film>_<round>.json (the mark of
 each letter) and run/<passage>/ (the shot list shown, its script and narration); the classic arm is the finished film
 in --films. Only real pictures that the judge had scored count, each picture and shot pair judged once. --rows picks
-the arm and round (default hybrid_r2; a later one leaves out the pairs of the ones before it). Per prompt set it prints the seconds
+the arm and round (default hybrid_r2; a later one leaves out the pairs of the ones before it).
+
+A folder with pairs.json and marks.json is a marked test set of its own (small frames, the shot and picture records,
+the words, one settled mark each; run/<film>/work holds each film's script and narration): --rows is not used then.
+The set of 100 pairs from eight films: python scripts/judge_blind_replay.py C:/projects/vidbush_worktrees/judge_marks Per prompt set it prints the seconds
 marked fits, loose and wrong at or above 70 and below 70: a better judge moves fits up and wrong down.
 
 The default is a dry run: the number of calls, their estimated cost, and the bands of the stored scores. --live
@@ -89,6 +93,18 @@ def load_rows(root: Path, which: str = "hybrid_r2", films: Path = Path(FILMS_ROO
                     row = Row(passage, shot, cand, marks[rid][letter], float(key["seconds"]))
                     if row.pair not in known:
                         rows.append(row)
+    return rows
+
+
+def load_marks(root: Path) -> list[Row]:
+    """The rows of a marked test set; passage is the film."""
+    marks = {m["id"]: m["mark"] for m in json.loads((root / "marks.json").read_text(encoding="utf-8"))}
+    rows = []
+    for p in json.loads((root / "pairs.json").read_text(encoding="utf-8")):
+        shot = Shot.model_validate(p["shot"])
+        cand = shot.selected_candidate()
+        cand.keyframes = [str(root / k) for k in cand.keyframes]
+        rows.append(Row(p["film"], shot, cand, marks[p["id"]], float(p["seconds"])))
     return rows
 
 
@@ -184,7 +200,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     a.sets = ["" if n.strip() == "default" else n.strip() for n in a.sets.split(",") if n.strip()]
     root = Path(a.folder)
     settings = load_settings(Path(a.settings_root) if a.settings_root else ROOT, use_dotenv=a.live)
-    rows = load_rows(root, a.rows)
+    rows = load_marks(root) if (root / "marks.json").exists() else load_rows(root, a.rows)
     unique = list({r.pair: r for r in rows}.values())
     pairs = []
     for r in unique:
