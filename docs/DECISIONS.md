@@ -1090,3 +1090,6 @@ One line each: the decision and why.
 - Drive D: (internal, 182 GB free) is not used, because the instruction for tonight names C: only.
 - Narration of alaska_prod4: 690.7 s, 1,841 words, spoken by Algrow after a 30 minute stage; words aligned with whisper.
 - C: fell to 3.7 GB at 03:40 while the pagefile grew to 88 GB. The film continues, because the shot plan writes almost nothing; downloads stay paused, and the guard ends a run of its own under 3 GB.
+- Shot plan of alaska_prod4 done in 489 s: 136 shots, 0.76 USD spent so far. The film is parked at sourcing, and the guard starts it at 16 GB free.
+- C: fell to 111 MB at 03:48 while the planner lane rendered proof clips there (planner_scratch/reel, 2.4 GB). Its session was asked to pause and clean up; nothing of another session was deleted.
+- The copied sound library (221 MB, own copy, hashes kept in logs/sound_src.sha256) was removed from C: for the moment; it must be copied back from E: before the mix stage.
