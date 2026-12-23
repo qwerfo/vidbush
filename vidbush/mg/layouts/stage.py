@@ -29,6 +29,7 @@ from ...models import (GENERATED_SOURCES, PANEL_LAYOUT_KINDS, Candidate, LayoutK
 from ...util import stable_hash
 from ..house import house_style
 from ..places import film_of
+from ..spelling import shown_of, written, written_layout
 from . import comp_class, render_full, render_panel
 from .base import FrameProfile, LayoutJob
 from .jobs import make_job
@@ -325,6 +326,7 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
     house = house_style(getattr(ctx.brand, "house_style", None))
     r = ctx.settings.render
     pool = _pool(shotlist)
+    shown = shown_of(ctx)
     out_dir = ctx.work / "mg"
     out_dir.mkdir(parents=True, exist_ok=True)
     seconds: dict[str, float] = {}
@@ -336,9 +338,9 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
         _reset(shot)
         extra: dict[str, Any] = {}
         if spec.kind == LayoutKind.timeline:
-            extra["history"] = _history(shotlist.shots, idx, spec)
+            extra["history"] = [written(x, shown) for x in _history(shotlist.shots, idx, spec)]
         if spec.kind == LayoutKind.route_map:
-            film = film_of(" ".join(w.text for w in words))  # settles a name with namesakes ("Santa Monica")
+            film = film_of(written(" ".join(w.text for w in words), shown))  # settles a name with namesakes ("Santa Monica")
             extra["film"] = [sorted(film.regions), [list(p) for p in film.points]]
             # the art lane's registered painted bases for this project
             art = ctx.work / "art" / "maps"
@@ -349,7 +351,7 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
         pres = presentation_of(shot)
 
         def build() -> LayoutJob:
-            return make_job(spec, words, shot.start, shot.duration, pool, frame, house, r.width, r.height, r.fps,
+            return make_job(written_layout(spec, shown), words, shot.start, shot.duration, pool, frame, house, r.width, r.height, r.fps,
                             dict(extra))
         job = build()
         why = incomplete(job, shot.duration)

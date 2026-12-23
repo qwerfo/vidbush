@@ -173,7 +173,9 @@ def prepare_spec(spec: MotionSpec, duration: float, shotlist: ShotList,
 
 def _plan(shotlist: ShotList, ctx: Any, mg_dir: Path) -> list[tuple[Any, MotionSpec, Path, bool]]:
     """(shot, spec, out path, alpha) for every render this shot list needs; clears stale overlay paths."""
+    from .spelling import shown_of, written_motion
     jobs = []
+    shown = shown_of(ctx)
     for shot in shotlist.shots:
         if shot.layout is not None:  # designed layouts and panels render in layouts.stage
             continue
@@ -187,7 +189,7 @@ def _plan(shotlist: ShotList, ctx: Any, mg_dir: Path) -> list[tuple[Any, MotionS
                 continue
             shot.layout_notes.append(f"bare {shot.motion.kind.value} card kept: the shot has no picture to show")
         if shot.type == ShotType.motion_graphic and shot.motion is not None:
-            spec, warn = prepare_spec(shot.motion, shot.duration, shotlist, False)
+            spec, warn = prepare_spec(written_motion(shot.motion, shown), shot.duration, shotlist, False)
             why = unresolved_map(spec) if spec is not None else ""
             if why:
                 _map_not_shown(shot, why, ctx)
@@ -204,7 +206,7 @@ def _plan(shotlist: ShotList, ctx: Any, mg_dir: Path) -> list[tuple[Any, MotionS
             # shown whole or not at all: under PANEL_MIN_S before the cut it is not shown
             left = shot.duration - shot.overlay.start_at
             if left >= PANEL_MIN_S - 1e-6:
-                spec, warn = prepare_spec(shot.overlay, left, shotlist, True)
+                spec, warn = prepare_spec(written_motion(shot.overlay, shown), left, shotlist, True)
             else:
                 warn = f"{shot.overlay.kind.value} not shown: {left:.1f} s before the cut, under {PANEL_MIN_S:g} s"
             why = unresolved_map(spec) if spec is not None else ""
