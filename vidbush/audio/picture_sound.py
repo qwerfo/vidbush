@@ -19,7 +19,7 @@ from typing import Iterable
 from ..judge.classic_rulings import picture_evidence
 from ..judge.judge import is_real
 from ..judge.ruling_fill import _NAMED, _NOT_SHOWN, _UNREAL, _VERDICT
-from ..models import PANEL_LAYOUT_KINDS, Shot, ShotList, Word
+from ..models import PANEL_LAYOUT_KINDS, Shot, Word
 from ..shots.ideas import _STYLE_WORDS, STOP, norm_tokens
 from . import sound_plan as sp
 from .library import Sound
@@ -76,6 +76,8 @@ class View:
     spoken: str = ""  # the words over the shot
     words: dict[str, float] = field(default_factory=dict)  # stem of a shown thing -> strength of the evidence
     why_not: str = ""  # why the picture gives no evidence
+    year: int = 0  # the earliest year its record or its moment names, 0 when none
+    loss: str = ""  # the word of death or disaster said, shown or meant around it
 
 
 def _full_frame(shot: Shot) -> bool:
@@ -111,10 +113,6 @@ def view_of(shot: Shot, words: Iterable[Word]) -> View:
     v.words = {w: WEAK_SPOKEN if any(same(w, s) for s in said) else WEAK for w in things(title)}
     v.words.update(dict.fromkeys(things(v.direct), 1.0))
     return v
-
-
-def views(shotlist: ShotList, words: list[Word]) -> list[View]:
-    return [view_of(s, words) for s in shotlist.shots]
 
 
 # ---------------------------------------------------------------- the sounds

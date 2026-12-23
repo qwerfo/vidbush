@@ -430,13 +430,16 @@ def plan_ambience(shotlist: ShotList, quiets: list[QuietSpan],
             held[-1].end, held[-1].shots = b.end, held[-1].shots + b.shots
         else:
             held.append(b)
-    beds = held
-    # adjacent beds of different places meet in a crossfade centred on the cut
+    meet(held)
+    return held
+
+
+def meet(beds: list[Any]) -> None:
+    """Adjacent beds of different places meet in a crossfade centred on the cut."""
     for a, b in zip(beds, beds[1:]):
         if b.start - a.end < PLACE_EASE_S:
             mid = (a.end + b.start) / 2
             a.end, b.start = mid, mid
-    return beds
 
 
 def room_tone_spans(quiets: list[QuietSpan], beds: list[AmbienceBed], duration: float) -> list[tuple[float, float]]:

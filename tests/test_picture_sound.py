@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from vidbush.audio import picture_sound as ps
+from vidbush.audio import picture_plan as pp, picture_sound as ps
 from vidbush.audio.library import Sound
-from vidbush.models import Candidate, Shot, ShotList, Word
+from vidbush.models import Candidate, Narration, Shot, ShotList, Word
 
 
 def snd(sid: str, key: str, name: str, depicts: str, suits: str = "", category: str = "bed", **kw: Any) -> Sound:
@@ -14,7 +14,8 @@ def snd(sid: str, key: str, name: str, depicts: str, suits: str = "", category: 
                  loudness_lufs=-30.0, **where, **kw)
 
 
-WIND = snd("wind", "snow_wind", "Snow and ice, cold wind", "cold steady wind over snow and ice", "snow wind scenes")
+WIND = snd("wind", "snow_wind", "Snow and ice, cold wind", "cold steady wind over snow and ice", "snow wind scenes",
+           prompt="A wide snowfield in winter. A cold steady wind moving over snow and ice.")
 SHIP = snd("ship", "ship_engine", "Ship engine under way", "Heard from the deck of a steamship. The low engine of the "
            "ship and water along the hull. No music, no speech.", "ships and steamers under way at sea")
 CROWD = snd("crowd", "crowd", "Crowd cheering outdoors", "A large crowd cheering and clapping in a square",
@@ -84,3 +85,63 @@ def test_refused_made_and_paper_pictures_show_nothing_to_hear() -> None:
 def test_a_word_said_by_every_sound_counts_for_little() -> None:
     w = ps.subjects(BEDS + [snd("x", "gale", "Gale", "wind"), snd("y", "field", "Field", "wind over a field")])
     assert w["wind"]["snow"] > 1.5 * w["wind"]["wind"]
+
+
+# ---------------------------------------------------------------- beds and guards
+
+
+def plan(shots: list[Shot], words: list[Word] = [], sounds: list[Sound] = BEDS) -> tuple[list[Any], list[Any]]:
+    sl = ShotList(project_id="t", duration=shots[-1].end, shots=shots)
+    nar = Narration(audio_path="x", duration=sl.duration, words=words)
+    return pp.plan_beds(pp.scene_views(sl, nar), sounds)
+
+
+def spans(beds: list[Any]) -> list[tuple[str, float, float]]:
+    return [(b.sound.id, b.start, b.end) for b in beds]
+
+
+def test_a_snowfield_scene_shares_one_bed_across_its_cuts_and_meets_the_next() -> None:
+    beds, _ = plan([shot(1, 0, 4, cand("A dog team crosses a snowfield")),
+                    shot(2, 4, 7, cand("Portrait of a musher")),  # nothing to hear: the setting holds through it
+                    shot(3, 7, 11, cand("Snow drifts against a cabin")), shot(4, 11, 15, cand("Sea ice to the horizon")),
+                    shot(5, 15, 25, cand("A ship under way"))])
+    assert spans(beds) == [("wind", 0.0, 15.0), ("ship", 15.0, 25.0)]
+    assert beds[0].shots == ["shot_001", "shot_003", "shot_004"] and "snowfield" in beds[0].reason
+
+
+def test_a_setting_shown_for_a_moment_gets_no_bed() -> None:
+    beds, skipped = plan([shot(1, 0, 4, cand("A snowfield")), shot(2, 4, 20, cand("A clerk writes in a ledger"))])
+    assert beds == [] and "flicker" in skipped[0]["why"]
+
+
+def test_a_quiet_scene_gets_nothing() -> None:
+    assert plan([shot(1, 0, 9, cand("A clerk writes in a ledger")), shot(2, 9, 20, cand("A child looks up"))]) == ([], [])
+
+
+def test_a_sound_younger_than_the_picture_is_refused() -> None:
+    street = "A road with carriages beside the highway"
+    assert spans(plan([shot(1, 0, 10, cand(street, date="2015"))])[0]) == [("road", 0.0, 10.0)]
+    for old in (cand(street, date="1890"), cand(street, title="Archival view")):
+        beds, skipped = plan([shot(1, 0, 10, old)])
+        assert beds == [] and "was not heard in" in skipped[0]["why"]
+    told, _ = plan([shot(1, 0, 10, cand(street))], said("in eighteen ninety the road was mud", 0, 9))
+    assert told == []  # the story's year counts as well
+
+
+def test_at_a_loss_only_neutral_air_may_play() -> None:
+    words = said("they buried forty men that winter", 0, 9)
+    assert plan([shot(1, 0, 10, cand("Crowds cheering on the quay"))], words)[0] == []
+    assert plan([shot(1, 0, 10, cand("A ship under way"))], words)[0] == []
+    assert spans(plan([shot(1, 0, 10, cand("A snowfield"))], words)[0]) == [("wind", 0.0, 10.0)]
+    # a crowd's bed never reaches into the shot where the loss is told
+    beds, _ = plan([shot(1, 0, 10, cand("Crowds cheering")), shot(2, 10, 12, cand("A letter lies open")),
+                    shot(3, 12, 30, cand("Crowds cheering"))], said("then the telegram: every man had drowned", 26, 30))
+    assert spans(beds) == [("crowd", 0.0, 10.0)]
+
+
+def test_a_sound_never_contradicts_the_season_hour_or_side_of_the_door() -> None:
+    river = snd("river", "river", "River with insects", "A river flowing past. Insects by day.", "riverbanks")
+    for shows, heard_ in (("A river between hills", True), ("A frozen river", False), ("The river at night", False)):
+        assert bool(plan([shot(1, 0, 10, cand(shows))], sounds=[river, SHIP])[0]) is heard_
+    assert plan([shot(1, 0, 10, cand("Interior of an ice storage room"))])[0] == []
+    assert plan([shot(1, 0, 10, cand("Exterior of an office"))])[0] == []
