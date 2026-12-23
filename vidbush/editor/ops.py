@@ -25,7 +25,7 @@ import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from pydantic import ValidationError
 
@@ -890,9 +890,12 @@ def _apply_one(sess: EditSession, op: EditOp) -> Outcome:
     return outcome
 
 
-def _record(sess: EditSession, op: EditOp, status: str, message: str) -> None:
+def _record(sess: EditSession, op: EditOp, status: str, message: str, segments: Iterable[str] = ()) -> None:
+    """One line of work/edits.jsonl. segments: the ones the film showed before the edit, which jobs/cleanup.py
+    keeps so that undoing the edit renders nothing."""
     line = json.dumps({"ts": round(time.time(), 3), "op": op.op.value, "args": op.args, "reason": op.reason,
-                       "status": status, "message": message}, default=str, ensure_ascii=False)
+                       "status": status, "message": message, "segments": list(segments)}, default=str,
+                      ensure_ascii=False)
     with (sess.work / "edits.jsonl").open("a", encoding="utf-8") as f:
         f.write(line + "\n")
 
@@ -924,6 +927,7 @@ def apply_ops(settings: Settings, project_id: str, ops: list[EditOp], job_id: Op
 def _apply_all(sess: EditSession, ops: list[EditOp]) -> EditResult:
     """Run every op on the session; fills applied, errors and dirty_shots."""
     before = _fingerprints(sess.shotlist)
+    shown = [Path(s.render_segment_path).name for s in sess.shotlist.shots if s.render_segment_path]
     result = EditResult(ops=list(ops))
     for op in ops:
         try:
@@ -936,7 +940,7 @@ def _apply_all(sess: EditSession, ops: list[EditOp]) -> EditResult:
             continue
         result.applied.append(f"{op.op.value}: {out.message}")
         result.needs_renarration |= op.op == EditOpName.rewrite_beat and bool(out.force)
-        _record(sess, op, "applied", out.message)
+        _record(sess, op, "applied", out.message, shown)
         sess.log("edit op applied", op=op.op.value, message=out.message)
     # no refit here: _apply_one finalizes every committed shot list to sess.total and checks it, so a
     # failed op can never leave the timeline and the narration out of step
