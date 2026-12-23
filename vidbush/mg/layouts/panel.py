@@ -46,11 +46,14 @@ class PanelPlan:
     position: str = ""
 
 
-def large_rect(job: LayoutJob, full: bool) -> Rect:
+def large_rect(job: LayoutJob, full: bool, size: Optional[tuple[float, float]] = None) -> Rect:
+    """The larger rectangle of a dock or expand; a dock opens in the shape of `size` when that is narrower."""
     x0, y0, x1, y1 = job.frame.visible(job.width, job.height)
     if full:  # without bars the ground runs under the captions (the content stays above them, LayoutComp.box)
         return (x0, y0, x1 - x0, (y1 if job.frame.letterbox else job.height) - y0)
     w, h = (x1 - x0) * LARGE, (y1 - y0) * LARGE
+    if size is not None:
+        w = min(w, h * size[0] / size[1])
     return (x0 + (x1 - x0 - w) / 2, y0 + (y1 - y0 - h) / 2, w, h)
 
 

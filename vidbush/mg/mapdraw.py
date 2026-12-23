@@ -506,8 +506,9 @@ class MapComp(CompBase):
             self.note_xy = (self.W - self.margin * 0.55 - self._note.w, self.safe_bottom - self._note.h - self.px(14))
             self._take([_box(self.note_xy, self._note)] * len(self.zs))
         r = self.px(16)
-        for _, uv in self.markers:
-            self._take([(x - r, y - r, x + r, y + r) for x, y in self._at(uv)])
+        dots = [[(x - r, y - r, x + r, y + r) for x, y in self._at(uv)] for _, uv in self.markers]
+        for boxes in dots:
+            self._take(boxes)
         # route and arrow chips go in with the marker chips, which then route around them: reserved after every
         # marker chip, a route chip covered the chip of a place near the route's midpoint
         self.route_offs = [self._chip(path_prefix(uv, 0.5)[-1:], spr)
@@ -521,12 +522,15 @@ class MapComp(CompBase):
                 continue
             options = [(r, -spr.h / 2), (-r - spr.w, -spr.h / 2), (-spr.w / 2, -r - spr.h), (-spr.w / 2, r),
                        # below or above, hanging to one side: room near a frame edge
-                       (r - spr.w, r), (-r, r), (r - spr.w, -r - spr.h), (-r, -r - spr.h)]
+                       (r - spr.w, r), (-r, r), (r - spr.w, -r - spr.h), (-r, -r - spr.h),
+                       (-spr.w / 4, r), (-spr.w * 0.75, r), (-spr.w / 4, -r - spr.h), (-spr.w * 0.75, -r - spr.h)]
             off = self._place(uv, spr, options)
-            if off is None:  # crowded: forced, but on a side that keeps the whole chip inside the frame
+            if off is None:  # crowded: forced, but whole inside the frame and over no place's dot if it can be
                 inside = [o for o in options if all(b[0] >= 0 and b[1] >= 0 and b[2] <= self.W and b[3] <= self.H
                                                     for b in self._boxes(uv, spr, *o))] or options[:1]
-                off = min(inside, key=lambda o: self._overlap_area(self._boxes(uv, spr, *o)))
+                off = min(inside, key=lambda o: (
+                    sum(_overlap(b, d) for dot in dots for b, d in zip(self._boxes(uv, spr, *o), dot)),
+                    self._overlap_area(self._boxes(uv, spr, *o))))
                 self._take(self._boxes(uv, spr, *off))
             self.offsets.append(off)
         # the place names and the line they explain are the content, so the title and the locator take a corner

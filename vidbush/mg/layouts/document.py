@@ -62,6 +62,7 @@ MOVE_S = 1.3  # a move from one part of the page to the next
 SEEN_S = 0.9  # the whole page is seen this long before the first move, when the words leave room
 HOLD_S = 2.0  # and no longer than this: then the view is at the passage, waiting for its words
 PAGE_LEAD_S = 2.1  # a document entering during a shot comes this long before its first passage is spoken
+LEAN = 1.1  # how far the page comes nearer behind a lifted passage
 DRIFT = 0.018  # slow push between moves, share of scale per second
 KEEP = {"evidence": 0.45, "subject": 0.8}  # brightness kept on the page outside the current passage
 QUIET = 0.45  # opacity of an earlier mark once the next one starts
@@ -679,14 +680,16 @@ class DocumentFocus(LayoutComp):
         page, else in a strip under it. What is left of the box is the view the page is shown in."""
         ih, iw = self.img.shape[:2]
         x0, y0, x1, y1 = (0.0, 0.0, float(self.W), float(self.H)) if self.panel else self.box
-        self.view = (x0, y0, x1, y1)
+        self.view, self.foot = (x0, y0, x1, y1), self.H  # nothing of the page is painted below the foot
         if self.src_el is None or not self.src_el[1].text.strip() or self.src_el[2].appear >= NEVER / 10:
             return
         pad = self.fs(14, 12)
 
         def chip(w: float, most: int) -> Sprite:
             return self.label(self.src_el[1].text, 34, "paper", "Medium", caps=False, max_w=w - 2 * pad, most=most)
-        side = (x1 - x0 - min(x1 - x0, iw * (y1 - y0) / ih) * 1.2) / 2 - self.px(20)
+        # as wide as the page grows behind a lifted passage; a view that visits a mark fills the frame's width
+        grown = 1e9 if self.job.first("mark") and self.purpose != "period" else max(1.2, LEAN * (1 + DRIFT * self.dur))
+        side = (x1 - x0 - min(x1 - x0, iw * (y1 - y0) / ih * grown)) / 2 - self.px(20)
         if not self.panel and side >= 0.17 * self.W:
             spr = chip(side, 5)
             self.src = (spr, self.src_el[2], x0, y1 - spr.h - 2 * pad, pad)
@@ -695,6 +698,7 @@ class DocumentFocus(LayoutComp):
         h = spr.h + 2 * pad
         self.view = (x0, y0, x1, y1 - h - (0 if self.panel else self.px(16)))
         self.src = (spr, self.src_el[2], x0, y1 - h, pad)
+        self.foot = int(self.view[3] + (0 if self.panel else self.px(4)))
 
     def _setup_page(self, path: str) -> None:
         job = self.job
@@ -737,7 +741,7 @@ class DocumentFocus(LayoutComp):
             t = Target(i, e.text, form, hit, word_times(job, c), box, lh, max(s, self.s0))
             mid = np.array([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2])
             if lift:  # the page only leans toward the passage: it stays whole, or nearly, behind the card
-                t.card, t.s = Card(self, t, s), self.s0 * (1.04 if self.panel else 1.1)
+                t.card, t.s = Card(self, t, s), self.s0 * (1.04 if self.panel else LEAN)
                 mid = np.array([iw / 2, ih / 2]) * 0.4 + mid * 0.6
             t.c = self._clamp(mid, t.s)
             self.targets.append(t)
@@ -869,13 +873,13 @@ class DocumentFocus(LayoutComp):
         b = max(2, int(round(self.house.frame_px * self.OH / 1080)))
         o = self.px(10)
         sx0, sy0 = max(0, int(X0 - b + o)), max(0, int(Y0 - b + o))
-        sx1, sy1 = min(self.W, int(X1 + b + o)), min(self.H, int(Y1 + b + o))
-        if X0 > 0 or Y0 > 0 or X1 < self.W or Y1 < self.H:  # hard drop shadow, then the paper border
+        sx1, sy1 = min(self.W, int(X1 + b + o)), min(frame.shape[0], int(Y1 + b + o))
+        if X0 > 0 or Y0 > 0 or X1 < self.W or Y1 < frame.shape[0]:  # hard drop shadow, then the paper border
             if sx1 > sx0 and sy1 > sy0:
                 frame[sy0:sy1, sx0:sx1] >>= 1
             cv2.rectangle(frame, (int(X0 - b), int(Y0 - b)), (int(X1 + b), int(Y1 + b)), self.house.rgb("paper"), -1)
         rx0, ry0 = max(0, int(math.ceil(X0))), max(0, int(math.ceil(Y0)))
-        rx1, ry1 = min(self.W, int(X1)), min(self.H, int(Y1))
+        rx1, ry1 = min(self.W, int(X1)), min(frame.shape[0], int(Y1))
         if rx1 <= rx0 or ry1 <= ry0:
             return s, c
         sc, lvl = self._level(s)
@@ -972,7 +976,7 @@ class DocumentFocus(LayoutComp):
         allp = np.concatenate([np.asarray(q).reshape(-1, 2) for q in polys])
         pad = thick + 4
         x0, y0 = max(0, int(allp[:, 0].min()) - pad), max(0, int(allp[:, 1].min()) - pad)
-        x1, y1 = min(self.W, int(allp[:, 0].max()) + pad + 1), min(self.H, int(allp[:, 1].max()) + pad + 1)
+        x1, y1 = min(self.W, int(allp[:, 0].max()) + pad + 1), min(frame.shape[0], int(allp[:, 1].max()) + pad + 1)
         if x1 <= x0 or y1 <= y0:
             return
         m = np.zeros((y1 - y0, x1 - x0), np.uint8)
@@ -1051,8 +1055,9 @@ class DocumentFocus(LayoutComp):
         return self.fit_ok
 
     def draw(self, frame: np.ndarray, t: float) -> None:
-        s, c = self._page(frame, t)
-        self._marks(frame, t, s, c)
+        page = frame if self.colour else frame[:self.foot]
+        s, c = self._page(page, t)
+        self._marks(page, t, s, c)
         if self.src is not None:
             spr, cue, x, y, pad = self.src
             o = 1.0 if self.panel else self.settle(t, cue)

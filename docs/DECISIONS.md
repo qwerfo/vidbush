@@ -1103,3 +1103,7 @@ One line each: the decision and why.
 - A quote that is not found, or is too small in the scan to read, no longer drops the graphic: the page is shown as period colour, nothing is marked and the shot's notes say why. Only a missing or generated document still drops it.
 - A document that enters during a shot comes 2.1 s before its first passage is read, so the page is seen first; the view leaves the whole page after 2 s at most.
 - The source label stands beside the page, or in a strip under it, never on its text.
+- Documents: a view that goes in to a marked part has its source label in a strip under the page, and the page ends above it. A page that docks opens in its own shape, not between grey walls.
+- Maps: in a crowded map a name may touch the route line, but never the dot of another place.
+- Line charts: a larger size that would lay a value on the line is passed over for the largest one that does not.
+- Speed: the paper background is painted with the first frame, so sizes that are only tried cost nothing. Draw cost is compared in processor cycles of the drawing thread, because wall time on a shared machine varied more than tenfold.

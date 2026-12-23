@@ -251,13 +251,20 @@ class DataComp(LayoutComp):
         """Lay out at the largest zoom that fits: design sizes (cells 64, title 72 at a full 1080 frame, times
         full_zoom) are the cap, the floors the minimum. panel_share() sizes at zoom 1 (the floors in a small panel)."""
         zmax = 1.0 if self.job.extra.get("_no_zoom") else max(1.0, (self.OH / 1080.0) / max(self.k, 1e-6))
-        if not self.panel:
+        if self.W >= 0.7 * self.job.width:  # full frame, or the opening size of a panel that docks
             zmax *= self.full_zoom
-        z = zmax
+        z, close = zmax, 0.0
         while True:
             self.z = z
             self._layout()
-            if z <= 1.0 or (self.ok and not self.shrunk and self.used_h <= self.bh + 0.5):
+            if self.ok and not self.shrunk and self.used_h <= self.bh + 0.5:
+                if not self.tight:
+                    break
+                close = close or z  # fits, with a value on its line: smaller type may clear it
+            if z <= 1.0:
+                if self.tight and close:
+                    self.z = close
+                    self._layout()
                 break
             z = max(1.0, z * 0.93)
         self.dx = max(0.0, (self.bw - self.used_w) / 2)

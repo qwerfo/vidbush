@@ -533,6 +533,7 @@ def _plan_panel(shot: Shot, job: LayoutJob, pres: str, previous: str, ctx: Any) 
     if pres != "panel_then_expand" and not _fits(job, size):  # (an expanding panel hides what it has no room for yet)
         return None, "its content does not fit a panel at a readable size"
     change = change_time(job, pres)
+    page = size if job.spec.kind == LayoutKind.document_focus else None  # a page has no use for room beside it
     if pres == "full_then_dock":  # the panel rests only after the dock; read the picture over that time
         lo = min(job.duration, change + DOCK_S)
     else:
@@ -544,7 +545,7 @@ def _plan_panel(shot: Shot, job: LayoutJob, pres: str, previous: str, ctx: Any) 
     if not frames:
         from .placement import rect_for
         pos = "upper_right" if previous != "upper_right" else "upper_left"
-        return PanelPlan(pres, rect_for(pos, size, visible, W), large_rect(job, pres == "panel_then_expand"),
+        return PanelPlan(pres, rect_for(pos, size, visible, W), large_rect(job, pres == "panel_then_expand", page),
                          change, pos), f"{pos}: no picture to read beneath, default corner"
     from .placement import analyse, choose
     samples = [analyse(f) for f in frames]
@@ -564,4 +565,4 @@ def _plan_panel(shot: Shot, job: LayoutJob, pres: str, previous: str, ctx: Any) 
             pl.reason += f"; panel at {k:.0%} of its preferred size to clear the subject"
     if pl.position is None:
         return None, pl.reason
-    return PanelPlan(pres, pl.rect, large_rect(job, pres == "panel_then_expand"), change, pl.position), pl.reason
+    return PanelPlan(pres, pl.rect, large_rect(job, pres == "panel_then_expand", page), change, pl.position), pl.reason

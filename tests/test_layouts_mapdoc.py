@@ -263,3 +263,21 @@ def test_a_place_outside_its_named_state_is_unresolved_and_an_area_is_shaded_and
     assert unresolved_map(ok) == ""
     assert "Atlantis" in unresolved_map(ok.model_copy(update={"payload": {"center": [0, 0], "shaded_regions": ["Atlantis"]}}))
     assert unresolved_map(ok.model_copy(update={"payload": {"center": [0, 0], "title": "Nowhere"}})) != ""
+
+
+def test_the_source_label_never_covers_the_page_it_names(page):
+    job = _marks_job(page)
+    job.width, job.height = 1920, 1080
+    comp = DocumentFocus(job, 1920, 1080)
+    assert comp.targets and comp.src is not None
+    _, _, _, y, _ = comp.src
+    assert comp.foot <= y  # the page ends above the label's strip, however far the view goes in
+
+
+def test_a_docking_page_opens_in_its_own_shape():
+    from types import SimpleNamespace
+    from vidbush.mg.layouts.base import FrameProfile
+    from vidbush.mg.layouts.panel import large_rect
+    job = SimpleNamespace(frame=FrameProfile(letterbox=False), width=1920, height=1080)
+    _, _, w, h = large_rect(job, False, (400, 600))
+    assert abs(w / h - 400 / 600) < 0.01 and large_rect(job, False)[2] > 1.5 * w

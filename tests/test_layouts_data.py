@@ -137,3 +137,23 @@ def test_a_timeline_reaches_the_margin_and_runs_downward_in_a_narrow_panel():
     w, h = comp_class(LayoutKind.timeline).panel_share(c.spec)
     p = _comp("timeline", "event", texts, int(1920 * w), int(1080 * h), True)
     assert p.down and p.fits() and w < 0.45
+
+
+def test_a_value_never_lies_on_its_line_while_smaller_type_clears_it():
+    """A deep valley drawn larger than the size its panel was measured at printed "$44" across the line."""
+    spec = LayoutSpec(kind="chart", title="Price of a barrel", elements=[
+        E(role="point", text=f"{y}: {v}") for y, v in ((1998, "$20"), (2008, "$140"), (2009, "$44"), (2011, "$110"))])
+    cls = comp_class(spec.kind)
+    w, h = cls.panel_share(spec)
+    job = _job(spec, [0.5, 1, 1.5, 2])
+    job.width, job.height = 1920, 1080
+    c = cls(job, int(1920 * w), int(1080 * h), True)
+    assert c.ok and not c.tight and c._place_values()[0] < 10
+
+
+def test_a_small_table_fills_the_opening_size_of_a_docking_panel():
+    spec = LayoutSpec(kind="table", elements=[E(role="row", text="Gold | 79"), E(role="row", text="Iron | 26")])
+    job = _job(spec, [0.5, 1])
+    job.width, job.height = 1920, 1080
+    small, opening = Table(job, 700, 420, True), Table(job, 1440, 760, True)
+    assert opening.used_h > 1.4 * small.used_h
