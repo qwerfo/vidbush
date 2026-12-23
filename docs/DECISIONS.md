@@ -1096,6 +1096,10 @@ One line each: the decision and why.
 - Branch judge/fit (READY parallel1) is merged for the film's judge stage: 293 judge tests pass. The original judge prompt stays, as the lane advises, because fit missed its bar; only the new fill order applies.
 - The planner lane removed 2.4 GB of its own output, so C: went back to 2.7 GB. Pytest folders of 23 December (about 1 GB) stay, because they are not from tonight.
 - The disk cleanup session may free about 10 GB on C: under Adam's own brief to it. Larger items (24 GB, 9.4 GB, 6.2 GB) need Adam's approval and are listed for the morning.
+- C: went from 0.9 to 16.7 GB free at 04:21 and 31 GB at 04:45, after the disk cleanup session removed its pre-authorised junk and, by its report, worktrees Adam approved. The guard started the downloads by itself at 04:21.
+- Sourcing runs without the Library of Congress sites (bot check) and Openverse (24 hour limit); every other source answered.
+- The guard's halt moved from the judge to visuals, because judge/fit was already merged; the misfit check happens there.
+- The sound library was copied back to C: and matches its 57 hashes.
 
 ## Judge that means it (parallel1, 2026-12-24, branch judge/fit)
 
