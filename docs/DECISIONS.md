@@ -1119,7 +1119,8 @@ One line each: the decision and why.
   scaled from the earlier sample of the same reader. Before: right 75.6 and 83.0.
 - A measure that changed ("a voyage of 13,000 miles had shrunk to 5,200") is two bars, Before and After. The demo film
   showed it was missed. "Rose 40 dollars to 300" is none (40 is the step), nor is "grows from 2 feet to 9" (a range).
-- vidbush/acceptance.py is not in this lane, so it was left alone. Its `map` and `chart` checks read only the old motion and
-  overlay kinds, not `Shot.layout`, so the demo test fails its chart check although the film shows a chart. The change for the
-  owner, after `kinds` is built: `kinds |= {{'route_map': 'map', 'chart': 'bar_chart'}.get(s.layout.kind.value, '') for s in
-  sl.shots if s.layout}`.
+- vidbush/acceptance.py is not in this lane, so it was left alone. Its `map`, `chart` and `inset_map_or_chart` checks read only
+  the old motion and overlay kinds, not `Shot.layout`, so tests/test_integration_demo.py fails those three although the film
+  shows 3 route maps and a chart. The change for the owner is ready: `git apply docs/acceptance_layouts.patch`.
+- For the judge lane: vidbush/judge/qa.py never reads `Shot.layout` (`on_screen`, `animation_share`, `overlay_text_stats`), so the QA
+  report says designed 0 percent for a film full of panels. `python -m vidbush.shots.report` counts them until then.
