@@ -45,7 +45,7 @@ def test_every_cut_is_a_clause_cut_and_every_picture_plays_on_its_words() -> Non
     ideas = seat()
     c, nar = claims(ideas)
     placed = P.place_pictures(c, 0.0, nar.duration + 1.0, profile(), random.Random(1))
-    starts = {round(x.start, 3) for x in c.clauses}
+    starts = {round(x.start, 3) for x in c.clauses} | {round(w.start - 0.05, 3) for w in nar.words if w.text == "with"}
     assert placed[0].start == 0.0 and placed[-1].end == nar.duration + 1.0
     assert all(a.end == b.start for a, b in zip(placed, placed[1:]))
     assert all(round(p.start, 3) in starts for p in placed)
@@ -90,3 +90,21 @@ def test_replanning_is_repeatable_and_keeps_the_pace(monkeypatch) -> None:
     assert [(s.start, s.intent) for s in sl.shots] == [(s.start, s.intent) for s in again.shots]
     assert shares(table).get("right", 0) >= 85 and pace(sl) >= 10
     assert abs(sl.shots[-1].end - (nar.duration + 1.0)) < 0.01
+
+
+def test_a_clause_too_long_for_one_shot_is_cut_at_a_phrase() -> None:
+    long = ["The old ferry carried the whole winter supply of flour and lamp oil past the last buoy"
+            " into a harbour that had not seen a single ship since the first week of a very cold November."]
+    ideas = [VisualIdea(beat_id="b001", family="footage", intent="Ferry entering a harbour", anchor="The old ferry")]
+    c, nar = claims(ideas, long)
+    cuts = [p.start for p in P.place_pictures(c, 0.0, nar.duration + 1.0, profile(), random.Random(1))][1:]
+    clause_cuts = {round(x.start, 3) for x in c.clauses}
+    first = {round(w.start - 0.05, 3): w.text.lower() for w in nar.words}
+    assert cuts and all(round(t, 3) in clause_cuts or first[round(t, 3)] in P._PHRASE_START for t in cuts)
+
+
+def test_words_that_name_their_place_get_no_second_place() -> None:
+    script, _nar, _spans = film(["They flew the serum to Anchorage first. But Nome's port was iced in until summer."])
+    bc = I.beat_contexts(script.scenes, None, "Alaska")[0]
+    idea, _fit = P.own_subject("But Nome's port was iced in until summer.", bc, set())
+    assert "Nome" in idea.intent and "Anchorage" not in idea.intent

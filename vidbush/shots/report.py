@@ -90,6 +90,42 @@ def pace(sl: ShotList, until: Optional[float] = None) -> float:
     return round(sum(s.start < end - 1e-6 for s in sl.shots) / end * 60.0, 2) if end else 0.0
 
 
+def graphic_time(s: Shot, words: list[Word]) -> tuple[str, float]:
+    """(what, seconds on screen) of the graphic a shot carries: a layout by its kind, an old map or chart inset, a
+    full screen card, or 'text' for a callout, name or title over the picture."""
+    from ..mg.inset import INSET_KINDS
+    if s.layout is not None:
+        from ..mg.layouts.stage import PANEL_HOLD_S, PANEL_MIN_S
+        from ..mg.layouts.timing import anchor_span
+        spans = [x for e in s.layout.elements if e.anchor
+                 and (x := anchor_span(e.anchor, words, near=s.start, lo=s.start - 1.0, hi=s.end)) is not None]
+        if s.layout.presentation in (None, "full") or not spans:
+            return s.layout.kind.value, s.duration
+        first = min(x[0] for x in spans)
+        end = max(max(x[1] for x in spans) + PANEL_HOLD_S, first + PANEL_MIN_S,
+                  first + 5.4 if s.layout.presentation != "panel" else 0.0)
+        return s.layout.kind.value, max(0.0, min(s.end, end) - max(s.start, first - 0.3))
+    if s.type == ShotType.motion_graphic:
+        return f"card {s.motion.kind.value}" if s.motion is not None else "card", s.duration
+    if s.overlay is not None:
+        kind = "inset " + s.overlay.kind.value if s.overlay.kind in INSET_KINDS else "text"
+        return kind, max(0.0, s.duration - s.overlay.start_at)
+    return "", 0.0
+
+
+def designed(sl: ShotList, words: list[Word]) -> dict[str, float]:
+    """Percent of the film with a designed graphic on screen ('designed'), text over a picture apart ('text'),
+    and the part of each kind."""
+    out: dict[str, float] = {"designed": 0.0}
+    for s in sl.shots:
+        what, secs = graphic_time(s, words)
+        if what:
+            share = 100.0 * secs / sl.duration
+            out[what] = out.get(what, 0.0) + share
+            out["designed"] += share if what != "text" else 0.0
+    return {k: round(v, 1) for k, v in out.items()}
+
+
 # ---------------------------------------------------------------- stored projects
 
 def _json(path: Path) -> dict:
@@ -151,7 +187,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--sheet", type=int, default=0, help="print only N shots, spread over the film, without classes")
     ap.add_argument("--json", type=Path, help="write every row here")
     a = ap.parse_args(argv)
-    sl, table = measure(load(a.project), a.replan)
+    film = load(a.project)
+    sl, table = measure(film, a.replan)
     if a.json:
         a.json.write_text(json.dumps(table, indent=1, ensure_ascii=False), encoding="utf-8")
     picked = table
@@ -166,6 +203,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     cards = sum(s.duration for s in sl.shots if s.type == ShotType.motion_graphic)
     print(f"\nscreen time {shares(table)}  first 60 s {shares([r for r in table if r['start'] < 60])}  "
           f"cuts per minute {pace(sl)} (first 60 s {pace(sl, 60.0)})  full screen cards {cards:.0f} s")
+    print(f"graphics, percent of the film: {designed(sl, film.narration.words)}")
     return 0
 
 

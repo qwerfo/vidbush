@@ -25,7 +25,7 @@ from .pacing import EPS, Anchor, Slot, _close, _place_anchors, _Planner, _thin, 
 
 FIT_ANCHOR, FIT_CONTENT, FIT_SENTENCE = 1.0, 0.9, 0.7  # how much a clause is an idea's own
 FIT_SHARED = 0.4  # another idea's clause in the same sentence
-FIT_RUN_ON, FIT_EARLY = 0.35, 0.15  # an unclaimed clause after, or before, the idea's words in its beat
+FIT_RUN_ON, FIT_EARLY = 0.35, 0.0  # an unclaimed clause after, or before, the idea's words in its beat
 FIT_NAME, FIT_PHRASE, FIT_PLACE = 0.8, 0.65, 0.5  # a subject from the clause's own words: a name, a thing
 # described, or only the place it happens in
 NEEDS_OWN = 0.5  # a clause no idea suits better than this gets a subject of its own words, when it has one
@@ -38,8 +38,11 @@ W_AGAIN = 1.3  # the same idea in the next shot (a closer view of it)
 W_BACK = 2.0  # the same idea two shots later
 W_MID_CLAUSE = 0.6  # a cut inside a clause (only offered in clauses too long for one shot)
 W_PRIORITY = 0.4
+W_HOOK = 3.5  # the opening keeps its own, faster length more strictly
 W_CALM_OPENING = 0.3  # footage without activity in the first hook_seconds (the opening is the strongest stretch)
 MIN_S = 1.5
+HOLD_BRISK = 0.8
+HOLD_EDGE_S = 0.15  # a cut may touch a graphic's first or last moment
 
 
 def stem(word: str) -> str:
@@ -245,7 +248,8 @@ def own_subject(text: str, bc: I.BeatContext, common: set[str]) -> Optional[tupl
         subject = f"{thing}, {name}"
     old = bool(bc.era and bc.era < 1990)
     when = I.era_label(bc.era) if old else ""
-    where = place if place and not geo.find_place_hits(text, set()) else ""  # words that say where say it themselves
+    said = re.sub(r"['’]s\b", "", text)
+    where = place if place and place not in said and known is None and not geo.find_place_hits(said, set()) else ""  # words that say where say it themselves
     kind = "Archival footage" if old else "Footage"
     intent = f"{kind} of {subject}" + (f" {I._prep(where)} {where}" if where else "") + (f", {when}" if when else "") + "."
     queries = [" ".join(x for x in q if x) for q in ([subject, where, when], [name or thing, where or when],
@@ -258,25 +262,39 @@ def own_subject(text: str, bc: I.BeatContext, common: set[str]) -> Optional[tupl
 
 # ---------------------------------------------------------------- cuts and pictures together
 
-def cut_points(claims: Claims, a: float, b: float, hi: float) -> dict[float, float]:
-    """Times a cut may fall in [a, b] with the cost of cutting there: every clause cut, and the word starts of a
-    clause longer than hi."""
+_PHRASE_START = {"with", "for", "in", "on", "at", "by", "from", "into", "onto", "over", "under", "through", "across",
+                 "around", "between", "against", "without", "that", "which", "who", "whose", "when", "where", "while",
+                 "because", "after", "before", "until", "than", "as", "if", "and", "but", "or"}
+
+
+def cut_points(claims: Claims, a: float, b: float, hi: float,
+               holds: Sequence[tuple[float, float]] = ()) -> dict[float, float]:
+    """Times a cut may fall in [a, b] with the cost of cutting there: every clause cut, and inside a clause
+    longer than hi the start of a phrase (_PHRASE_START; any word when it has none). No cut falls inside a hold:
+    a graphic is on screen there."""
     pts = {a: 0.0, b: 0.0}
     for k in claims.between(a, b):
         c = claims.clauses[k]
         if a + MIN_S <= c.start <= b - MIN_S:
             pts.setdefault(round(c.start, 3), 0.0)
         if c.end - c.start > hi:
-            for w in claims.words[c.words[0] + 1:c.words[1] + 1]:
-                t = round(w.start - 0.05, 3)
-                if max(a, c.start) + MIN_S <= t <= min(b, c.end) - MIN_S:
-                    pts.setdefault(t, W_MID_CLAUSE)
+            inner = [w for w in claims.words[c.words[0] + 1:c.words[1] + 1]
+                     if max(a, c.start) + MIN_S <= w.start - 0.05 <= min(b, c.end) - MIN_S]
+            for w in [w for w in inner if w.text.lower().strip(",.") in _PHRASE_START] or inner:
+                pts.setdefault(round(w.start - 0.05, 3), W_MID_CLAUSE)
+    pts = {t: c for t, c in pts.items() if t in (a, b) or not any(x + HOLD_EDGE_S < t < y - HOLD_EDGE_S for x, y in holds)}
+    for x, y in holds:  # a shot kept whole for its graphic may start on it and end after it, inside a clause too
+        after = next((w.start - 0.05 for w in claims.words if w.start >= y), None)
+        for t in (x, after):
+            if t is not None and a + MIN_S <= t <= b - MIN_S and not any(abs(t - p) < MIN_S for p in pts):
+                pts[round(t, 3)] = W_MID_CLAUSE
     return pts
 
 
 def place_pictures(claims: Claims, a: float, b: float, profile: StyleProfile, rng: random.Random,
-                   before: Sequence[int] = ()) -> list[Placed]:
-    """Shots covering [a, b], each with its idea. before: ideas of the shots just before a (latest last)."""
+                   before: Sequence[int] = (), holds: Sequence[tuple[float, float]] = ()) -> list[Placed]:
+    """Shots covering [a, b], each with its idea. before: ideas of the shots just before a (latest last); holds:
+    stretches one shot covers whole, for the graphic over it."""
     types = [t for t in mix_targets(profile) if t != ShotType.motion_graphic] or [ShotType.footage]
     weight = {t: v for t, v in mix_targets(profile).items() if t in types} or {ShotType.footage: 1.0}
 
@@ -285,10 +303,12 @@ def place_pictures(claims: Claims, a: float, b: float, profile: StyleProfile, rn
         total = sum(w for _b, w in each) or 1.0
         return (min(x[0] for x, _w in each), max(x[1] for x, _w in each), sum(x[2] * w for x, w in each) / total)
 
-    points = cut_points(claims, a, b, pacing(a)[1])
+    points = cut_points(claims, a, b, pacing(a)[1], holds)
     times = sorted(points)
     j = profile.pacing.jitter
-    target = {t: pacing(t)[2] * (1.0 + rng.uniform(-j, j) * 0.5) for t in times}
+    held = sum(max(0.0, min(y, b) - max(x, a)) for x, y in holds) / max(b - a, 1e-6)
+    brisk = 1.0 - HOLD_BRISK * min(0.4, held)  # shots with a graphic run long: the others keep the film's pace
+    target = {t: pacing(t)[2] * brisk * (1.0 + rng.uniform(-j, j) * 0.5) for t in times}
     picture = [i for i in claims.fit if claims.ideas[i].family in PICTURE_FAMILIES]
     hook = profile.pacing.hook_seconds
     start_key = tuple(before[-2:])
@@ -305,7 +325,7 @@ def place_pictures(claims: Claims, a: float, b: float, profile: StyleProfile, rn
                 continue
             if d > hi * 1.6 and t1 != times[n + 1]:
                 break
-            size = W_LENGTH * ((d - target[t0]) / target[t0]) ** 2 + W_OUTSIDE * max(0.0, lo - d, d - hi)
+            size = W_LENGTH * (W_HOOK if t0 < hook else 1.0) * ((d - target[t0]) / target[t0]) ** 2 + W_OUTSIDE * max(0.0, lo - d, d - hi)
             ks = claims.between(t0, t1)
             offers = []
             for i in picture:
@@ -332,7 +352,8 @@ def place_pictures(claims: Claims, a: float, b: float, profile: StyleProfile, rn
 
 
 def word_slots(total: float, profile: StyleProfile, rng: random.Random, claims: Claims,
-               hard_times: Sequence[float] = (), anchors: Sequence[Anchor] = ()) -> list[Slot]:
+               hard_times: Sequence[float] = (), anchors: Sequence[Anchor] = (),
+               holds: Sequence[tuple[float, float]] = ()) -> list[Slot]:
     """Slots covering [0, total]: the structural anchors where they belong, and between them shots cut on the
     clauses, each carrying the idea of its words. The medium mix still picks each shot's type."""
     fixed = _place_anchors(anchors, total)
@@ -346,7 +367,7 @@ def word_slots(total: float, profile: StyleProfile, rng: random.Random, claims: 
             return
         edges = [a, *[c for c in cuts if a + MIN_S < c < b - MIN_S], b]
         for x, y in zip(edges, edges[1:]):
-            for p in place_pictures(claims, x, y, profile, rng, shown):
+            for p in place_pictures(claims, x, y, profile, rng, shown, holds):
                 shown.append(p.idea)
                 family = claims.ideas[p.idea].family if p.idea >= 0 else "footage"
                 planner.add(Slot(start=round(p.start, 3), end=round(p.end, 3), idea=p.idea if p.idea >= 0 else None,

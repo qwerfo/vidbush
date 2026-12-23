@@ -1087,3 +1087,16 @@ One line each: the decision and why.
 - The planner weights were swept on both films (shot length 1.1 to 3.0, repeat 0.8 to 1.3). Shares moved by 2 points, so the first values stay: they are not fitted to the films.
 - A second view of the right subject is kept over a first view of the sentence next to it, so avoid_repeats may leave two shots of one idea in a row with another framing (Adam's rule allows two).
 - test_overlay_text now allows a label TEXT_LATE_S (1.0 s) after its word, the rule's own constant; it had 0.5 s and passed by where the cuts fell.
+- A clause too long for one shot is cut at the start of a phrase ("with", "which", "and"), never between a verb and its object.
+- A picture gets no credit for the words before its own: opening early on the next sentence's subject was half of the wrong shots left.
+- Graphics are read from the narration by code (shots/graphics.py), not written by a model: a number on screen is always one the narrator says.
+- Every planned graphic is a panel over the picture (table, chart, timeline, route map). They need no picked picture, so they are complete at planning time. Number over footage, split comparison, name card and slideshow need pictures chosen after sourcing, and stay with the judge.
+- A single number is a one row table: the number as title, what it counts below it. It is the existing layout that reads as a number card in a panel.
+- Graphics are chosen before the cuts, and no cut may fall inside one, because a panel cannot live across a cut.
+- At least 5 s of plain picture between two graphics; a kind repeated in a row is worth less, so kinds alternate.
+- About one graphic in three changes size (opens large and settles, or grows from a corner), never two in a row, never the first.
+- An overlay whose number the script never says and no fact card states is dropped ("About 7.6 meters tall" for twenty-five feet: a conversion is a new number).
+- The code-built bar chart is no longer forced into every film: on Alaska it compared mushers, dogs and degrees. A comparison needs one measure and two named things.
+- A name the voice script respells (Leel for Lille) is not shown, because the panel would show the respelling.
+- A distance goes on a map only when it fits the route drawn; otherwise the map stands without it.
+- Shots under a graphic run up to 10 s; the others are a little shorter so the film keeps its cuts per minute.
