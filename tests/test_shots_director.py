@@ -117,8 +117,8 @@ def test_motion_graphics_respect_min() -> None:
              and s.motion is not None and s.motion.kind not in STATIC_CARD_KINDS]  # text and number cards are brief
     assert len(short) <= 1
     for s in sl.shots:
-        if s.type != ShotType.motion_graphic:
-            assert s.duration <= bounds(prof, s.type, s.start)[1] * 1.25 + 1e-6
+        if s.type != ShotType.motion_graphic:  # a shot under a designed graphic lasts until that has been read
+            assert s.duration <= (bounds(prof, s.type, s.start)[1] * 1.25 if s.layout is None else 10.0) + 1e-6
 
 
 def test_seed_determinism_and_variation() -> None:

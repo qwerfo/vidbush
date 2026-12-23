@@ -1108,3 +1108,50 @@ of the fitting time and the original judge 93%.
 - The hybrid comparison (Step 5) was not run: it needed a balance over 9 USD, and Wellflow held 7.54.
 - The test set: C:/projects/vidbush_worktrees/judge_marks (100 pairs, eight films, two blind markers and a third for the 15 rows they disagreed on; report with scripts/judge_blind_replay.py). Kept outside the repo because it holds third party frames.
 - The reply cache of this lane is on C: (VIDBUSH_REPLY_CACHE_FOLDER in its .env.local), because E: was read only for it.
+
+## Classic planner (parallel2, 2026-12-24, branch classic/planner)
+
+- Cuts and pictures are chosen together (vidbush/shots/placing.py): the narration is cut into the V2 planner's clauses, each seat idea claims the clauses that speak its words, and the cheapest covering inside the pacing limits wins. The old order (slot first, then the best idea of the beat at its midpoint) is kept only for narration without word timings.
+- One shot per subject, not per beat: the seat writes two picture ideas per beat of about 10 s, which is already 12 shots a minute, so no idea has to be invented to keep the pace.
+- Words nobody claims let the picture before them run on, across a beat change too. A subject is made from the words themselves only when they hold a name or a described thing; a lone capitalised word (Texan, Allied) is no name.
+- Code-built ideas speak only for beats the seat left empty, and one that names nothing ("Archival footage of people, 1950s") is never planned.
+- The planner weights were swept on both films (shot length 1.1 to 3.0, repeat 0.8 to 1.3). Shares moved by 2 points, so the first values stay: they are not fitted to the films.
+- A second view of the right subject is kept over a first view of the sentence next to it, so avoid_repeats may leave two shots of one idea in a row with another framing (Adam's rule allows two).
+- test_overlay_text now allows a label TEXT_LATE_S (1.0 s) after its word, the rule's own constant; it had 0.5 s and passed by where the cuts fell.
+- A clause too long for one shot is cut at the start of a phrase ("with", "which", "and"), never between a verb and its object.
+- A picture gets no credit for the words before its own: opening early on the next sentence's subject was half of the wrong shots left.
+- Graphics are read from the narration by code (shots/graphics.py), not written by a model: a number on screen is always one the narrator says.
+- Every planned graphic is a panel over the picture (table, chart, timeline, route map). They need no picked picture, so they are complete at planning time. Number over footage, split comparison, name card and slideshow need pictures chosen after sourcing, and stay with the judge.
+- A single number is a one row table: the number as title, what it counts below it. It is the existing layout that reads as a number card in a panel.
+- Graphics are chosen before the cuts, and no cut may fall inside one, because a panel cannot live across a cut.
+- At least 5 s of plain picture between two graphics; a kind repeated in a row is worth less, so kinds alternate.
+- About one graphic in three changes size (opens large and settles, or grows from a corner), never two in a row, never the first.
+- An overlay whose number the script never says and no fact card states is dropped ("About 7.6 meters tall" for twenty-five feet: a conversion is a new number).
+- The code-built bar chart is no longer forced into every film: on Alaska it compared mushers, dogs and degrees. A comparison needs one measure and two named things.
+- A name the voice script respells (Leel for Lille) is not shown, because the panel would show the respelling.
+- A distance goes on a map only when it fits the route drawn; otherwise the map stands without it.
+- Shots under a graphic run up to 10 s; the others are a little shorter so the film keeps its cuts per minute.
+- Two pictures follow each other in the order their words are spoken, also when both belong to one long clause.
+- Two things measured in the same sentence frame are compared by the words that differ ("a cup of arabica carries", "a cup of robusta carries"), and a list may start inside its sentence after "with", "from" or "of". An invented film on coffee showed both were missed when the things have no capital letter.
+- A place the offline gazetteer does not know gets no map. A wrong dot is worse than none.
+- A date with no place stays a plain text over the picture. As a timeline panel it was one dot on a line, and with no room beside the faces the renderer showed it as an almost empty full frame.
+- A share keeps its label until the words that explain it are said ("82%, Not served by roads").
+- After the blind check of 16 rendered graphics (a reader who had not seen the code):
+  - a graphic opens large only when its words do not name what the picture shows; else it stays a panel;
+  - a number says what it counts ("338,000 men, Back in England", "82% of communities", "200 pounds a day"), and an unlabelled count under 100 is not shown;
+  - single things are not set against groups of them (40,000 soldiers against 7 divisions);
+  - a map that would leave out a place its sentence lists is not planned, and a sea route whose arc crosses land shows its two places without a line;
+  - a date with its place is one small card, not a timeline: two dates on a line said "Nome" twice and not what happened;
+  - "whole for 3 s" now counts from when the last part is drawn, 0.5 s after its words.
+- After its second round: a loss is called a loss ("145 aircraft lost"), but a hope is not ("might rescue forty-five thousand men" shows only the count); "X, Y and Z combined" is a sum and no list; a route map waits until its line has been whole for 3 s.
+- Lists stay in although the blind reader would drop them ("they only repeat the words"): the task asks for list graphics, so Adam decides on the reel.
+- Measured on the final plan, share of screen time marked by eye: Alaska right 97.8, neighbour 1.4, template 0.7;
+  Dunkirk right 95.1, neighbour 3.8, template 1.1. Every shot changed since the last full sheet was marked, the rest is
+  scaled from the earlier sample of the same reader. Before: right 75.6 and 83.0.
+- A measure that changed ("a voyage of 13,000 miles had shrunk to 5,200") is two bars, Before and After. The demo film
+  showed it was missed. "Rose 40 dollars to 300" is none (40 is the step), nor is "grows from 2 feet to 9" (a range).
+- vidbush/acceptance.py is not in this lane, so it was left alone. Its `map`, `chart` and `inset_map_or_chart` checks read only
+  the old motion and overlay kinds, not `Shot.layout`, so tests/test_integration_demo.py fails those three although the film
+  shows 3 route maps and a chart. The change for the owner is ready: `git apply docs/acceptance_layouts.patch`.
+- For the judge lane: vidbush/judge/qa.py never reads `Shot.layout` (`on_screen`, `animation_share`, `overlay_text_stats`), so the QA
+  report says designed 0 percent for a film full of panels. `python -m vidbush.shots.report` counts them until then.
