@@ -11,13 +11,13 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from ..judge.ruling_fill import _COLD, _MADE, _NAMED, _PEOPLE, _middle, shot_years
+from ..judge.ruling_fill import _COLD, _MADE, _PEOPLE, _middle, shot_years
 from ..models import Narration, ShotList
 from ..shots.ideas import extract_years, norm_tokens
 from . import sound_plan as sp
 from . import elevenlabs_sfx
 from .library import BED_GEN_SECONDS, BED_LOOP, Sound, review_rank
-from .picture_sound import Fit, View, evidence, fits, sound_text, stem, subjects, view_of
+from .picture_sound import Fit, View, evidence, fits, sound_text, stem, subjects, things, view_of
 
 LOSS_NEAR_S = 6.0  # words of loss this close to a shot are said over its picture
 PRESENT = 1990  # a picture older than this is a period picture (ruling_fill draws the same line)
@@ -140,6 +140,7 @@ _MOMENT = re.compile(rf"\b(?:(?:{_DOES})\b[^.;,]{{0,30}}\b({_THING})|({_THING})\
 _LEAD = re.compile(r"^\W*(?:(?:an?|the|authentic|genuine|real|archival|archive|historic\w*|black|and|white|colou?r|"
                    r"vintage|period|wide|close|aerial|clear|old)\s+)*(?:footage|photo\w*|film|shot|view|image|clip|picture)\s+"
                    r"(?:of|showing|shows)\s+", re.I)
+_NAMES = re.compile(r"(?:\s+(?:in|at|of|near|on|from|to|off|the))*(?:\s+[A-Z][a-z]{2,})+")  # a sound has no address
 
 
 def is_new(sound: Sound) -> bool:
@@ -152,7 +153,7 @@ def _made_for(view: View, found: "re.Match[str]", category: str) -> Sound:
     word = next(g for g in found.groups() if g).lower()
     word = word[:-1] if word.endswith("s") and not word.endswith("ss") else word
     said = next((p for p in re.split(r"[.;]", view.direct) if found.group(0) in p), found.group(0))
-    scene = " ".join(_NAMED.sub(" ", _LEAD.sub("", said)).split())[:140].strip(" ,")
+    scene = " ".join(_NAMES.sub("", _LEAD.sub("", said)).split())[:140].strip(" ,")
     era = f" in the {view.year // 10 * 10}s" if 0 < view.year < PRESENT else ""
     key = f"picture_{word}" + (f"_{view.year // 10 * 10}s" if era else "")
     if category == "bed":
@@ -183,8 +184,8 @@ def _run(vs: list[View], ok: list[dict[str, Fit]], i: int, sound: Sound) -> list
 def plan_beds(vs: list[View], sounds: list[Sound], usable: Callable[[Sound], bool] = lambda s: True
               ) -> tuple[list[PictureSound], list[dict[str, Any]]]:
     """(beds, what was left out and why). A shot no library sound fits, but whose picture shows something with a steady
-    sound, asks for one to be made; at most MAX_NEW of those are planned. None is made where a library sound fits but
-    was refused: a new one would contradict the picture in the same way."""
+    sound, asks for one to be made; at most MAX_NEW of those are planned. None is made for a thing whose
+    library sound was refused: a new one would contradict the picture in the same way."""
     weights = subjects(sounds)
     skipped: list[dict[str, Any]] = []
     ok: list[dict[str, Fit]] = []
@@ -193,11 +194,11 @@ def plan_beds(vs: list[View], sounds: list[Sound], usable: Callable[[Sound], boo
         ok.append({f.sound.id: f for f, why in found if not why})
         if found and not ok[-1]:
             skipped.append(_skip(v, found[0][0].sound, found[0][1]))
-        steady = None if found or v.why_not or v.loss else _STEADY.search(v.direct)
-        if steady:
+        steady = None if ok[-1] or v.why_not or v.loss else _STEADY.search(v.direct)
+        if steady and not things(steady.group(0)) & {h for f, _ in found for h in f.hits}:
             new = _made_for(v, steady, "bed")
             if not refused(new, v):
-                ok[-1][new.id] = Fit(new, 1.0, [stem(w) for w in norm_tokens(steady.group(0))])
+                ok[-1][new.id] = Fit(new, 1.0, list(things(steady.group(0))))
     beds: list[PictureSound] = []
     i = 0
     while i < len(vs):
@@ -280,7 +281,7 @@ def plan_events(vs: list[View], sounds: list[Sound], words: list[Any], quiets: l
         moment = _MOMENT.search(v.direct) if not found and not v.why_not and \
             sum(is_new(e.sound) for e in out) < new_left else None
         if moment:
-            found = [Fit(_made_for(v, moment, "effect"), 1.0, [stem(w) for w in norm_tokens(moment.group(0))])]
+            found = [Fit(_made_for(v, moment, "effect"), 1.0, list(things(moment.group(0))))]
         if not found:
             continue
         t = _landing(v.shot, words)

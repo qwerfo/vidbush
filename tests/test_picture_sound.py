@@ -1,6 +1,8 @@
 """Sound matched to the picture: the matcher, the beds, the event effects, the guards and the planned mix."""
 from __future__ import annotations
 
+import json
+import random
 import threading
 from pathlib import Path
 from typing import Any
@@ -8,12 +10,12 @@ from typing import Any
 import numpy as np
 import pytest
 
-from vidbush.audio import library, own_sound, picture_plan as pp, picture_sound as ps, sound_plan as sp
+from vidbush.audio import library, mixer, music, own_sound, picture_plan as pp, picture_sound as ps, sound_plan as sp
 from vidbush.audio.library import Sound
 from vidbush.audio.loudness import SR, read_audio, write_audio
 from vidbush.config import REPO_ROOT
-from vidbush.models import Candidate, Narration, Shot, ShotList, Word
-from vidbush.util import run
+from vidbush.models import (Beat, Brand, Candidate, Narration, Scene, Script, Shot, ShotList, StyleProfile, Word)
+from vidbush.util import NullLogger, run
 
 
 def snd(sid: str, key: str, name: str, depicts: str, suits: str = "", category: str = "bed", **kw: Any) -> Sound:
@@ -261,6 +263,9 @@ def test_a_new_sound_is_planned_only_when_nothing_fits_with_its_cost() -> None:
     assert spans(beds) == [("new/picture_ship_1910s", 0.0, 12.0)]  # both shots share it
     assert b.sound.prompt.startswith("a ship under way at sea in the 1910s, heard from close by")
     assert b.cost_usd == round(300 * 0.000182, 4) and plan(ship)[0][0].cost_usd == 0.0
+    town = [shot(1, 0, 12, cand("A ship off the road to Nome", date="1905"))]  # today's road is refused, not the ship
+    assert [x.sound.name for x in plan(town, sounds=[ROAD])[0]] == ["Ship, steady"]
+    assert "Nome" not in plan(town, sounds=[ROAD])[0][0].sound.prompt
     # what is made is found by its description the next time
     made = b.sound.model_copy(update={"id": "made", "file": "made.wav"})
     assert [x.sound.id for x in plan(ship, sounds=[WIND, OFFICE, made])[0]] == ["made"]
@@ -295,3 +300,86 @@ def test_a_planned_sound_is_made_by_the_library_booked_and_kept(settings: Any, m
     kept = library.load_catalogue(library.library_root(settings))[0]
     assert kept.id == got.id != want.id and kept.depicts == want.depicts and kept.loopable
     assert library.ensure(settings, "bed", want.key, wanted=want).id == got.id and len(asked) == 1  # reused
+
+
+# ---------------------------------------------------------------- the plan and the mix
+
+
+SOUND_KEYS = {"duration", "narration_lufs", "music_folder", "music_source", "levels_db_rel_narration", "music", "changes",
+              "music_level_points", "music_quiet_points", "scenes", "quiets", "ambience", "ambience_skipped", "effects",
+              "effects_skipped", "loudness", "render_s", "qa"}
+
+
+def film(tmp_path: Path, settings: Any, on: bool | None) -> tuple[dict[str, Any], str, bytes]:
+    """A 60 s film with a snowfield scene, a ship, a celebration bell and a quiet ending, mixed for real."""
+    root = library.library_root(settings)
+    if not library.load_catalogue(root):
+        for i, s in enumerate((WIND, CROWD)):
+            library.store(root, s, noise(30, seed=i) * 0.3)
+        t = np.arange(SR) / SR
+        stroke = (np.sin(2 * np.pi * 400 * t) * np.exp(-4 * t) * 0.3).astype(np.float32)
+        library.store(root, BELL.model_copy(update={"family": "events"}), np.stack([stroke, stroke], 1))
+        folder = tmp_path / "music"
+        write_audio(folder / "calm.wav", noise(40, seed=5) * 0.3)
+        (folder / "tracks.json").write_text(json.dumps({"calm.wav": {"mood": "calm", "checked": ["mood"]}}), "utf-8")
+        t = np.arange(60 * SR) / SR
+        voice = 0.3 * np.sin(2 * np.pi * 200 * t) * (0.6 + 0.4 * np.sin(2 * np.pi * 4 * t))
+        voice[((t > 28) & (t < 33)) | (t > 59)] = 0  # a long pause
+        write_audio(tmp_path / "narration.wav", voice.astype(np.float32))
+    words = said("they drove the dogs over the ice and the wind never stopped", 0, 28) + \
+        said("then the town came out to meet the ship and rang the bell", 33, 59)
+    nar = Narration(audio_path=str(tmp_path / "narration.wav"), duration=60, words=words, beat_spans={"b1": [0.0, 60.0]})
+    script = Script(scenes=[Scene(id="s1", title="a", purpose="setup", beats=[Beat(id="b1", text="w")])])
+    shots = [shot(1, 0, 6, cand("A dog team crosses a snowfield"), intent="a dog team on sea ice"),
+             shot(2, 6, 10, cand("A map", source="motion"), kind="motion_graphic"),
+             shot(3, 10, 24, cand("Snow drifts against a cabin"), intent="a sled on sea ice"),
+             shot(4, 24, 36, cand("A ship nears the quay"), intent="a ship"),
+             shot(5, 36, 50, cand("Crowds cheering as the church bell is ringing"), intent="a celebration"),
+             shot(6, 50, 60, cand("A clerk closes the ledger"), intent="a clerk")]
+    profile = StyleProfile(id="p") if on is None else StyleProfile(id="p", sound={"picture_sounds": on})
+    work = tmp_path / f"work_{on}"
+    out = music.build_mix(nar, script, ShotList(project_id="t", duration=60, shots=shots),
+                          Brand(id="b", music_folder=str(tmp_path / "music")), profile, settings, work, NullLogger(),
+                          random.Random(1))
+    return (json.loads((work / "sound_plan.json").read_text(encoding="utf-8")),
+            (work / "sound_qa.md").read_text(encoding="utf-8"), out.read_bytes())
+
+
+def test_switched_off_nothing_changes_and_nothing_new_runs(tmp_path: Path, settings: Any, monkeypatch: Any) -> None:
+    def never(*a: Any, **k: Any) -> None:
+        raise AssertionError("the picture planner ran while switched off")
+    monkeypatch.setattr(mixer, "plan_pictures", never)
+    plan_, qa, mix = film(tmp_path, settings, None)
+    assert set(plan_) == SOUND_KEYS and "picture_sounds" not in plan_["levels_db_rel_narration"]
+    assert "matched to the picture" not in qa
+    said_off, qa_off, mix_off = film(tmp_path, settings, False)
+    said_off.pop("render_s"), plan_.pop("render_s")
+    assert (said_off, qa_off, mix_off) == (plan_, qa, mix)
+    assert [r["place"] for r in plan_["ambience"]] == ["snow_wind"]  # still read from the shot description
+
+
+def test_switched_on_the_plan_lists_every_sound_and_the_voice_wins(tmp_path: Path, settings: Any,
+                                                                   monkeypatch: Any) -> None:
+    quay = library.Sound(id="own/c", file=str(write_audio(tmp_path / "own.wav", noise(6, seed=9))), category="own",
+                         loudness_lufs=-20.0, depicts="a quay")
+    kept = pp.PictureSound("own", 12.0, 18.0, quay, ["shot_003"], "clean")
+    monkeypatch.setattr(own_sound, "plan_own", lambda *a: ([kept], []))
+    plan_, qa, _ = film(tmp_path, settings, True)
+    rows = plan_["picture_sounds"]
+    assert [(r["kind"], r["sound_id"].split("-")[0], r["t"], r["end"]) for r in rows if r["kind"] != "event"] == \
+        [("bed", "snow_wind", 0.0, 24.0), ("own", "own/c", 12.0, 18.0), ("bed", "crowd", 36.0, 50.0)]
+    bell = next(r for r in rows if r["kind"] == "event")
+    assert bell["shots"] == ["shot_005"] and bell["level_db"] <= -20.0
+    assert all(r["depicts"] and r["reason"] and r["cost_usd"] == 0.0 for r in rows)
+    ship = next(r for r in plan_["picture_sounds_skipped"] if r["sound_id"] == "new/picture_ship")
+    assert "not made" in ship["why"] and ship["prompt"] and ship["cost_usd"] > 0  # offline: planned, never bought
+    assert plan_["qa"]["faults"] == [], plan_["qa"]["faults"]  # the own sound took over from the bed without a step
+    crowd = next(b for b in plan_["qa"]["beds"] if b["place"].startswith("crowd"))
+    assert abs(crowd["rel_db"] - (-30.0)) < 2.5
+    assert "| 36.0 to 50.0 s | bed |" in qa and "Left out:" in qa
+
+
+def test_picture_sounds_rise_only_in_a_long_pause() -> None:
+    pts = sp.music_gain_points([(0.0, 28.0), (33.0, 59.0)], 60.0, 0.0, mixer.PICTURE_OPEN_DB)
+    level = dict(pts)
+    assert level[28.3] == 0.0 and level[32.8] == 0.0 and level[29.3] == mixer.PICTURE_OPEN_DB

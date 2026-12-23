@@ -116,6 +116,8 @@ def plan_own(vs: list[View], settings: Any, folder: Path, quiets: list[sp.QuietS
         if not why:
             try:
                 path = resolve_media(c.local_path, settings)
+                if not path.is_file():
+                    raise FileNotFoundError("the file is not there")
                 plan = footage_plan(c, path, float(s.end - s.start), settings.render.fps)
                 x = _read(path, plan.start, float(s.end - s.start))
                 why = "the clip is slowed or held, its sound would not fit" if plan.slow > 1.0001 or plan.hold > 0.05 \

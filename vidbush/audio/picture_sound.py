@@ -30,13 +30,13 @@ WEAK_SPOKEN = 0.8  # the same word when the narration says it over the shot too
 RECORD_CHARS = 300  # of a video's description: what follows is links and channel text
 
 # words that say how, where or when something is, never what it is: they match anything
-_PLAIN = set("""air alone background bright broad busy calm central clean cold continuous coming day daytime deep dense
-different distance distant dry early empty evening face facing faint far few first foreground front full gentle going good
-great half heard heavy high hour huge inside large last late left level light listener little local long loop loopable low
-main massed midday middle morning move movement near nearby new next night noon normal old open other outdoor outdoors
-outside passing past people person place present private quiet ready right round same seamless seen set show side sit
-slow small soft sound stand state steady still strong surround tall thin time two unhurried vast view visible warm way
-wide young""".split())
+_PLAIN = set("""air alone ambience ambient audible background bed beside beyond bright broad busy calm central clean
+cold coming continuous day daytime deep dense different distance distant dry early empty evening face facing faint far
+few first foreground front full gentle going good great half heard heavy high hour huge inside large last late left
+level light listener little local long loop loopable low main massed midday middle morning move movement near nearby
+new next night noon normal occasional old open other outdoor outdoors outside passing past people person place present
+private quiet ready right round same seamless seen set show side sit slow small soft somewhere sound stand state
+steady still strong surround tall thin throughout time two unhurried vast view visible warm way wide young""".split())
 
 
 def stem(word: str) -> str:
