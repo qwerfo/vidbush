@@ -8,7 +8,9 @@ import pytest
 
 from vidbush.config import REPO_ROOT
 from vidbush.models import Brand, Brief, Research, VideoFormat
-from vidbush.providers.base import ProviderError
+from vidbush.providers import llm
+from vidbush.providers.base import CallResult, CostTracker, ProviderError
+from vidbush.providers.seats import Seats as RealSeats
 from vidbush.script import prompts
 from vidbush.script.outline import heuristic_outline, make_outline
 from vidbush.script.writer import ScriptTooShort, write_script
@@ -100,6 +102,45 @@ def test_real_short_script_recovers_on_retry(research: Research) -> None:
 
     s = write_script(o, research, brief, Brand(id="b"), Seats({"script": answer}, real=True))
     assert s.word_count() >= 0.5 * sum(sec.target_words for sec in o.sections)
+
+
+@pytest.mark.parametrize("minutes, sections", [(8, "whole"), (30, "one short")])
+def test_a_script_refused_as_too_short_is_not_replayed_by_the_next_run(research, generic_seats, monkeypatch, minutes,
+                                                                       sections):
+    settings = generic_seats
+    settings.offline = False
+    settings.env.update({"LLM_PRIMARY_BASE_URL": "http://a", "LLM_PRIMARY_API_KEY": "k", "LLM_WRITER_MODEL": "m"})
+    brief = _brief(minutes)
+    o = heuristic_outline(brief, research)
+    if sections != "whole":  # one section carries the film: its short answer alone refuses the script
+        for s in o.sections[:-1]:
+            s.target_words = 200
+        o.sections[-1].target_words = 4000
+    asked: list[str] = []
+    words = {"last": 3}
+
+    def chat(spec, system, user, want_json=True, temperature=0.6, timeout=0):
+        asked.append(user)
+        if sections == "whole":
+            value = {"scenes": [{"beats": [{"text": _words(words["last"])}]} for _ in o.sections]}
+        else:
+            last = f">> {o.sections[-1].id} " in user
+            value = {"beats": [{"text": _words(words["last"] if last else 150)}]}
+        return CallResult(value=value, provider=spec, mock=False, cost_usd=0.01)
+    monkeypatch.setattr(llm, "chat", chat)
+
+    def run():
+        """One process: a new Seats has its own occurrence counters, the reply folder is the same."""
+        asked.clear()
+        return write_script(o, research, brief, Brand(id="b"), RealSeats(settings, CostTracker("p")))
+
+    with pytest.raises(ScriptTooShort):
+        run()
+    assert sum("too short" in u for u in asked) == 1  # one retry, no loop
+    words["last"] = 3000  # the model would do it now
+    script = run()
+    assert len(asked) == 1 and script.word_count() >= 0.5 * sum(s.target_words for s in o.sections)
+    assert run() == script and asked == []  # accepted sections and the accepted script replay at no cost
 
 
 def test_real_long_script_retries_only_short_sections(research: Research) -> None:

@@ -483,6 +483,13 @@ class Seats:
                          cache_req=(system, user, {"json": True, "temperature": temperature}), fresh=fresh)
         return res.value
 
+    def refuse_json(self, role: str, system: str, user: str, reply: Any, temperature: float = 0.6) -> None:
+        """Drop an llm_json reply the caller cannot use from the reply cache, so the next run asks live for it."""
+        for spec in self.providers_for(role, gated=False):
+            for model in (reply_cache_mod.canonical_model(spec.model), spec.model):
+                key = reply_cache_mod.request_key(role, model, system, user, {"json": True, "temperature": temperature})
+                self.reply_cache.forget(role, key, reply)
+
     def llm_text(self, role: str, task: str, system: str, user: str, stage: str,
                  timeout: Optional[float] = None, fresh: bool = False) -> Optional[str]:
         """Plain text from an LLM role (same timeout rule as llm_json)."""

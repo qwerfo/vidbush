@@ -392,6 +392,12 @@ to one shot changes only that shot's hash, so only that segment re-renders.
 `work/render_stats.json` records how many segments were rendered and how
 many came from cache on the last assembly.
 
+Old segments stay until `python -m vidbush cleanup [project ...] --delete`
+(`vidbush/jobs/cleanup.py`; without `--delete` it only lists them). It frees
+the segments and prepared stills (`segments/_stills`) of finished films that
+no shot list, kept snapshot, recorded edit (`segments` in `work/edits.jsonl`)
+or other project refers to.
+
 ### Reply cache
 
 Every LLM and vision reply (`Seats.llm_json`, `llm_text`, `vision_json`) is
@@ -411,6 +417,9 @@ prompts costs nothing and returns the same decisions.
   never loops on one cached answer. A failed occurrence leaves a gap, and a
   replay asks live for it. `fresh=True` (the judge retry after an unusable
   reply) asks live and overwrites that occurrence.
+- A reply its caller refuses for good is dropped (`Seats.refuse_json`), so the
+  next run asks live: the writer does this with the replies behind a script it
+  fails as too short. Replies behind an accepted script stay.
 - Only real, non-empty replies are stored, never mock output. A hit is free
   and skips the cost cap check.
 - Switch: on by default. Off with the global flag `--no-reply-cache` (before
