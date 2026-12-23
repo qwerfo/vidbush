@@ -384,7 +384,7 @@ class LineChart(ChartBase):
         reach = (self.hl / (n - 1)) if n > 1 else 0.0
         if p + 1e-6 < reach:
             return
-        o = ez.ease_out_back(ez.progress(p, reach - 0.001, min(1.0, reach + 0.12)), 1.6)
+        o = ez.ease_out_cubic(ez.progress(p, reach - 0.001, min(1.0, reach + 0.12)))
         acc = self.pal.rgb("accent")
         disc(frame, x, y, self.px(20) * o, acc, thickness=max(2, self.px(4)))
         f = font("Bold", self.px(28))

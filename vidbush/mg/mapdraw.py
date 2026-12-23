@@ -720,7 +720,7 @@ class MapComp(CompBase):
             polyline(self.glow.buf, pts / self.glow.f, (0, 0, 0), max(1, th // 2 + 1))
             self.glow.dirty = True
             polyline(frame, pts, col, th)
-            head = ez.ease_out_back(ez.progress(t, a.appear_at + 0.8, a.appear_at + 1.1), 2.0)
+            head = ez.ease_out_cubic(ez.progress(t, a.appear_at + 0.8, a.appear_at + 1.1))
             if head > 0.01:
                 fill_poly(frame, [arrow_head(full, self.px(30) * head)], col)
             spr = self.arrow_pills[k]
@@ -735,7 +735,7 @@ class MapComp(CompBase):
         acc = pal.rgb("accent")
         ring = (255, 255, 255) if pal.dark else pal.rgb("panel")
         for k, (m, uv) in enumerate(self.markers):
-            pop = ez.ease_out_back(ez.progress(t, m.appear_at, m.appear_at + 0.45), 2.2)
+            pop = ez.ease_out_cubic(ez.progress(t, m.appear_at, m.appear_at + 0.45))
             if pop <= 0.001:
                 continue
             x, y = self.proj.px(uv, z)[0]

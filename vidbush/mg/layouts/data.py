@@ -616,7 +616,7 @@ class Chart(DataComp):
             blit(frame, it["ls"], it["x"] - it["ls"].w / 2 + ox, self.bottom + self.fs(18, 12) + oy + self.fs(10, 6) * (1 - o), o)
             if t < e - (0.2 if k == 0 else 0.05):
                 continue
-            pop = ez.ease_out_back(ez.progress(t, e - (0.2 if k == 0 else 0.05), e + 0.3), 2.0)
+            pop = ez.ease_out_cubic(ez.progress(t, e - (0.2 if k == 0 else 0.05), e + 0.3))
             emph = k == self.emph
             if emph:
                 disc(frame, P[k][0], P[k][1], self.r * 2.1 * pop, self.c_accent, max(2, self.fs(3, 2)))
@@ -964,7 +964,7 @@ class Timeline(DataComp):
             if t < c.appear:
                 continue
             s = max(c.appear, c.word - 0.1)
-            pop = ez.ease_out_back(ez.progress(t, s, c.word + 0.25), 2.0)
+            pop = ez.ease_out_cubic(ez.progress(t, s, c.word + 0.25))
             o = _ease_in(t, max(c.appear, c.word - 0.05))
             nxt = self.new[j + 1]["cue"].appear if j + 1 < len(self.new) else NEVER
             hot = ez.progress(t, s, s + 0.2) * (1 - ez.progress(t, nxt, nxt + 0.3))
