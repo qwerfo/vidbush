@@ -1032,3 +1032,4 @@ One line each: the decision and why.
 - Blind round 1: the hybrid led on Alaska (80 of 184 seconds fitting, classic 49) and trailed on Dunkirk (79 of 185, classic 100), so the one allowed fix was used.
 - The fix: a picture borrowed from a neighbouring clause is judged again on its new clause. Borrowed pictures filled 49 seconds and 4 of them fitted, because their score came from other words; classic beats keep the old rule, since their shots share one subject.
 - Known and left alone: a route map is dropped when a plain place name is ambiguous in the gazetteer (Santa Monica fails, Santa Monica, California resolves).
+- Verdict: not the default. Round 2 fitting seconds: Alaska hybrid 83, classic 59; Dunkirk hybrid 75, classic 87. The rule asked for a clear lead on both films. No clip was rendered. Table and reasons: docs/HYBRID.md.
