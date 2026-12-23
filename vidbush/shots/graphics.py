@@ -28,14 +28,14 @@ from . import ideas as I
 from .rules import PLAIN
 
 LEAD_S = 0.3  # a graphic enters this long before its first word
-WHOLE_S = 3.2  # Adam: whole for at least 3 s, counted from the start of the last words it waits for
+WHOLE_S = 3.7  # Adam: whole for at least 3 s. The last part needs about 0.5 s from its words to be drawn
 AFTER_S = 2.5  # it leaves this long after its last words (the renderer's own hold)
 MOVE_S = 5.8  # a panel that changes size stays at least this long
 GAP_S = 5.0  # seconds of plain picture between two graphics
 SPAN_MAX_S = 6.5  # first to last word of one graphic: longer than this no shot holds it
 SAME_KIND = 0.3  # what a second graphic of the same kind in a row is worth less
 SAME_MAP_S = 180.0  # the same map may come back after this
-DATES_PER_LINE = 4  # a timeline that returns shows at most this many dates
+SMALL = 100  # a count below this says nothing on screen unless a label says what it is
 
 _EDGE = "\"'“”‘’()[]"
 _SCALES = {"hundred": 100, "thousand": 1_000, "million": 1_000_000, "billion": 1_000_000_000}
@@ -60,6 +60,10 @@ _HEDGES = {"about", "around", "nearly", "almost", "roughly", "some", "perhaps", 
            "close", "up", "at", "than", "more", "fewer", "less", "under", "over", "least", "to", "of", "nearby"}
 _DIMENSIONS = {"high", "tall", "long", "wide", "deep", "thick", "apart", "across", "away", "around"}
 _THINGS = {"road", "ice", "ridge", "wall", "hose", "trail", "route", "park", "ship", "highway", "track", "field"}
+_AFTER = {"off", "over", "out", "into", "to", "for", "at", "across", "inside", "from", "under", "apiece", "each", "aboard"}
+_GROUPS = {"divisions", "battalions", "companies", "regiments", "brigades", "squadrons", "fleets", "teams", "crews",
+           "families", "armies", "units", "groups", "corps"}  # many in one: never set against a count of single things
+_RATES = {"day", "week", "month", "year", "hour", "minute", "night"}
 _DETERMINERS = {"a", "an", "the", "its", "his", "her", "their", "one", "this", "that"}
 _LIST_OPENS = {"with", "from", "of", "between", "like", "into", "for", "grow", "sell", "make"}  # a list of things follows
 _BE_VERBS = I.CLAUSE_VERBS | I._VERBS
@@ -335,6 +339,33 @@ def share_of(words: Sequence[Word], k: int, b: int) -> tuple[str, int]:
     return "", k
 
 
+def count_of(words: Sequence[Word], k: int, b: int) -> tuple[str, int]:
+    """What a count says of its things, in the words right after it: 'men were back in England' gives 'Back in
+    England', 'aircraft over Dunkirk' gives 'Over Dunkirk', with its last word; ('', k) when nothing that short
+    ends there."""
+    if k + 1 > b or _stops(words[k].text):
+        return "", k
+    if bare(words[k + 1].text) in ("are", "were"):
+        return share_of(words, k, b)
+    if bare(words[k + 1].text) not in _AFTER:
+        return "", k
+    for j in range(k + 1, min(b, k + 5) + 1):
+        if j > k + 1 and bare(words[j].text) in _BE_VERBS:
+            break
+        if _stops(words[j].text):
+            return _label(" ".join(w.text.strip(_EDGE).rstrip(".,;:!?") for w in words[k + 1:j + 1])), j
+    return "", k
+
+
+def rate_of(words: Sequence[Word], k: int, b: int) -> str:
+    """'a day' when the words within reach after k say 'in a single day', 'every day' or 'a day'."""
+    low = [bare(w.text) for w in words[k + 1:min(b, k + 7) + 1]]
+    for j, w in enumerate(low):
+        if w in _RATES and j and (low[j - 1] in ("a", "an", "each", "every", "per") or low[j - 2:j] in (["a", "single"], ["one", "single"])):
+            return f"{'an' if w == 'hour' else 'a'} {w}"
+    return ""
+
+
 def _label(text: str) -> str:
     """A short label with a capital; '' for anything longer or anything that reads as a clause."""
     t = re.sub(r"^(?:the|a|an|its|his|her|their)\s+", "", text.strip(), flags=re.I)
@@ -389,11 +420,11 @@ class _Reader:
         return text(lo, hi)
 
     def graphic(self, kind: LayoutKind, parts: list[tuple[str, str, int, int]], worth: float, key: str,
-                title: str = "", line: str = "") -> Graphic:
+                title: str = "") -> Graphic:
         """parts: (role, text, first word, last word) in spoken order."""
         els = [LayoutElement(role=r, text=t, anchor=self.say(a, b)) for r, t, a, b in parts]
         at = [(self.words[a].start, self.words[b].end) for _r, _t, a, b in parts]
-        spec = LayoutSpec(kind=kind, elements=els, title=title, presentation="panel", id=line)
+        spec = LayoutSpec(kind=kind, elements=els, title=title, presentation="panel")
         return Graphic(spec=spec, first=min(x[0] for x in at), last=max(x[0] for x in at), last_end=max(x[1] for x in at),
                        worth=worth, key=key, beat_id=self.words[parts[0][2]].beat_id or "")
 
@@ -411,13 +442,23 @@ def number_graphics(rd: _Reader) -> list[Graphic]:
                 label, end = share_of(rd.words, q.hi, b)
             else:
                 label = phrase_after(rd.words, q.hi, b) or phrase_before(rd.words, a, q.lo)
+                if not label:
+                    label, end = count_of(rd.words, q.hi, b)
             if not label and q.unit != "percent":
                 before = [n for n in ns if n[1] < q.lo]
                 if before and (len({n[2] for n in before}) == 1 or q.lo - before[-1][1] <= 4) and len(before[-1][2].split()) <= 3:
                     label = before[-1][2]
+            if label == "Aboard" and (ship := [n for n in ns if n[1] < q.lo]) and rd.spelled(ship[-1][2]):
+                label = f"Aboard {'the ' if bare(rd.words[ship[-1][0] - 1].text) == 'the' else ''}{ship[-1][2]}"
             label = rd.spelled(label)
+            if not label and q.value < SMALL and not q.tail:
+                continue
             size = min(1.0, 0.15 * math.log10(max(1.0, q.value)))
             text = q.text()
+            if q.unit == "percent" and label and (whole := phrase_after(rd.words, q.hi, b)):
+                text += " of " + re.sub(r"^.*['’]s\s+", "", whole).lower()  # '82% of communities'
+            elif rate := rate_of(rd.words, q.hi, b):
+                text += f" {rate}"
             if label:
                 parts, title = [("row", label, q.lo, end)], text
             else:
@@ -435,6 +476,8 @@ def pair_graphics(rd: _Reader) -> list[Graphic]:
         got = [q for k, q in enumerate(got) if q.unit.lower() not in {p.unit.lower() for p in got[:k]}][:4]
         if len(got) < 2 or max(q.value for q in got) < 10 or got[1].value < 2:
             continue
+        if len({q.unit.lower().split()[-1] in _GROUPS for q in got}) > 1:
+            continue  # forty thousand soldiers against seven divisions reads the wrong way round
         rows = [("row", f"{_label(q.unit) or q.unit} | {q.number}", q.lo, q.hi) for q in got]
         out.append(rd.graphic(LayoutKind.table, rows, 2.0 + 0.2 * len(got), "p:" + "/".join(r[1].lower() for r in rows)))
     return out
@@ -450,6 +493,10 @@ def _subject(rd: _Reader, s: int, q: Quantity) -> tuple[str, int]:
     if bare(rd.words[a].text) in {"it", "they", "he", "she"} and s and rd.names[s - 1]:
         return rd.names[s - 1][0][2], q.lo
     thing = phrase_before(rd.words, a, q.lo)
+    own = {n[2] for n in rd.names[s] + (rd.names[s - 1] if s else [])}
+    at = next((k for k in range(q.lo - 1, a, -1) if thing and bare(rd.words[k].text) == thing.split()[0].lower()), a)
+    if len(own) == 1 and bare(rd.words[at - 1].text) in ("its", "their"):
+        thing = f"{own.copy().pop()}'s {thing[:1].lower()}{thing[1:]}"
     return thing, q.lo
 
 
@@ -491,6 +538,7 @@ def comparison_graphics(rd: _Reader) -> list[Graphic]:
         x, y = rd.spelled(x), rd.spelled(y)
         if not x or not y or x.lower() == y.lower():
             continue
+        x, y = (f"Around {z}" if v.tail == "around" else z for z, v in ((x, p), (y, q)))
         full = [("bar", f"{lab}: {v.value:,.10g}{'+' if v.more == '+' else ''}", v.lo, v.hi) for lab, v in ((x, p), (y, q))]
         of = phrase_after(rd.words, p.hi, rd.sent[s1][1]) or phrase_after(rd.words, q.hi, rd.sent[s2][1])
         title = f"{_label(unit) or unit} of {of[:1].lower()}{of[1:]}" if of and len(of.split()) == 1 else _label(unit) or unit
@@ -544,19 +592,16 @@ def dates(rd: _Reader) -> list[tuple[int, int, int, str]]:
 
 
 def date_graphics(rd: _Reader) -> list[Graphic]:
-    """Each date a place carries, on that place's timeline. A date alone is a text over the picture (the seat's
-    own overlay), and a film with one date has no timeline to build."""
+    """Each date said with its place: when and where, in one small card. A date alone is a text over the picture
+    (the seat's own overlay). No timeline: it can say what happened only in words the script does not give."""
     from ..mg import geo
     got = dates(rd)
-    if len({d[3] for d in got}) < 2:
-        return []
     out = []
     for s, lo, hi, text in got:
         place = next((n[2] for n in rd.names[s] if n[2].lower() in rd.places
                       or (hit := geo.lookup(n[2])) is not None and hit.kind != "country"), "")
         if place:
-            out.append(rd.graphic(LayoutKind.timeline, [("event", f"{text}: {place}", lo, hi)], 1.7, f"d:{text}".lower(),
-                                  line=place.lower() if re.search(r"\d{4}", text) else ""))
+            out.append(rd.graphic(LayoutKind.table, [("row", place, lo, hi)], 1.5, f"d:{text}".lower(), title=text))
     return out
 
 
@@ -658,6 +703,35 @@ def _fits(q: Quantity, ends: list[dict], routes: list[dict]) -> bool:
     return claim is not None and straight * 0.95 <= claim[0] <= straight * 2.5
 
 
+def _left_out(rd: _Reader, s: int, marks: list[dict], geo: Any) -> bool:
+    """The sentence names a place the map does not show, and that does not hold them all: 'Yellowstone, Yosemite
+    and Switzerland' on a map of two parks tells half of it."""
+    shown = {m["label"].lower() for m in marks}
+    for _a, _b, name in rd.names[s]:
+        if name.lower() in shown or (geo.lookup(name) is None and geo.region_name(name) is None):
+            continue
+        box = geo.country_bbox(name) or geo.region_bbox(name)
+        if box is None or not all(box[0] <= m["lat"] <= box[2] and box[1] <= m["lon"] <= box[3] for m in marks):
+            return True
+    return False
+
+
+def _over_land(points: list, geo: Any) -> bool:
+    """More than a fifth of the line, its ends left out, lies on land."""
+    import cv2
+    import numpy as np
+    inner = points[len(points) // 10:len(points) - len(points) // 10]
+    if len(inner) < 3:
+        return False
+    on = [False] * len(inner)
+    for f in geo._country_features():
+        g = f["geometry"]
+        for poly in g["coordinates"] if g["type"] == "MultiPolygon" else [g["coordinates"]]:
+            ring = np.array([q[:2] for q in poly[0]], np.float32).reshape(-1, 1, 2)
+            on = [a or cv2.pointPolygonTest(ring, (float(p[1]), float(p[0])), False) > 0 for a, p in zip(on, inner)]
+    return sum(on) > 0.2 * len(on)
+
+
 def _map(rd: _Reader, idea: VisualIdea, spec: MotionSpec, marks: list[dict], span: tuple[float, float],
          geo: Any) -> Optional[Graphic]:
     inside = [k for k, w in enumerate(rd.words) if span[0] - 1e-6 <= w.start <= span[1] + 1e-6]
@@ -681,7 +755,11 @@ def _map(rd: _Reader, idea: VisualIdea, spec: MotionSpec, marks: list[dict], spa
     text = " ".join(w.text for w in rd.words[rd.sent[s][0]:rd.sent[s][1] + 1])
     miles = [q for q in rd.quant[s] if q.unit.lower() in ("miles", "kilometers", "kilometres")]
     routes = [r for r in spec.payload.get("routes") or [] if r.get("from_place") and r.get("to_place")]
+    if len(marks) > 1 and not routes and _left_out(rd, s, marks, geo):
+        return None
     joined = len(marks) == 2 and (routes or (miles and at is not None and miles[0].lo <= at <= miles[0].hi))
+    if routes and routes[0].get("via") == "sea" and _over_land([p[:2] for p in routes[0].get("points") or []], geo):
+        joined = False  # an arc across a continent is no voyage: the two places stand without a line
     if joined:
         ends = [marks[0], marks[1]]
         if routes and routes[0].get("points"):  # the route's own direction, the places as the map labels them
@@ -725,7 +803,6 @@ def plan_graphics(script: Script, narration: Narration, spans: dict[str, tuple[f
             continue
         fit.append(g)
     kept = choose(fit)
-    _timelines(kept)
     _present(kept)
     return kept
 
@@ -764,15 +841,6 @@ def _repeats(a: Graphic, b: Graphic) -> bool:
     return a.key == b.key
 
 
-def _timelines(kept: list[Graphic]) -> None:
-    """A place's dates share one timeline: the second one shows the first beside it ('1925 Nome, 2011 Nome')."""
-    seen: dict[str, int] = {}
-    for g in kept:
-        if g.spec.kind == LayoutKind.timeline and g.spec.id:
-            n = seen[g.spec.id] = seen.get(g.spec.id, 0) + 1
-            g.spec.id = f"dates_{g.spec.id}_{(n - 1) // DATES_PER_LINE + 1}"
-
-
 def _present(kept: list[Graphic]) -> None:
     """A plain panel is the rule. A map with a route or a comparison may open large and settle into a corner; a
     graphic whose second part comes later may start in a corner and grow for it. Never two moving ones in a
@@ -803,9 +871,12 @@ def holds(kept: Sequence[Graphic]) -> list[tuple[float, float]]:
     return [(g.on, min(g.until, max(g.last + WHOLE_S, g.on + MOVE_S if g.move else 0.0))) for g in kept]
 
 
-def attach(shots: list[Shot], kept: Sequence[Graphic], locked: frozenset[str] = frozenset()) -> list[str]:
+def attach(shots: list[Shot], kept: Sequence[Graphic], locked: frozenset[str] = frozenset(),
+           words: Sequence[Word] = ()) -> list[str]:
     """Each graphic on the shot that shows all of it; text overlays on that shot, and any overlay close to it,
-    give way. Returns what found no shot, with the reason."""
+    give way. One that opens large stays small when the words then name what the picture shows: it would hide
+    the cliffs of Dover while they are spoken of. Returns what found no shot, with the reason."""
+    from .placing import content_stems
     lost = []
     for g in kept:
         s = next((s for s in shots if s.start - 0.05 <= g.first and s.end >= min(g.off, g.last + WHOLE_S) - 0.25), None)
@@ -813,6 +884,9 @@ def attach(shots: list[Shot], kept: Sequence[Graphic], locked: frozenset[str] = 
             lost.append(f"{g.key} at {g.first:.1f} s: " + ("a cut falls inside it" if s is None else "its shot is taken"))
             continue
         s.layout = g.spec
+        heard = content_stems(" ".join(w.text for w in words if s.start <= w.start < g.last_end))
+        if g.spec.presentation == "full_then_dock" and heard & content_stems(" ".join([s.intent, *s.must_show])):
+            g.spec.presentation = "panel"
         s.layout_at = round(max(0.0, g.on - s.start), 3)
         for t in shots:
             at = t.start + t.overlay.start_at if t.overlay is not None else None

@@ -92,7 +92,7 @@ def build_shotlist(project: Project, script: Script, narration: Narration, resea
     guarded = screen_guard(shots, ctx.ideas, ctx.rebind, ctx.footage_for, frozenset(ctx.locked))
     if guarded:
         log.info("screen guard: repeated, crowded or unshown graphics and labels removed", shots=guarded)
-    lost = attach(shots, graphics, frozenset(ctx.locked))
+    lost = attach(shots, graphics, frozenset(ctx.locked), narration.words)
     log.info("designed graphics placed", planned=len(graphics), shown=len(graphics) - len(lost), not_shown=lost)
     misses = picture_anchor_misses(shots, ctx.ideas, narration.words, spans)
     log.info("pictures placed on their words", picture_shots=sum(s.type != ShotType.motion_graphic for s in shots),

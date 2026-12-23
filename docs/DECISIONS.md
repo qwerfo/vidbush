@@ -1105,3 +1105,10 @@ One line each: the decision and why.
 - A place the offline gazetteer does not know gets no map. A wrong dot is worse than none.
 - A date with no place stays a plain text over the picture. As a timeline panel it was one dot on a line, and with no room beside the faces the renderer showed it as an almost empty full frame.
 - A share keeps its label until the words that explain it are said ("82%, Not served by roads").
+- After the blind check of 16 rendered graphics (a reader who had not seen the code):
+  - a graphic opens large only when its words do not name what the picture shows; else it stays a panel;
+  - a number says what it counts ("338,000 men, Back in England", "82% of communities", "200 pounds a day"), and an unlabelled count under 100 is not shown;
+  - single things are not set against groups of them (40,000 soldiers against 7 divisions);
+  - a map that would leave out a place its sentence lists is not planned, and a sea route whose arc crosses land shows its two places without a line;
+  - a date with its place is one small card, not a timeline: two dates on a line said "Nome" twice and not what happened;
+  - "whole for 3 s" now counts from when the last part is drawn, 0.5 s after its words.

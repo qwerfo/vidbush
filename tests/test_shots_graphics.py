@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from vidbush.mg.layouts.jobs import make_job
 from vidbush.mg.layouts.stage import incomplete
-from vidbush.models import MotionKind, MotionSpec, VisualIdea, Word
+from vidbush.models import MotionKind, MotionSpec, Shot, ShotType, VisualIdea, Word
 from vidbush.shots import graphics as G
 from vidbush.shots import ideas as I
 from vidbush.shots.report import designed, graphic_time, measure, pace
@@ -71,7 +71,7 @@ def test_every_kind_of_graphic_comes_from_the_words() -> None:
     assert [[e.text for e in g.spec.elements] for g in G.pair_graphics(rd)] == [["Bakers | 40", "Sailors | 350"]]
     assert [[e.text for e in g.spec.elements] for g in G.comparison_graphics(rd)] == [["Norway: 200,000", "Denmark: 900,000"]]
     assert [[e.text for e in g.spec.elements] for g in G.list_graphics(rd)] == [["Rye loaves", "Barley cakes", "Oat biscuits"]]
-    assert [g.spec.elements[0].text for g in G.date_graphics(rd)] == ["March 1912: Bergen", "June 1914: Bergen"]
+    assert [(g.spec.title, g.spec.elements[0].text) for g in G.date_graphics(rd)] == [("March 1912", "Bergen"), ("June 1914", "Bergen")]
     (route,) = G.map_graphics(rd, [map_idea("b003")], spans)
     assert {e.role: e.text for e in route.spec.elements if e.role != "place"} == {
         "route": "Bergen to Hull by trail", "distance": "Over 600 miles"}
@@ -164,4 +164,48 @@ def test_the_label_of_a_share_stays_until_its_words_are_said() -> None:
 
 def test_a_date_with_no_place_is_no_panel() -> None:
     rd = reader("It began in May of nineteen forty. By June of nineteen forty it was over in Dover.")
-    assert [g.spec.elements[0].text for g in G.date_graphics(rd)] == ["June 1940: Dover"]
+    assert [(g.spec.title, g.spec.elements[0].text) for g in G.date_graphics(rd)] == [("June 1940", "Dover")]
+
+
+def label(text: str) -> tuple[str, str]:
+    g = G.number_graphics(reader(text))[0]
+    return g.spec.title, g.spec.elements[0].text
+
+
+def test_a_number_says_what_it_counts_or_stays_off() -> None:
+    assert label("Three hundred men were back in Hull.") == ("300 men", "Back in Hull")
+    assert label("They lost about a hundred forty boats off the coast.") == ("140 boats", "Off the coast")
+    assert label("A good picker brings in two hundred pounds of cherries in a single day.") == ("200 pounds a day", "Cherries")
+    assert label("About forty percent of the state's villages aren't served by roads.") == ("40% of villages", "Not served by roads")
+    assert not G.number_graphics(reader("The whole island would hold about twenty-nine people."))
+
+
+def test_single_things_are_not_set_against_groups_of_them() -> None:
+    assert not G.pair_graphics(reader("Some forty thousand soldiers held off seven divisions."))
+    assert G.pair_graphics(reader("Twenty mushers and a hundred fifty dogs carried it."))
+
+
+def shot(intent: str, end: float) -> Shot:
+    return Shot(id="s1", beat_id="b001", start=0.0, end=end, duration=end, type=ShotType.footage, intent=intent)
+
+
+def test_a_graphic_that_opens_large_never_hides_what_the_words_name() -> None:
+    ws = words("Across the water, under the white cliffs of Dover, was a warren of tunnels dug for the men.")
+    for intent, want in (("White cliffs of Dover above the sea", "panel"), ("Ships at anchor", "full_then_dock")):
+        g = reader("Norway ate two hundred loaves. Denmark ate nine hundred loaves.")
+        g = G.comparison_graphics(g)[0]
+        g.spec.presentation = "full_then_dock"
+        s = shot(intent, 12.0)
+        assert not G.attach([s], [g], words=ws) and s.layout.presentation == want
+
+
+def test_a_map_never_shows_half_of_a_list_or_a_voyage_over_land() -> None:
+    from vidbush.mg import geo
+    parks = [{"label": "Yellowstone", "lat": 44.6, "lon": -110.5}, {"label": "Yosemite", "lat": 37.8, "lon": -119.5}]
+    assert G._left_out(reader("That is Yellowstone, Yosemite and Switzerland combined."), 0, parks, geo)
+    assert not G._left_out(reader("That is Yellowstone and Yosemite combined."), 0, parks, geo)
+
+    def line(a, b):  # noqa: ANN001, ANN202
+        return [[a[0] + (b[0] - a[0]) * k / 20, a[1] + (b[1] - a[1]) * k / 20] for k in range(21)]
+    assert G._over_land(line((12.8, 45.0), (52.4, 4.9)), geo)  # Aden to Amsterdam
+    assert not G._over_land(line((51.1, 1.4), (51.05, 2.3)), geo)  # Dover to Dunkirk
