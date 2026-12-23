@@ -60,6 +60,7 @@ roles:
     - {provider: closerouter, model: "x-ai/grok-4.7"}
     - {provider: openlux, model_match: {family: grok, version: "4.7", prefix: ""},
        options: {price_per_mtok: {prompt: 0.14706, completion: 0.44118, cache_read: 0.036765}}}
+    - {provider: anthropic_direct, model: "claude-sonnet-5-5"}  # night 24 December: no Grok seat has balance
   # Judge, vision, cheap_classifier and describer run on Gemini 3.8 Flash (Adam: the judge of run 3, the render he
   # liked). Another model stands in only after it scores 20 stored alaska_run3 pictures within 10 points (median)
   # of Gemini's stored scores (live_probe calibrate); the gate refuses it until then. openlux lists no Gemini 3.8

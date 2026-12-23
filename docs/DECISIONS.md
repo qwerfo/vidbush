@@ -1077,3 +1077,14 @@ One line each: the decision and why.
 - Judge pass mark: in the blind marks of the hybrid films, real pictures scored 70 to 79 fitted in 3 to 7 percent of rows, 90 and above in 70 to 78 percent. On classic films the score separates less (20 percent against 33 to 44, few rows). So the number ranks, but 70 is no proof of a fit.
 - Prompt set `fit` (judge only, off): the judge names the fit (exact, situation, loose, noun_only, none) and code caps a real picture's score by it, so a loose picture cannot pass. Not the default until scripts/judge_blind_replay.py --live (about 0.45 USD) shows it separates the marked pictures better.
 - Left open on purpose: old segments are never deleted (undo would have to render again); a writer reply that parses but is too short is still replayed from the cache (brief mode only).
+
+## Night 24 December (main, branch night24/main)
+
+- Trunk: prod/main fast-forwarded from d8faad1 to 2c3f69e (review/opus56), tag trunk-2; ready-p1 and ready-p2 are both in it.
+- The film renders on C: with an empty reply cache: output, data, source, reply and describe caches and the sound library are under C:/projects/vidbush_film, set in .env.local and data_folder.
+- The sound library (57 files) and both scripts were copied from E: and match their source hashes.
+- Probe gate: Wellflow Gemini 3.8 Flash, direct Anthropic Sonnet 5.5 and Opus 5.5 pass; CloseRouter and OpenLux have no balance.
+- The editor role gets direct Sonnet as its last entry for this film, because no Grok seat has balance; Grok still comes first.
+- C: had 12 GB free at the start and 8.4 GB ten minutes later: memory commit reached its limit, so Windows holds an 85 GB pagefile on C:. Tonight's own test output is about 12 MB, so nothing allowed could be deleted to recover it.
+- Downloads wait until C: has 15 GB free; the film runs intake, script, narration and shot plan first (VIDBUSH_FAIL_AT=sourcing), then resumes at sourcing.
+- Drive D: (internal, 182 GB free) is not used, because the instruction for tonight names C: only.
