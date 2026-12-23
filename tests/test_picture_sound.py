@@ -1,11 +1,18 @@
 """Sound matched to the picture: the matcher, the beds, the event effects, the guards and the planned mix."""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
-from vidbush.audio import picture_plan as pp, picture_sound as ps, sound_plan as sp
+import numpy as np
+import pytest
+
+from vidbush.audio import own_sound, picture_plan as pp, picture_sound as ps, sound_plan as sp
 from vidbush.audio.library import Sound
+from vidbush.audio.loudness import SR, read_audio, write_audio
+from vidbush.config import REPO_ROOT
 from vidbush.models import Candidate, Narration, Shot, ShotList, Word
+from vidbush.util import run
 
 
 def snd(sid: str, key: str, name: str, depicts: str, suits: str = "", category: str = "bed", **kw: Any) -> Sound:
@@ -180,3 +187,62 @@ def test_no_event_effect_at_a_loss_in_a_quiet_beside_a_graphic_or_before_its_tim
     assert "graphic" in events(ring, taken=[1.0])[1][0]["why"]
     jet = events([shot(1, 0, 10, cand("A jet passing over the field", date="1925"))])[1]
     assert jet and "not heard in 1925" in jet[0]["why"]
+
+
+# ---------------------------------------------------------------- the clip's own sound
+
+
+def noise(seconds: float, sr: int = SR, seed: int = 0) -> np.ndarray:
+    """Wind: dark noise that swells slowly, stereo."""
+    rng = np.random.default_rng(seed)
+    n = int(seconds * sr)
+    spec = np.fft.rfft(rng.standard_normal((n, 2)), axis=0)
+    f = np.fft.rfftfreq(n, 1 / sr)[:, None]
+    y = np.fft.irfft(spec * (f > 40) / np.sqrt(np.maximum(f, 40.0)), n, axis=0)
+    swell = 10 ** (2.5 * np.sin(2 * np.pi * np.arange(n) / sr / 5.0) / 20)
+    return (y / np.abs(y).max() * 0.3 * swell[:, None]).astype(np.float32)
+
+
+def test_only_a_clean_own_sound_is_kept(monkeypatch: Any) -> None:
+    monkeypatch.setattr(own_sound, "speech_probability", lambda x: 0.05)
+    wind = noise(8)
+    assert own_sound.why_not_clean(wind) == ""
+    music = read_audio(REPO_ROOT / "fixtures" / "music" / "harbor_light.ogg", SR, 2)[10 * SR: 18 * SR]
+    assert "tones" in own_sound.why_not_clean(music)
+    assert "tones" in own_sound.why_not_clean(wind + music * float(wind.std() / music.std()))
+    voice = read_audio(REPO_ROOT / "fixtures" / "demo_voiceover.mp3", SR, 2)[5 * SR: 13 * SR]
+    assert "not steady" in own_sound.why_not_clean(voice)
+    hiss = np.random.default_rng(1).standard_normal((8 * SR, 2)).astype(np.float32) * 0.01
+    assert "hiss" in own_sound.why_not_clean(hiss)
+    assert "nothing recorded" in own_sound.why_not_clean(wind * 0.001)
+    monkeypatch.setattr(own_sound, "speech_probability", lambda x: 0.6)
+    assert "speech" in own_sound.why_not_clean(wind)
+
+
+def test_speech_under_the_wind_is_heard_by_the_detector() -> None:
+    pytest.importorskip("faster_whisper")
+    wind = noise(8)
+    voice = read_audio(REPO_ROOT / "fixtures" / "demo_voiceover.mp3", SR, 2)[5 * SR: 13 * SR]
+    level = float(wind.std() / voice.std())
+    assert own_sound.why_not_clean(wind) == ""
+    assert own_sound.why_not_clean(wind + voice * level) and own_sound.why_not_clean(wind + voice * level * 0.5)
+
+
+def test_own_sound_is_taken_only_from_sound_era_archive_clips(tmp_path: Path, settings: Any, monkeypatch: Any) -> None:
+    monkeypatch.setattr(own_sound, "speech_probability", lambda x: 0.05)
+    wav = write_audio(tmp_path / "wind.wav", noise(8))
+    clip, mute = tmp_path / "clip.mp4", tmp_path / "mute.mp4"
+    base = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x36:rate=30:duration=8"]
+    run([*base, "-i", str(wav), "-c:v", "libx264", "-c:a", "aac", "-shortest", str(clip)])
+    run([*base, "-c:v", "libx264", str(mute)])
+
+    def own(path: Path = clip, words: list[Word] = [], **kw: Any) -> tuple[list[Any], list[Any]]:
+        sl = ShotList(project_id="t", duration=6, shots=[shot(1, 0, 6, cand("Men on a quay", local_path=str(path), **kw))])
+        vs = pp.scene_views(sl, Narration(audio_path="x", duration=6, words=words))
+        return own_sound.plan_own(vs, settings, tmp_path / "stems", [])
+    kept, dropped = own(date="1948")
+    assert [k.kind for k in kept] == ["own"] and Path(kept[0].sound.file).exists() and not dropped
+    assert "no sound" in own(mute)[1][0]["why"]
+    assert "silent film" in own(date="1918")[1][0]["why"]
+    assert "loss" in own(words=said("the wounded waited there", 0, 5))[1][0]["why"]
+    assert own(source="pexels") == ([], [])
