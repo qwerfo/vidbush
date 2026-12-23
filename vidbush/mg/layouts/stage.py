@@ -27,17 +27,17 @@ import numpy as np
 from ...models import (GENERATED_SOURCES, PANEL_LAYOUT_KINDS, Candidate, LayoutKind, Narration, Shot, ShotList,
                        ShotType, SourceKind, StyleProfile)
 from ...util import stable_hash
-from ..house import house_style
+from ..house import SETTLE_S, house_style
 from ..places import film_of
 from ..spelling import shown_of, written, written_layout
 from . import comp_class, render_full, render_panel
 from .base import FrameProfile, LayoutJob
 from .jobs import make_job
-from .panel import DOCK_S, NEVER, PanelPlan, change_time, large_rect
+from .panel import DOCK_S, NEVER, OUT_S, PanelPlan, change_time, large_rect
 from .timing import anchor_span
 
 LAYOUT_RENDER_VERSION = "layouts-12"  # bump when drawing code changes pixels
-PANEL_HOLD_S = 2.5  # a panel stays this long after its last element is spoken, then leaves
+PANEL_HOLD_S = 3.6  # a panel stays this long after its last element is spoken (COMPLETE_MIN_S and its fade), then leaves
 PANEL_MIN_S = 3.0  # a panel is on screen at least this long from its first word, else it is not shown
 FULL_MIN_S, FULL_MAX_S = 3.0, 7.0  # a full layout lasts at least FULL_MIN_S from its first word to the cut
 FULL_LATE_S = 0.75  # first words later than this after the cut: the layout enters on them, over the picture
@@ -270,15 +270,25 @@ def _pool(shotlist: ShotList) -> dict[str, Candidate]:
 COMPLETE_MIN_S = 3.0  # ruling E: every layout is on screen whole for at least this long before its cut
 
 
-def complete_early(job: LayoutJob) -> None:
-    """No element enters later than leaves the whole layout COMPLETE_MIN_S on screen: a chart's second bar
-    arrived 2 s before the cut and the viewer saw the comparison for an instant (night 4). Elements keep their
-    words when there is time; only late ones come forward."""
-    from ..house import SETTLE_S
-    latest = max(0.0, job.duration - COMPLETE_MIN_S - SETTLE_S)
-    for c in job.cues:
-        if c.appear > latest:
+LATE_GAP_S = 0.2  # elements brought forward together still enter one after the other
+
+
+def complete_early(job: LayoutJob, tail: float = 0.0) -> None:
+    """No element enters later than leaves the whole layout COMPLETE_MIN_S on screen (before its last `tail`
+    seconds, a panel's fade): a chart's second bar arrived 2 s before the cut and the viewer saw the comparison
+    for an instant (night 4). Elements keep their words when there is time; only late ones come forward, still
+    in the order they are spoken, and their word times with them (what counts up or lights on the word)."""
+    latest = max(0.0, job.duration - tail - COMPLETE_MIN_S - SETTLE_S)
+    later = None  # (appear before, appear now) of the element spoken after this one
+    for c in sorted((c for c in job.cues if c.appear < NEVER), key=lambda c: c.appear, reverse=True):
+        was = c.appear
+        if later is not None:
+            latest = max(0.0, min(latest, later[1] - min(LATE_GAP_S, later[0] - was)))
+        if was > latest:
             c.appear = latest
+            if job.spec.kind != LayoutKind.document_focus:  # its highlight follows the words themselves
+                c.word, c.word_end = c.word - (was - latest), c.word_end - (was - latest)
+        later = (was, c.appear)
 
 
 def _key(job: LayoutJob, plan: Optional[PanelPlan]) -> str:
@@ -372,7 +382,7 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
                 shot.type = ShotType.motion_graphic
             else:
                 previous = plan.position
-                shot.layout_notes.append(f"panel {pres} at {why}")
+                shot.layout_notes.append(f"panel {plan.presentation} at {why}")
         if pres == "full":
             if shot.duration - first < FULL_MIN_S:
                 _drop(shot, spec, f"{shot.duration - first:.1f} s from its first words to the cut, under "
@@ -398,7 +408,7 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
             top = DOC_MAX_S if spec.kind == LayoutKind.document_focus else FULL_MAX_S
             if shot.duration > top:
                 shot.layout_notes.append(f"full layout held {shot.duration:.1f} s, over {top:g} s")
-        complete_early(job)
+        complete_early(job, OUT_S if plan else 0.0)
         key = _key(job, plan)
         out = out_dir / f"layout_{key}.{'mov' if plan or overlay else 'mp4'}"
         if not out.exists():
@@ -483,10 +493,16 @@ def _plan_panel(shot: Shot, job: LayoutJob, pres: str, previous: str, ctx: Any) 
     _shift(job, start)
     job.duration = max(0.5, end - start)
     job.extra["_start"] = start
+    if pres == "panel_then_expand" and any(c.stage == 2 for c in job.cues) and \
+            job.duration < 1.5 + DOCK_S + SETTLE_S + COMPLETE_MIN_S:  # it would grow and be gone before it is read
+        pres = "panel"
+        job.spec = job.spec.model_copy(update={"presentation": pres})
+        job.notes.append(f"{job.duration:.1f} s is too short to grow and be read: every element in the panel")
     W, H = job.width, job.height
     # a document's panel size comes from its page (OCR line heights), so the sizing sees the pictures too
     share = panel_share(job.spec, dict(job.extra, pictures={i: r.path for i, r in job.pictures.items()}))
     size = (share[0] * W, share[1] * H)
+    complete_early(job, OUT_S)
     change = change_time(job, pres)
     if pres == "full_then_dock":  # the panel rests only after the dock; read the picture over that time
         lo = min(job.duration, change + DOCK_S)

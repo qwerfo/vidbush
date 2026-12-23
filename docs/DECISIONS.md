@@ -1085,3 +1085,7 @@ One line each: the decision and why.
 - A bare place name with namesakes is settled in this order: the map's other places, the states, countries and places the narration names, then size (five times larger). A famous city beats a namesake unless the film is set around the namesake. Anything else drops the map with the reason ("could be in California, Texas"), never a guess.
 - Every drawn text uses the written spelling of a {spoken|shown} pair, on designed layouts and on the older map and chart cards; anchors keep the spoken one because they are matched to the narration.
 - Long labels: shrink to the floor, then wrap (three lines at most), then end after a whole word with a spaced ellipsis, never on "and" or "of". A word wider than its column is hyphenated; one that may not wrap is abbreviated with a full stop. A person's name is never cut to two lines.
+- A plain panel shows every element, stage 2 included; it used to leave them out without a word. A panel too short to grow and still be read for 3 s stays a plain panel with everything in it.
+- A panel stays 3.6 s after its last word (was 2.5), so the whole graphic is complete for at least 3 s before it fades. Elements that come too late enter earlier, 0.2 s apart, in spoken order.
+- While a panel changes size the content swaps in one frame, never a cross-fade: the fade showed every word twice.
+- A panel that expands fills the whole frame when there are no letterbox bars; its content stays above the caption band.

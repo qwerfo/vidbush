@@ -558,8 +558,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     if a.bench:
         a.height, a.jobs, a.lengths, a.grounds = 1080, 1, "typical", "dark"
     todo = cases(split(a.only), split(a.pres), split(a.lengths), split(a.grounds))
-    pics = make_pictures(out / "pictures")
-    keep_ocr(out / "pictures")
+    pics = make_pictures(out.parent / "pictures")  # shared by neighbouring reels: drawing and reading them takes minutes
+    keep_ocr(out.parent / "pictures")
     if a.shard or a.jobs <= 1:
         k, n = (int(v) for v in a.shard.split("/")) if a.shard else (0, 1)
         recs = [run_case(*c, pics, out, a.height * 16 // 9, a.height, 12 if a.bench else 0) for c in todo[k::n]]

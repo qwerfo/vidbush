@@ -9,7 +9,7 @@ from vidbush.mg.layouts import placement as P
 from vidbush.mg.layouts.base import FrameProfile, LayoutJob
 from vidbush.mg.layouts.panel import NEVER, change_time
 from vidbush.mg.layouts.timing import Cue, anchor_span, cue_times, tokens
-from vidbush.models import LayoutElement, LayoutSpec
+from vidbush.models import LayoutElement, LayoutKind, LayoutSpec
 
 WORDS = [{"text": t, "start": i * 0.5, "end": i * 0.5 + 0.4} for i, t in enumerate(
     "If Manhattan were as empty as Alaska, the island would hold about twenty-nine people. Alaska again".split())]
@@ -162,6 +162,29 @@ def test_a_late_element_comes_forward_so_the_layout_is_whole_for_three_seconds()
     from vidbush.mg.house import SETTLE_S
     from vidbush.mg.layouts.stage import COMPLETE_MIN_S, complete_early
     from vidbush.mg.layouts.timing import Cue
-    job = SimpleNamespace(duration=6.0, cues=[Cue(0, 0.2, 0.2, 0.6, True), Cue(1, 4.0, 4.0, 4.5, True)])
+    spec = SimpleNamespace(kind=LayoutKind.chart)
+    job = SimpleNamespace(duration=6.0, spec=spec, cues=[Cue(0, 0.2, 0.2, 0.6, True), Cue(1, 4.0, 4.0, 4.5, True)])
     complete_early(job)
     assert job.cues[0].appear == 0.2 and job.cues[1].appear == 6.0 - COMPLETE_MIN_S - SETTLE_S
+    # several late ones keep their order, one after the other, and count up when they appear, not later
+    job = SimpleNamespace(duration=6.0, spec=spec, cues=[Cue(i, w, w, w + 0.4, True) for i, w in enumerate((0.2, 4.6, 3.0, 5.4))])
+    complete_early(job)
+    a = [c.appear for c in job.cues]
+    assert a[0] == 0.2 and a[0] < a[2] < a[1] < a[3] == pytest.approx(6.0 - COMPLETE_MIN_S - SETTLE_S)
+    assert all(c.word == pytest.approx(c.appear) for c in job.cues)
+
+
+def test_a_plain_panel_shows_every_element_in_a_whole_frame():
+    from vidbush.mg.layouts import comp_class
+    from vidbush.mg.layouts.panel import PanelComp, PanelPlan, large_rect
+    els = [LayoutElement(role="bar", text="Coal: 40", anchor="a"), LayoutElement(role="bar", text="Oil: 80", anchor="b", stage=2)]
+    job = LayoutJob(spec=LayoutSpec(kind="chart", elements=els), duration=6.0, width=960, height=540,
+                    cues=[Cue(i, 0.1, 0.2, 0.5, True, s) for i, s in enumerate((1, 2))], frame=FrameProfile(letterbox=False))
+    cls = comp_class(job.spec.kind)
+    pc = PanelComp(job, lambda j, w, h, p: cls(j, w, h, p), PanelPlan("panel", (100, 100, 400, 240), (0, 0, 1, 1)))
+    assert all(c.appear < NEVER for c in pc.small.job.cues)
+    f = pc.render(90)
+    mid = f[100 + 120, 100, :3].astype(int), f[100 + 239, 300, :3].astype(int)  # the paper line on a side and the foot
+    assert min(int(m.min()) for m in mid) > 150
+    # expanding fills the whole frame when there are no bars: no strip of picture under the captions
+    assert large_rect(job, True) == (0, 0, 960, 540)
