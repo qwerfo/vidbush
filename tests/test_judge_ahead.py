@@ -1,6 +1,7 @@
 """First scores and planned stills made while sourcing still runs (judge/ahead.py)."""
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import pytest
@@ -108,3 +109,85 @@ def test_a_planned_still_is_made_ahead_once_and_a_refused_one_not_again(sourced:
     assert sorted(made) == ["shot_005", "shot_006"] and sl.shots[1].candidates[0].score == 85.0
     dl._seed_ai([s for s in sl.shots if s.id not in ctx.extra["judged_ahead"].asked], ctx)
     assert len(made) == 2
+
+
+def test_a_forced_judge_scores_again_what_sourcing_had_scored(make_ctx: Any, monkeypatch: Any) -> None:
+    ctx = make_ctx()
+    ctx.save("shotlist", shotlist([shot(0, cands=[cand("shot_000", 1, 1, score=80.0)])]))
+    ctx.stage, ctx.extra["forced"] = "sourcing", set()
+    monkeypatch.setattr(ahead, "source_ahead", lambda sl, c, force=False: sl)
+    stages.stage_sourcing(ctx)
+    seen: list[Any] = []
+
+    def judged(sl: Any, c: Any) -> Any:
+        seen.append([x.score for s in sl.shots for x in s.candidates])
+        return sl
+    monkeypatch.setattr(dl, "judge_and_select", judged)
+    ctx.stage = "judge"
+    stages.stage_judge(ctx)
+    ctx.extra["forced"] = {"judge"}
+    stages.stage_judge(ctx)
+    assert seen == [[80.0], [None]]
+
+
+def test_a_later_run_does_not_trust_the_scores_an_earlier_one_made_ahead(make_ctx: Any, monkeypatch: Any) -> None:
+    """The judge was stopped, its prompt or model changed, and the film resumed without a force."""
+    ctx = make_ctx()
+    ctx.extra["resumable"] = True
+    ctx.save("shotlist", shotlist([shot(0, cands=[cand("shot_000", 1, 1, score=80.0)])]))
+    ctx.stage = "sourcing"
+    monkeypatch.setattr(ahead, "source_ahead", lambda sl, c, force=False: sl)
+    stages.stage_sourcing(ctx)
+    seen: list[Any] = []
+    monkeypatch.setattr(dl, "judge_and_select", lambda sl, c: seen.append(sl.shots[0].candidates[0].score) or sl)
+    ctx.stage = "judge"
+    for same_run in (True, False):
+        ctx.extra.pop("judged_ahead", None)
+        if same_run:
+            ctx.extra["judged_ahead"] = object()
+        stages.stage_judge(ctx)
+    assert seen == [80.0, None]
+
+
+@pytest.mark.parametrize("wall", [False, True])
+def test_a_still_made_ahead_keeps_its_flags_and_one_that_met_a_wall_is_found_again(sourced: Any, wall: bool,
+                                                                                   monkeypatch: Any) -> None:
+    def seed(s: Any, c: Any) -> None:
+        c.seats.reply_cache.take("editor", "brief")  # the first reply of this process
+        s.flags.append("real_person_photo_wanted")
+        s.candidates.append(cand(s.id, 9, 1, source="ai_image"))
+        if wall:
+            raise dl.JudgeOutage("all providers failed for judge: down")
+    monkeypatch.setattr(dl, "seed_still", seed)
+    planned = shot(0, ShotType.ai_image)
+    sl, ctx, _ = sourced(lambda c: (80.0, "fits", None), planned)
+    s = sl.shots[0]
+    assert (s.flags, len(s.candidates)) == (([], 0) if wall else (["real_person_photo_wanted"], 1))
+    # the judge stage asks for the same reply again, so the picture on disk is recognised as the one it wants
+    assert ctx.seats.reply_cache.take("editor", "brief")[0] == (0 if wall else 1)
+
+
+def test_a_beat_is_seen_as_one_shot_after_another_sees_it(make_ctx: Any, monkeypatch: Any) -> None:
+    """The first shot's best picture is also in the third shot; once the first has its still that picture can be lent."""
+    monkeypatch.setattr("vidbush.plan.vocab.AI_OPENING_S", 0.0)
+
+    def still(s: Any, c: Any, **k: Any) -> Any:
+        time.sleep(0.3)
+        made.append(s.id)
+        s.candidates.append(cand(s.id, 9, 9, score=85.0, source="ai_image"))
+        return s.candidates[-1]
+    monkeypatch.setattr(dl, "add_ai", still)
+    monkeypatch.setattr(dl, "_requery", lambda s, c: "requery")
+    results = []
+    for at_once in (1, 16):
+        monkeypatch.setattr(ahead, "RESOLVE_SHOTS", at_once)
+        made: list[str] = []
+        shots = [shot(0, cands=[cand("shot_000", 1, 1, score=40.0, url="https://x.test/x")]),
+                 shot(1, cands=[cand("shot_001", 1, 2, score=30.0, url="https://x.test/z")]),
+                 shot(2, cands=[cand("shot_002", 1, 3, score=80.0, url="https://x.test/y"),
+                                cand("shot_002", 2, 1, score=60.0, url="https://x.test/x")])]
+        for s in shots:
+            s.beat_id, s.attempts = "b", 1  # the first search was judged
+        results.append((ahead.resolve_all(shots[:2], shots, make_ctx(project_id=f"p{at_once}"), 55.0), sorted(made)))
+    assert results[0] == results[1]
+    assert results[0][1] == ["shot_000"]

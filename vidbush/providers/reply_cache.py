@@ -58,6 +58,11 @@ class ReplyCache:
         self.hits = 0
         self.stores = 0
 
+    def replay(self) -> None:
+        """Serve every stored reply from its first occurrence again, as a new process does."""
+        with self._lock:
+            self._served.clear()
+
     def _path(self, role: str, key: str) -> Path:
         return self.folder / (role or "any") / key[:2] / f"{key}.json"
 

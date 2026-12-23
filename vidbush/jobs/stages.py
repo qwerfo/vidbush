@@ -139,8 +139,11 @@ def stage_judge(ctx: StageContext) -> list[str]:
     shotlist = ctx.load("shotlist", ShotList)
     if is_clause(ctx.profile):  # the picker: describe once, pick by comparison, the ladder (judge/pick_stage)
         return [str(ctx.save("shotlist", apply_trim(pick_clause(shotlist, ctx), ctx)))]
-    if "judge" in ctx.extra.get("forced", ()) and not ctx.snapshot_used():
-        clear_verdicts(shotlist)  # a project from before snapshots: its working copy holds old verdicts
+    # sourcing's snapshot holds the first scores of the run that made it (judge/ahead.py); a later run asks again, free
+    # from the reply cache when nothing changed, so a new judge prompt or model never meets old verdicts
+    later = ctx.extra.get("resumable") and "judged_ahead" not in ctx.extra and not is_clause_classic(ctx.profile)
+    if "judge" in ctx.extra.get("forced", ()) or (later and ctx.snapshot_used()):
+        clear_verdicts(shotlist)
     if is_clause_classic(ctx.profile):
         from ..judge.clause_classic import judge_clauses as judge_and_select  # noqa: F811
     shotlist = apply_trim(judge_and_select(shotlist, ctx), ctx)

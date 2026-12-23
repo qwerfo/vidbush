@@ -11,7 +11,7 @@ from __future__ import annotations
 import copy
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Callable, Iterator, Sequence
+from typing import Any, Callable, Iterator, Optional, Sequence
 
 from ..models import Candidate, Shot, ShotList
 from ..providers.base import CheapSeatDown, CostCapReached
@@ -34,6 +34,7 @@ class JudgeAhead:
         self.ctx.stage = "judge"  # spend is booked on the stage it belongs to
         self.asked: set[str] = set()  # candidate ids scored or refused, shot ids whose planned still was tried
         self.refused: list[str] = []
+        self.lost_still = False  # a wall came between a still and its verdict
         self._stop = threading.Event()
         self._jobs: list[Any] = []
         self._score, self._stills = ThreadPoolExecutor(SCORE_SHOTS), ThreadPoolExecutor(4)
@@ -58,10 +59,15 @@ class JudgeAhead:
     def _still(self, shot: Shot) -> None:
         from .director_loop import seed_still
         twin = shot.model_copy(deep=True)
-        had = len(twin.candidates)
-        seed_still(twin, self.ctx)
+        had, flags = len(twin.candidates), len(twin.flags)
+        try:
+            seed_still(twin, self.ctx)
+        except BaseException:
+            self.lost_still = True
+            raise
         self.asked |= {shot.id, *(c.id for c in twin.candidates[had:])}
         shot.candidates.extend(twin.candidates[had:])
+        shot.flags.extend(twin.flags[flags:])
 
     def sourced(self, shot: Shot, cands: list[Candidate]) -> None:
         self._run(self._score, self._first_scores, shot, cands)
@@ -108,24 +114,61 @@ def source_ahead(shotlist: ShotList, ctx: Any, force: bool = False) -> ShotList:
         work.finish()
     finally:  # also when sourcing fails: verdicts and stills made so far are in the reply cache and on disk
         work.close()
+    if work.lost_still:  # the judge stage starts that still over: the same replies lead it to the picture on disk
+        ctx.seats.reply_cache.replay()
     ctx.extra["judged_ahead"] = work
     return shotlist
 
 
 # ---------------------------------------------------------------- second searches
 
-class _Beat(Sequence[Shot]):
-    """The other shots of a beat as a serial walk shows them to shot: an earlier failing one after its second search
-    (waited for), a later failing one as it was before any second search."""
+class _Step:
+    """One failing shot of the walk: how it was before, after its second search, and when each part is over."""
 
-    def __init__(self, siblings: list[Shot], earlier: dict[str, threading.Event], before: dict[str, Shot]) -> None:
-        self._siblings, self._earlier, self._before = siblings, earlier, before
+    def __init__(self, shot: Shot, place: int) -> None:
+        self.shot, self.place, self.before = shot, place, shot.model_copy(deep=True)
+        self.after: Optional[Shot] = None  # None: it made no second search
+        self.searched, self.done = threading.Event(), threading.Event()
+
+    def search_over(self) -> None:
+        self.after = self.shot.model_copy(deep=True)
+        self.searched.set()
+
+    def over(self) -> None:
+        self.done.set()
+        self.searched.set()
+
+
+class _Beat(Sequence[Shot]):
+    """The other shots of a beat as a serial walk shows them to the shot at place: a later failing one as it was
+    before, an earlier one with everything it found.
+
+    An earlier shot is waited for until its second search is over, not until its AI still is made: only real pictures
+    are borrowed. The still counts in one case, and is waited for then: a shot's best candidate is not lent, and a
+    still can take that place from a real picture another shot of the beat holds as well."""
+
+    def __init__(self, siblings: list[Shot], steps: dict[str, _Step], place: int) -> None:
+        self._siblings, self._steps, self._place = siblings, steps, place
 
     def __iter__(self) -> Iterator[Shot]:
+        from .director_loop import REAL_BAR, _ok, _ranked, asset_key, is_real
+        seen = []
         for s in self._siblings:
-            if s.id in self._earlier:
-                self._earlier[s.id].wait()
-            yield self._before.get(s.id, s)
+            step = self._steps.get(s.id)
+            if step is not None and step.place > self._place:
+                s = step.before
+            elif step is not None:
+                step.searched.wait()
+                s = step.after or s
+            seen.append(s)
+        lent = [{asset_key(c) for c in s.candidates if is_real(c) and _ok(c, s, REAL_BAR)} for s in seen]
+        for i, s in enumerate(self._siblings):
+            step = self._steps.get(s.id)
+            best = {asset_key(c) for c in _ranked(seen[i])[:1]}
+            if step is not None and seen[i] is step.after and any(best & keys for j, keys in enumerate(lent) if j != i):
+                step.done.wait()
+                seen[i] = s
+        return iter(seen)
 
     def __len__(self) -> int:
         return len(self._siblings)
@@ -137,23 +180,17 @@ class _Beat(Sequence[Shot]):
 def resolve_all(failing: list[Shot], shots: list[Shot], ctx: Any, threshold: float) -> dict[str, list[str]]:
     """director_loop._resolve for every failing shot, RESOLVE_SHOTS at once; notes per shot id.
 
-    A shot asks its beat whether another shot holds a real picture it could borrow. Only a second search adds real
-    pictures, so waiting for the earlier shots' searches gives every shot the answer of a walk one by one. The pool
-    starts shots in order, so the one waited for is always running or done."""
+    A shot asks its beat whether another shot holds a real picture it could borrow, and gets the answer of a walk one
+    by one (_Beat). The pool starts shots in order, so the one waited for is always running or done."""
     from .director_loop import _beat_siblings, _resolve
-    searched = {s.id: threading.Event() for s in failing}
-    order = {s.id: i for i, s in enumerate(failing)}
-    before = {s.id: s.model_copy(deep=True) for s in failing}
+    steps = {s.id: _Step(s, i) for i, s in enumerate(failing)}
 
     def one(shot: Shot) -> list[str]:
-        siblings = _beat_siblings(shots, shot)
-        failed = [o.id for o in siblings if o.id in order]
-        beat = _Beat(siblings, {i: searched[i] for i in failed if order[i] < order[shot.id]},
-                     {i: before[i] for i in failed if order[i] > order[shot.id]})
+        step = steps[shot.id]
         try:
-            return _resolve(shot, ctx, threshold, beat, searched[shot.id].set)
+            return _resolve(shot, ctx, threshold, _Beat(_beat_siblings(shots, shot), steps, step.place), step.search_over)
         finally:
-            searched[shot.id].set()
+            step.over()
 
     with ThreadPoolExecutor(RESOLVE_SHOTS) as pool:
-        return dict(zip(order, pool.map(one, failing)))
+        return dict(zip(steps, pool.map(one, failing)))
