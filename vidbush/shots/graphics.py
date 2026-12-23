@@ -61,6 +61,7 @@ _HEDGES = {"about", "around", "nearly", "almost", "roughly", "some", "perhaps", 
 _DIMENSIONS = {"high", "tall", "long", "wide", "deep", "thick", "apart", "across", "away", "around"}
 _THINGS = {"road", "ice", "ridge", "wall", "hose", "trail", "route", "park", "ship", "highway", "track", "field"}
 _DETERMINERS = {"a", "an", "the", "its", "his", "her", "their", "one", "this", "that"}
+_LIST_OPENS = {"with", "from", "of", "between", "like", "into", "for", "grow", "sell", "make"}  # a list of things follows
 _BE_VERBS = I.CLAUSE_VERBS | I._VERBS
 _VIAS = (("rail", ("train", "railroad", "railway", "rail")), ("trail", ("sled", "trail", "mushers", "foot", "horseback")),
          ("air", ("flown", "fly", "flew", "plane", "planes", "flight", "airlift")),
@@ -450,6 +451,26 @@ def _subject(rd: _Reader, s: int, q: Quantity) -> tuple[str, int]:
     return thing, q.lo
 
 
+def _parallel(rd: _Reader, s1: int, p: Quantity, s2: int, q: Quantity) -> tuple[str, str]:
+    """The words that differ when two things are measured in the same sentence frame: 'A cup of arabica carries
+    ninety-five milligrams. A cup of robusta carries two hundred' gives (Arabica, Robusta); ('', '') otherwise."""
+    def frame(lo: int, hi: int) -> list[str]:
+        ws = [w.text.strip(_EDGE).rstrip(".,;:!?") for w in rd.words[lo:hi]]
+        while ws and ws[0].lower() in ("and", "but", "while", "yet"):
+            ws.pop(0)
+        return ws
+
+    x, y = frame(rd.sent[s1][0], p.lo), frame(rd.sent[s2][0] if s2 != s1 else p.hi + 1, q.lo)
+    while x and y and x[0].lower() == y[0].lower():
+        x, y = x[1:], y[1:]
+    same = 0
+    while x and y and x[-1].lower() == y[-1].lower():
+        x, y, same = x[:-1], y[:-1], same + 1
+    if not same or not all(1 <= len(z) <= 2 and not any(w.lower() in I.STOP | _BE_VERBS | _HEDGES for w in z) for z in (x, y)):
+        return "", ""
+    return _label(" ".join(x)), _label(" ".join(y))
+
+
 def comparison_graphics(rd: _Reader) -> list[Graphic]:
     """The same measure of two different things, said close together: two bars. Also 'two and a half times the
     size of Texas': the two sizes, the smaller as one."""
@@ -462,12 +483,16 @@ def comparison_graphics(rd: _Reader) -> list[Graphic]:
         said = q.unit.lower() or (unit if s2 != s1 and q.num_hi == rd.sent[s2][1] else "")  # 'has more than three million.'
         if not unit or unit != said or unit.split()[-1] in I.TIME_UNITS or p.more not in ("", "+") or q.more not in ("", "+"):
             continue
-        (x, _i), (y, _j) = _subject(rd, s1, p), _subject(rd, s2, q)
+        x, y = _parallel(rd, s1, p, s2, q)
+        if not x or not y:
+            (x, _i), (y, _j) = _subject(rd, s1, p), _subject(rd, s2, q)
         x, y = rd.spelled(x), rd.spelled(y)
         if not x or not y or x.lower() == y.lower():
             continue
         full = [("bar", f"{lab}: {v.value:,.10g}{'+' if v.more == '+' else ''}", v.lo, v.hi) for lab, v in ((x, p), (y, q))]
-        out.append(rd.graphic(LayoutKind.chart, full, 3.0, f"c:{x}/{y}/{unit}".lower(), title=_label(unit) or unit))
+        of = phrase_after(rd.words, p.hi, rd.sent[s1][1]) or phrase_after(rd.words, q.hi, rd.sent[s2][1])
+        title = f"{_label(unit) or unit} of {of[:1].lower()}{of[1:]}" if of and len(of.split()) == 1 else _label(unit) or unit
+        out.append(rd.graphic(LayoutKind.chart, full, 3.0, f"c:{x}/{y}/{unit}".lower(), title=title))
     for (a, b), ns in zip(rd.sent, rd.names):
         toks = [w.text for w in rd.words[a:b + 1]]
         for lo, hi, v, _d in _numbers(toks):
@@ -533,6 +558,11 @@ def date_graphics(rd: _Reader) -> list[Graphic]:
     return out
 
 
+def _one_word(w: str) -> bool:
+    return " " not in w and w not in I.STOP | _BE_VERBS | _HEDGES and w not in _ORDINALS and not w.endswith(
+        ("ly", "ed", "ing", "ness")) and not N.spoken_numbers([w])
+
+
 def list_graphics(rd: _Reader) -> list[Graphic]:
     """Three to five things named one after the other: each on its word."""
     from ..mg import geo
@@ -553,6 +583,8 @@ def list_graphics(rd: _Reader) -> list[Graphic]:
                 w in I.STOP or w in _BE_VERBS or w.endswith(("ly", "ed")) or w in _ORDINALS for w in ws)
             if plain:
                 items.append((_label(text), lo, e))
+            elif not named and not items and len(ws) > 1 and ws[-2] in _LIST_OPENS and _one_word(ws[-1]):
+                items.append((_label(rd.words[e].text.strip(_EDGE).rstrip(".,;:!?")), e, e))
             elif named and named[-1][1] == e and (not items or len(named) == 1 and len(ws) <= 7
                                                   and not any(w in _BE_VERBS for w in ws)):
                 items.append((named[-1][2], named[-1][0], named[-1][1]))
@@ -567,6 +599,9 @@ def list_graphics(rd: _Reader) -> list[Graphic]:
             known = [x[0] in called for x in run]
             same = (all(geo.lookup(x[0]) is not None for x in run) if all(known) else not any(known) and all(
                 bare(x[0].split()[-1]) in I.CONCRETE | {"food"} or x[0].endswith("s") for x in run))
+            joined = bare(rd.words[run[-1][1] - 1].text) in ("and", "or")
+            opened = run[0][1] > a and bare(rd.words[run[0][1] - 1].text) in _LIST_OPENS
+            same = same or joined and opened and not any(known) and all(_one_word(x[0].lower()) for x in run)
             if same:  # places, or things: a person, a town and a state in one breath are no list
                 out.append(rd.graphic(LayoutKind.table, [("row", t, lo, hi) for t, lo, hi in run], 1.8,
                                       "l:" + "/".join(x[0].lower() for x in run)))

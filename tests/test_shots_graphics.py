@@ -134,3 +134,22 @@ def test_a_story_with_no_numbers_gets_no_graphics() -> None:
 
 def test_planning_twice_gives_the_same_graphics() -> None:
     assert [g.model_dump() for g in planned()[0]] == [g.model_dump() for g in planned()[0]]
+
+
+def reader(text: str) -> G._Reader:
+    return G._Reader(SimpleNamespace(words=words(text)))
+
+
+def test_two_things_measured_in_the_same_sentence_frame_are_compared_without_names() -> None:
+    got = G.comparison_graphics(reader("A cup of arabica carries ninety-five milligrams of caffeine. "
+                                       "A cup of robusta carries two hundred milligrams."))
+    assert [e.text for e in got[0].spec.elements] == ["Arabica: 95", "Robusta: 200"]
+    assert got[0].spec.title == "Milligrams of caffeine"
+    assert not G.comparison_graphics(reader("He ran forty miles that day. The storm took the other sixty miles."))
+
+
+def test_a_list_may_start_inside_its_sentence_but_a_description_is_no_list() -> None:
+    got = G.list_graphics(reader("Nearly every cup on earth starts with arabica, robusta, or liberica."))
+    assert [e.text for e in got[0].spec.elements] == ["Arabica", "Robusta", "Liberica"]
+    assert not G.list_graphics(reader("The night was cold, dark, and silent."))
+    assert not G.list_graphics(reader("They fell back in long, hard, and bitter fighting."))

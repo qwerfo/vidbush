@@ -1101,3 +1101,5 @@ One line each: the decision and why.
 - A distance goes on a map only when it fits the route drawn; otherwise the map stands without it.
 - Shots under a graphic run up to 10 s; the others are a little shorter so the film keeps its cuts per minute.
 - Two pictures follow each other in the order their words are spoken, also when both belong to one long clause.
+- Two things measured in the same sentence frame are compared by the words that differ ("a cup of arabica carries", "a cup of robusta carries"), and a list may start inside its sentence after "with", "from" or "of". An invented film on coffee showed both were missed when the things have no capital letter.
+- A place the offline gazetteer does not know gets no map. A wrong dot is worse than none.
