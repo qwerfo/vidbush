@@ -1,0 +1,86 @@
+"""Sound matched to the picture: the matcher, the beds, the event effects, the guards and the planned mix."""
+from __future__ import annotations
+
+from typing import Any
+
+from vidbush.audio import picture_sound as ps
+from vidbush.audio.library import Sound
+from vidbush.models import Candidate, Shot, ShotList, Word
+
+
+def snd(sid: str, key: str, name: str, depicts: str, suits: str = "", category: str = "bed", **kw: Any) -> Sound:
+    where = {"place": key} if category == "bed" else {"effect": key}
+    return Sound(id=sid, file=f"{sid}.wav", category=category, name=name, depicts=depicts, suits=suits, seconds=30,
+                 loudness_lufs=-30.0, **where, **kw)
+
+
+WIND = snd("wind", "snow_wind", "Snow and ice, cold wind", "cold steady wind over snow and ice", "snow wind scenes")
+SHIP = snd("ship", "ship_engine", "Ship engine under way", "Heard from the deck of a steamship. The low engine of the "
+           "ship and water along the hull. No music, no speech.", "ships and steamers under way at sea")
+CROWD = snd("crowd", "crowd", "Crowd cheering outdoors", "A large crowd cheering and clapping in a square",
+            "celebrations and parades with a crowd")
+ROAD = snd("road", "road", "Cars passing on a distant highway", "Heard outdoors. Cars passing on a highway. Set in the "
+           "present day, small-town America.", "roadsides beside a highway")
+OFFICE = snd("office", "interior_quiet", "Private office, chair creak", "Heard inside an office. A chair creaking.",
+             "private offices with the door closed")
+BEDS = [WIND, SHIP, CROWD, ROAD, OFFICE]
+
+
+def cand(shows: str = "", title: str = "", media: str = "video", source: str = "archive", **kw: Any) -> Candidate:
+    """shows is what the judge said it saw."""
+    return Candidate(id="c", source=source, media=media, title=title, judge_reason=shows, score=80, **kw)
+
+
+def shot(i: int, start: float, end: float, c: Candidate | None, scene: str = "s1", kind: str = "footage",
+         **kw: Any) -> Shot:
+    return Shot(id=f"shot_{i:03d}", beat_id="b1", scene_id=scene, start=start, end=end, duration=end - start,
+                type=kind, intent=kw.pop("intent", "a picture"), candidates=[c] if c else [],
+                selected=c.id if c else None, **kw)
+
+
+def said(text: str, start: float, end: float) -> list[Word]:
+    ws = text.split()
+    step = (end - start) / len(ws)
+    return [Word(text=w, start=start + i * step, end=start + (i + 0.8) * step) for i, w in enumerate(ws)]
+
+
+def heard(c: Candidate, spoken: str = "") -> list[str]:
+    v = ps.view_of(shot(1, 0, 10, c), said(spoken, 0, 10) if spoken else [])
+    return [f.sound.id for f in ps.fits(v, BEDS, ps.subjects(BEDS))]
+
+
+# ---------------------------------------------------------------- the matcher
+
+
+def test_the_picture_is_matched_with_what_a_sound_depicts() -> None:
+    assert heard(cand("A dog team crosses a snowfield")) == ["wind"]
+    assert heard(cand("Large steamer, engines running, under way")) == ["ship"]
+    assert heard(cand("Crowds cheering on the quay")) == ["crowd"]
+    assert heard(cand("Windows of an empty building")) == []  # window is not wind
+    assert heard(cand("A man at a door")) == []  # the door is only a detail of the office sound
+    assert heard(cand("The parade, no crowd in view")) == []  # what the judge says is missing is not shown
+
+
+def test_spoken_words_never_bring_in_a_sound_the_picture_does_not_show() -> None:
+    assert heard(cand("A hospital nurse holds a vial"), "the crowd cheering as the ship came in") == []
+
+
+def test_a_video_title_is_weaker_than_what_the_judge_saw() -> None:
+    title = cand("", title="Life in Alaska: snow")
+    assert heard(title) == [] and heard(title, "then came the snow") == ["wind"]  # the voice supports it
+    assert heard(cand("A street with cars on the highway", title="Alaska snow and ice")) == ["road", "wind"]
+    assert heard(cand("", title="Sailors in the snow", media="image")) == ["wind"]  # a photograph's own title
+
+
+def test_refused_made_and_paper_pictures_show_nothing_to_hear() -> None:
+    assert heard(cand("A snowfield", reject_reason="wrong_subject")) == []
+    assert heard(cand("A snowfield", source="ai_image", media="image")) == []
+    assert heard(cand("Newspaper front page about snow and ice")) == []
+    assert heard(cand("Painting of a ship in the snow")) == []
+    card = shot(1, 0, 5, cand("A snowfield"), kind="motion_graphic")
+    assert ps.view_of(card, []).why_not == "a full frame graphic"
+
+
+def test_a_word_said_by_every_sound_counts_for_little() -> None:
+    w = ps.subjects(BEDS + [snd("x", "gale", "Gale", "wind"), snd("y", "field", "Field", "wind over a field")])
+    assert w["wind"]["snow"] > 1.5 * w["wind"]["wind"]
