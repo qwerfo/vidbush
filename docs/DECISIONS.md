@@ -1114,3 +1114,6 @@ One line each: the decision and why.
   - "whole for 3 s" now counts from when the last part is drawn, 0.5 s after its words.
 - After its second round: a loss is called a loss ("145 aircraft lost"), but a hope is not ("might rescue forty-five thousand men" shows only the count); "X, Y and Z combined" is a sum and no list; a route map waits until its line has been whole for 3 s.
 - Lists stay in although the blind reader would drop them ("they only repeat the words"): the task asks for list graphics, so Adam decides on the reel.
+- Measured on the final plan, share of screen time marked by eye: Alaska right 97.8, neighbour 1.4, template 0.7;
+  Dunkirk right 95.1, neighbour 3.8, template 1.1. Every shot changed since the last full sheet was marked, the rest is
+  scaled from the earlier sample of the same reader. Before: right 75.6 and 83.0.
