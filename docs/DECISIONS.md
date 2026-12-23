@@ -1117,3 +1117,9 @@ One line each: the decision and why.
 - Measured on the final plan, share of screen time marked by eye: Alaska right 97.8, neighbour 1.4, template 0.7;
   Dunkirk right 95.1, neighbour 3.8, template 1.1. Every shot changed since the last full sheet was marked, the rest is
   scaled from the earlier sample of the same reader. Before: right 75.6 and 83.0.
+- A measure that changed ("a voyage of 13,000 miles had shrunk to 5,200") is two bars, Before and After. The demo film
+  showed it was missed. "Rose 40 dollars to 300" is none (40 is the step), nor is "grows from 2 feet to 9" (a range).
+- vidbush/acceptance.py is not in this lane, so it was left alone. Its `map` and `chart` checks read only the old motion and
+  overlay kinds, not `Shot.layout`, so the demo test fails its chart check although the film shows a chart. The change for the
+  owner, after `kinds` is built: `kinds |= {{'route_map': 'map', 'chart': 'bar_chart'}.get(s.layout.kind.value, '') for s in
+  sl.shots if s.layout}`.

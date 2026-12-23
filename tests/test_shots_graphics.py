@@ -219,3 +219,15 @@ def test_a_loss_is_called_a_loss_and_a_hope_is_not_called_a_fact() -> None:
 
 def test_a_sum_is_no_list() -> None:
     assert not G.list_graphics(reader("That is Yellowstone, Yosemite and Switzerland combined."))
+
+
+def test_a_measure_that_changed_is_shown_before_and_after() -> None:
+    def bars(text: str) -> list[list[str]]:
+        return [[e.text for e in g.spec.elements] for g in G.comparison_graphics(reader(text))]
+
+    assert bars("A voyage of about thirteen thousand miles had suddenly shrunk to roughly five thousand two hundred.") == [
+        ["Before: 13,000", "After: 5,200"]]
+    assert bars("The price of a sack rose from forty dollars to three hundred dollars in one winter.") == [["Before: 40", "After: 300"]]
+    assert bars("The price rose forty dollars to three hundred dollars in one winter.") == []  # forty is the step
+    assert bars("They walked forty miles to a camp of three hundred men.") == []
+    assert bars("The plant grows from two feet to nine feet.") == []  # a range, nothing changed

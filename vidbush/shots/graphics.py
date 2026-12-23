@@ -65,6 +65,8 @@ _AFTER = {"off", "over", "out", "into", "to", "for", "at", "across", "inside", "
 _GROUPS = {"divisions", "battalions", "companies", "regiments", "brigades", "squadrons", "fleets", "teams", "crews",
            "families", "armies", "units", "groups", "corps"}  # many in one: never set against a count of single things
 _FATES = {"lost", "killed", "captured", "destroyed", "saved", "rescued", "raised", "sank", "sunk", "wounded"}
+_CHANGED = {"shrunk", "shrank", "fell", "fallen", "dropped", "cut", "reduced", "declined", "plunged", "sank", "slid",  # past
+            "grew", "grown", "rose", "risen", "climbed", "jumped", "soared", "swelled", "increased"}  # only: 'grows from 2 to 4' is a range
 _RATES = {"day", "week", "month", "year", "hour", "minute", "night"}
 _DETERMINERS = {"a", "an", "the", "its", "his", "her", "their", "one", "this", "that"}
 _LIST_OPENS = {"with", "from", "of", "between", "like", "into", "for", "grow", "sell", "make"}  # a list of things follows
@@ -537,6 +539,23 @@ def _parallel(rd: _Reader, s1: int, p: Quantity, s2: int, q: Quantity) -> tuple[
     return _label(" ".join(x)), _label(" ".join(y))
 
 
+def _changed(rd: _Reader, s: int, p: Quantity, q: Quantity) -> bool:
+    """One measure before and after, in one sentence: 'a voyage of 13,000 miles had shrunk to 5,200', 'rose from 40
+    dollars to 300'. 'Rose 40 dollars to 300' is no pair: there the first number is the step."""
+    low = [bare(w.text) for w in rd.words]
+    k = q.lo - 1
+    while low[k] in _HEDGES - {"to"}:
+        k -= 1
+    if low[k] != "to" or any(_stops(w.text) for w in rd.words[p.hi:q.lo]):
+        return False
+    j = p.lo - 1
+    while low[j] in _HEDGES:
+        j -= 1
+    if low[j] == "from" and j >= rd.sent[s][0]:
+        return bool(_CHANGED & set(low[max(rd.sent[s][0], j - 6):j]))
+    return low[k - 2 if low[k - 1].endswith("ly") else k - 1] in _CHANGED
+
+
 def comparison_graphics(rd: _Reader) -> list[Graphic]:
     """The same measure of two different things, said close together: two bars. Also 'two and a half times the
     size of Texas': the two sizes, the smaller as one."""
@@ -544,6 +563,14 @@ def comparison_graphics(rd: _Reader) -> list[Graphic]:
     flat = [(s, q) for s, qs in enumerate(rd.quant) for q in qs]
     for (s1, p), (s2, q) in zip(flat, flat[1:]):
         if s2 - s1 not in (0, 1) or p.value == q.value or min(p.value, q.value) <= 0:
+            continue
+        units = {p.unit.lower(), q.unit.lower()} - {""}
+        if s1 == s2 and len(units) == 1 and _changed(rd, s1, p, q):
+            unit = units.pop()
+            thing = phrase_before(rd.words, rd.sent[s1][0], p.lo)
+            bars = [("bar", f"{lab}: {v.value:,.10g}", v.lo, v.hi) for lab, v in (("Before", p), ("After", q))]
+            title = f"{thing}, {unit}" if thing and len(thing.split()) <= 2 else _label(unit) or unit
+            out.append(rd.graphic(LayoutKind.chart, bars, 3.0, f"c:{thing}/{unit}/change".lower(), title=title))
             continue
         unit = p.unit.lower()
         said = q.unit.lower() or (unit if s2 != s1 and q.num_hi == rd.sent[s2][1] else "")  # 'has more than three million.'
