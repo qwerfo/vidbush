@@ -1098,3 +1098,8 @@ One line each: the decision and why.
 - A panel may not touch any letter of burned-in text, and covering part of the subject counts against a position.
 - Smallest type is 38 px (labels) and 42 px (sentences, cells) at 1080p, chosen for a phone; the drawing code raises any smaller request, older map and chart cards included. A test draws every layout and checks it.
 - The source note of an older chart card has its own line under the axis.
+- Documents: a page shown for its look lies tilted over the shot's own picture (blurred, dark); a quoted passage is cut out along its lines and enlarged in front of the page; a marked part is visited in place. Highlights follow the narration words.
+- A passage is laid against each printed column letter by letter, over any number of lines. Every figure must agree exactly, and a "not" on one side only is a refusal: such a passage reads almost the same and means the opposite.
+- A quote that is not found, or is too small in the scan to read, no longer drops the graphic: the page is shown as period colour, nothing is marked and the shot's notes say why. Only a missing or generated document still drops it.
+- A document that enters during a shot comes 2.1 s before its first passage is read, so the page is seen first; the view leaves the whole page after 2 s at most.
+- The source label stands beside the page, or in a strip under it, never on its text.

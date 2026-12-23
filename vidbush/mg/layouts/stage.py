@@ -19,6 +19,7 @@ Every decision goes into Shot.layout_notes. Clips are cached by a hash of everyt
 """
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any, Optional
 
@@ -87,11 +88,22 @@ def first_word(job: LayoutJob) -> float:
     return max(0.0, min((c.word for c in job.cues if c.found), default=0.0))
 
 
+def enters(job: LayoutJob) -> float:
+    """Seconds into the clip the layout enters: with its first element, a document early enough that the page is
+    seen before its first passage is read."""
+    at = min((c.appear for c in job.cues if c.found), default=0.0)
+    if job.spec.kind == LayoutKind.document_focus:
+        from .document import PAGE_LEAD_S
+        said = [c.word for _, e, c in job.els("quote") + job.els("mark") if c.found]
+        at = min(at, min(said, default=at) - PAGE_LEAD_S)
+    return max(0.0, at)
+
+
 def _panel_window(job: LayoutJob, presentation: str, shot_dur: float) -> Optional[tuple[float, float]]:
     """(start, end) of a panel inside the shot: first element (lead included) to last element + hold, and at
     least PANEL_MIN_S from the first word; None when the cut comes sooner (never clipped short)."""
     found = [c for c in job.cues if c.found]
-    start = max(0.0, min((c.appear for c in found), default=0.0))
+    start = enters(job)
     first = first_word(job)
     if shot_dur - first < PANEL_MIN_S - 1e-6:
         return None
@@ -358,6 +370,8 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
                 extra["art_bases"] = [str(art)]
                 # which paintings exist (and when they changed) is part of the cache key
                 extra["art_fp"] = sorted((f.name, int(f.stat().st_mtime)) for f in art.glob("*_base.*"))
+        if spec.kind == LayoutKind.document_focus:
+            extra["behind"] = _behind(shot, spec, ctx, out_dir)
         pres = presentation_of(shot)
 
         def build() -> LayoutJob:
@@ -393,7 +407,7 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
                     _drop(shot, spec, f"its first words come {first:.1f} s after the cut and the shot has no "
                                       "real picture to show until then", ctx)
                     continue
-                start = min(c.appear for c in job.cues if c.found)
+                start = enters(job)
                 _shift(job, start)
                 job.duration = shot.duration - start
                 job.extra["_start"] = start
@@ -449,6 +463,19 @@ def _reset(shot: Shot) -> None:
         shot.candidates = [c for c in shot.candidates if c.id != lay.id]
         if shot.selected == lay.id:
             shot.selected = prev if any(c.id == prev for c in shot.candidates) else None
+
+
+def _behind(shot: Shot, spec: Any, ctx: Any, out_dir: Path) -> Optional[str]:
+    """A frame of the shot's own picture for the ground under a document page (blurred there), as a file named by
+    its content; None when the shot has none."""
+    frames = underlying_frames(shot, ctx.profile, ctx.settings, [shot.duration / 2], 480)
+    if not frames:
+        return None
+    from PIL import Image
+    path = out_dir / f"behind_{hashlib.sha1(frames[0].tobytes()).hexdigest()[:16]}.png"
+    if not path.exists():
+        Image.fromarray(frames[0]).save(path)
+    return str(path)
 
 
 def plan_start(shot: Shot, job: LayoutJob) -> float:

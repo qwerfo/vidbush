@@ -55,10 +55,30 @@ def _doc_job(path: str, source: str, quote: str) -> LayoutJob:
     return job
 
 
-def test_quote_not_on_the_page_is_incomplete(page):
-    job = _doc_job(page, "wikimedia", "Texas no longer largest")
-    DocumentFocus(job, 640, 360)
-    assert any("not legible" in m for m in job.missing)  # dropped, never the quotation typed beside the page
+def test_a_quote_that_is_not_on_the_page_is_never_marked(page):
+    for quote in ("Texas no longer largest", "territory shall not become a state", "Dated August 3rd, 1939"):
+        job = _doc_job(page, "wikimedia", quote)
+        comp = DocumentFocus(job, 640, 360)
+        assert job.missing == [] and comp.targets == [] and comp.colour  # the page for its look, nothing highlighted
+        assert any("not legible" in n for n in job.notes)
+        comp.render(60)
+
+
+def test_a_quoted_passage_is_lifted_out_readable_and_highlighted_on_its_own_lines(page):
+    from vidbush.mg.house import MIN_LABEL_PX
+    job = _doc_job(page, "wikimedia", "voted today that the territory shall become a state after years")
+    job.width, job.height = 1920, 1080
+    comp = DocumentFocus(job, 1920, 1080)
+    tg = comp.targets[0]
+    card = tg.card
+    assert card.lh >= MIN_LABEL_PX and card.w <= 0.9 * 1920 and card.h <= 0.65 * 1080  # readable, the page round it
+    assert tg.t0 >= 0.4 and tg.t1 <= tg.start  # the page is seen first, the view is there as the words come
+    x, y = int(card.at[0] - card.w / 2), int(card.at[1] - card.h / 2)
+    before, done = comp.render(int(tg.t1 * 30)).astype(int), comp.render(int((tg.end + 0.5) * 30)).astype(int)
+    lit = (before[..., 2] - done[..., 2] > 40)[y:y + card.h, x:x + card.w]  # the highlighter takes the blue out
+    rows = [card.quads[k][:, 1].mean() for k in (0, 5, 10)]
+    assert all(lit[int(r)].mean() > 0.1 for r in rows)
+    assert not lit[:, :int(card.quads[0][0, 0]) - 8][: int(rows[0]) + 10].any()  # "Congress" before the quote stays plain
 
 
 def test_focus_when_phrase_present(page):
