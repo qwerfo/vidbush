@@ -127,12 +127,12 @@ class Clock:
             if not ends:
                 return False
             t = max(self.now, round(min(ends) / self.GRID_S) * self.GRID_S)
+            past, self.now = t - self.now, t  # before anyone is woken: a woken thread reads the time at once
             for k, m in list(self._moving.items()):
-                m[0] -= rates[k] * (t - self.now)
+                m[0] -= rates[k] * past
                 if m[0] <= rates[k] * self.GRID_S / 2:
                     del self._moving[k]
                     m[2].set()
-            self.now = t
             while self._due and self._due[0][0] <= t:
                 heapq.heappop(self._due)[2].set()
             return True

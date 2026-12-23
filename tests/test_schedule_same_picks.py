@@ -56,3 +56,14 @@ def test_the_clock_shares_the_line_and_keeps_order() -> None:
     at = dict(seen)
     assert at["a"] == pytest.approx(20, abs=1) and at["b"] == pytest.approx(20, abs=1)  # 80 MB at 4 MB/s
     assert at["c"] == pytest.approx(101, abs=1)
+
+
+def test_a_thread_the_clock_wakes_reads_the_new_time() -> None:
+    clock, seen = M.Clock(4.0), []
+
+    class Woken:
+        def set(self) -> None:
+            seen.append(clock.now)
+    clock._moving[1] = [4.0, 10.0, Woken()]
+    clock._step()
+    assert seen == [1.0]
