@@ -1100,6 +1100,10 @@ One line each: the decision and why.
 - Sourcing runs without the Library of Congress sites (bot check) and Openverse (24 hour limit); every other source answered.
 - The guard's halt moved from the judge to visuals, because judge/fit was already merged; the misfit check happens there.
 - The sound library was copied back to C: and matches its 57 hashes.
+- Sourcing of alaska_prod4: 74 minutes (20 of them searching), 6.4 GB, 633 candidates. The first scoring pass brought the film to 3.01 USD, because Wellflow costs about three times CloseRouter per judge call.
+- 68 of 135 shots (341 s) had no passing picture after the first pass. The run was stopped there, so the second search could be sized to the 0.99 USD left under the cap of 4 USD.
+- For the rest of this film: two new pictures per weak shot (max_candidates 2), no paid web image search, no AI still retries, quality check every 6 s. These are settings of the film worktree only and are not committed.
+- The direct Sonnet stand-in for the editor role is taken out again: AI prompts are built by the code fallback, which still removes names of real people.
 
 ## Judge that means it (parallel1, 2026-12-24, branch judge/fit)
 
