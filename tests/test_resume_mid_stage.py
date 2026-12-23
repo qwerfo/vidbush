@@ -5,6 +5,7 @@ stage is saved. Every file the stage had finished must still be the same file af
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -111,7 +112,7 @@ def test_a_kept_shot_with_a_file_gone_is_sourced_again(world: Any, tmp_path: Pat
     ctx, _, _ = world
     path = checkpoint.path_for(film(1).shots[0], ctx)
     checkpoint.save(path, [cand("shot_000", 0, 1, local_path=str(tmp_path / "gone.jpg"))])
-    assert path.is_file() and checkpoint.load(path) == []
+    assert path.is_file() and checkpoint.load(path) == ([], set())
 
 
 def test_a_stopped_packaging_stage_does_not_buy_its_picture_again(make_ctx: Any, monkeypatch: Any) -> None:
@@ -126,6 +127,58 @@ def test_a_stopped_packaging_stage_does_not_buy_its_picture_again(make_ctx: Any,
     for concept in ("A harbour", "A harbour", "A glacier"):
         thumbnails._ai_background(concept, ctx, ctx.work)
     assert len(bought) == 2
+    ctx.extra["forced"], ctx.extra["edit_render"] = {"packaging"}, True  # the render of an edit
+    thumbnails._ai_background("A glacier", ctx, ctx.work)
+    assert len(bought) == 2
+    ctx.extra["edit_render"] = False  # asked for by hand: the picture was not liked
+    thumbnails._ai_background("A glacier", ctx, ctx.work)
+    assert len(bought) == 3
+
+
+def test_a_kept_shot_is_not_used_under_other_rules(world: Any, tmp_path: Path) -> None:
+    ctx, _, _ = world
+    shot = film(1).shots[0]
+    paths = [checkpoint.path_for(shot, ctx)]
+    ctx.brand.blocklist = ["pexels.test"]
+    paths.append(checkpoint.path_for(shot, ctx))
+    ctx.settings.sources.local_library = str(tmp_path / "own")
+    paths.append(checkpoint.path_for(shot, ctx))
+    (tmp_path / "own").mkdir()
+    (tmp_path / "own" / "harbour.jpg").write_bytes(b"jpg")
+    paths.append(checkpoint.path_for(shot, ctx))
+    assert len(set(paths)) == 4 and checkpoint.path_for(shot, ctx) == paths[-1]
+
+
+def test_a_kept_shot_still_tells_its_neighbours_what_it_planned(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It planned more than it fetched; the shots after it prefer other pictures than the ones it planned."""
+    ctx, _, _ = world
+    plans: list[Any] = []
+    real = registry.plan_shot
+    monkeypatch.setattr(registry, "plan_shot", lambda raws, b, recent, *a: plans.append(set(recent)) or real(raws, b, recent, *a))
+    first = film(2)
+    checkpoint.save(checkpoint.path_for(first.shots[0], ctx), [cand("shot_000", 0, 1, url="https://pexels.test/a")],
+                    {"https://pexels.test/a", "https://pexels.test/b"})
+    registry.source_all(first, ctx)
+    assert plans[0] == {"https://pexels.test/a", "https://pexels.test/b"}
+
+
+def test_no_more_shots_load_previews_at_once_than_before(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx, _, _ = world
+    now, most, lock = [0], [0], threading.Lock()
+
+    def look(shot: Shot, plan: Any, *a: Any, **k: Any) -> Any:
+        with lock:
+            now[0] += 1
+            most[0] = max(most[0], now[0])
+        time.sleep(0.05)
+        with lock:
+            now[0] -= 1
+        return plan
+    monkeypatch.setattr(firstlook, "order", look)
+    monkeypatch.setattr(registry, "_workers", lambda: 4)
+    monkeypatch.setattr(registry, "_LOOKING", threading.BoundedSemaphore(2))
+    registry.source_all(film(8), ctx)
+    assert most[0] == 2
 
 
 # ---------------------------------------------------------------- the whole pipeline, stopped inside each stage

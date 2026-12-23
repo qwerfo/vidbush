@@ -868,10 +868,11 @@ def _source_with_plan(shot: Shot, plan: list[RawResult], adapters: list[SourceAd
     cap = ctx.settings.sources.max_candidates
     by_name = {a.name: a for a in adapters}
     words = firstlook.spoken(ctx, shot)
-    plan = firstlook.order(shot, plan, ctx.settings, words)
-    if not firstlook.fitting(plan) and not skip and _first_research(shot, ctx):
-        with _SEARCHING:
-            plan = _research(shot, plan, adapters, ctx, media, words)
+    with _LOOKING:
+        plan = firstlook.order(shot, plan, ctx.settings, words)
+        if not firstlook.fitting(plan) and not skip and _first_research(shot, ctx):
+            with _SEARCHING:
+                plan = _research(shot, plan, adapters, ctx, media, words)
     fillers = [r for r in plan if _web_filler(r)]
     take = firstlook.fetch_cap(media, cap, plan)
     _note_look(shot, plan, take, ctx)
@@ -966,6 +967,7 @@ def _workers() -> int:
 # Shots at once, whichever stage or thread they come from. More shots in flight than these only wait here, so neither
 # the hosts nor the line see more than before, while a shot cutting frames or being judged holds no place.
 _FETCHING = threading.BoundedSemaphore(_workers())
+_LOOKING = threading.BoundedSemaphore(_workers())  # shots loading previews: more, and a paced host refuses some
 _SEARCHING = threading.BoundedSemaphore(4)  # more would queue a paced host past throttle.MAX_WAIT_S and lose searches
 _FRAMES = threading.BoundedSemaphore(8)  # candidates whose keyframes are cut at once
 
@@ -978,10 +980,13 @@ def source_all(shotlist: ShotList, ctx: "StageContext", force: bool = False,
     its new candidates as soon as they are ready (they are put on the shot at the end)."""
     adapters = active_adapters(ctx)
     net0, t0 = base.net_bytes(), time.monotonic()
-    kept = {}
+    kept: dict[str, list[Candidate]] = {}
+    planned: dict[str, set[str]] = {}
     for s in shotlist.shots:  # finished before the stage was stopped
-        if shot_media(s) and not force and not _has_sourced(s) and (got := checkpoint.load(checkpoint.path_for(s, ctx))):
-            kept[s.id] = got
+        if shot_media(s) and not force and not _has_sourced(s):
+            got, keys = checkpoint.load(checkpoint.path_for(s, ctx))
+            if got:
+                kept[s.id], planned[s.id] = got, keys
     if kept:
         ctx.log.info("shots kept from the stopped run", shots=len(kept))
     for s in shotlist.shots:
@@ -998,11 +1003,11 @@ def source_all(shotlist: ShotList, ctx: "StageContext", force: bool = False,
     blocklist = _blocklist(ctx)
     with SearchPools(adapters) as pools:
         found = _search_all(targets, adapters, ctx, pools)
-    plans = _plan_all(shotlist, found, order, blocklist, cap, force)
+    plans = _plan_all(shotlist, found, order, blocklist, cap, force, planned)
 
     def one(s: Shot) -> list[Candidate]:
         got = _source_with_plan(s, plans[s.id], adapters, ctx, shot_media(s), set(), [])
-        checkpoint.save(checkpoint.path_for(s, ctx), got)
+        checkpoint.save(checkpoint.path_for(s, ctx), got, {raw_key(r) for r in plans[s.id][:cap]})
         if on_shot is not None:
             on_shot(s, got)
         return got
@@ -1181,8 +1186,10 @@ def _adapter_rounds(a: SourceAdapter, shots: list[Shot], queries: dict[str, Quer
 
 
 def _plan_all(shotlist: ShotList, found: dict[str, dict[str, list[RawResult]]], order: list[str],
-              blocklist: Blocklist, cap: int, force: bool) -> dict[str, list[RawResult]]:
-    """Sequential plan in timeline order so adjacent shots avoid sharing assets."""
+              blocklist: Blocklist, cap: int, force: bool,
+              planned: Optional[dict[str, set[str]]] = None) -> dict[str, list[RawResult]]:
+    """Sequential plan in timeline order so adjacent shots avoid sharing assets. planned: the assets of the plans a
+    stopped run had made, by shot id."""
     used: list[set[str]] = []
     plans: dict[str, list[RawResult]] = {}
     for s in shotlist.shots:
@@ -1191,7 +1198,7 @@ def _plan_all(shotlist: ShotList, found: dict[str, dict[str, list[RawResult]]], 
             plans[s.id] = plan_shot(interleave(found[s.id], order), blocklist, recent, set(), cap + cap // 2)
             used.append({raw_key(r) for r in plans[s.id][:cap]})
         else:
-            used.append({asset_key(c.url) for c in s.candidates if not force})
+            used.append((planned or {}).get(s.id) or {asset_key(c.url) for c in s.candidates if not force})
     return plans
 
 
@@ -1207,7 +1214,8 @@ def source_shot(shot: Shot, ctx: "StageContext", queries: QueriesIn = None,
     plan = query_plan(shot, queries)
     qs = plan.flat or [q for v in plan.by_class.values() for q in v]
     kept = checkpoint.path_for(shot, ctx, qs)
-    if got := checkpoint.load(kept):
+    got, _ = checkpoint.load(kept)
+    if got:
         ctx.log.info("re-sourced shot kept from the stopped run", shot=shot.id, candidates=len(got))
         return got
     with _SEARCHING, SearchPools(adapters) as pools:
