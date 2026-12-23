@@ -1088,3 +1088,5 @@ One line each: the decision and why.
 - C: had 12 GB free at the start and 8.4 GB ten minutes later: memory commit reached its limit, so Windows holds an 85 GB pagefile on C:. Tonight's own test output is about 12 MB, so nothing allowed could be deleted to recover it.
 - Downloads wait until C: has 15 GB free; the film runs intake, script, narration and shot plan first (VIDBUSH_FAIL_AT=sourcing), then resumes at sourcing.
 - Drive D: (internal, 182 GB free) is not used, because the instruction for tonight names C: only.
+- Narration of alaska_prod4: 690.7 s, 1,841 words, spoken by Algrow after a 30 minute stage; words aligned with whisper.
+- C: fell to 3.7 GB at 03:40 while the pagefile grew to 88 GB. The film continues, because the shot plan writes almost nothing; downloads stay paused, and the guard ends a run of its own under 3 GB.
