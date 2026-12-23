@@ -67,6 +67,13 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: choco install ffmpeg -y --no-progress
+      - name: espeak-ng  # the offline voice; without it the narration tests are skipped
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi -OutFile "$env:RUNNER_TEMP/espeak-ng.msi"
+          $p = Start-Process msiexec -ArgumentList "/i `"$env:RUNNER_TEMP\espeak-ng.msi`" /qn" -Wait -PassThru
+          if ($p.ExitCode) { throw "msiexec ended with $($p.ExitCode)" }
+          "$env:ProgramFiles\eSpeak NG" >> $env:GITHUB_PATH
       - run: pip install -e ".[dev,whisper]"
       - name: pytest
         shell: bash
@@ -74,4 +81,4 @@ jobs:
           MARK: ${{ inputs.full && 'slow or not slow' || 'not slow' }}
         run: |
           files=$(python scripts/test_shard.py ${{ matrix.shard }} 6)
-          python -m pytest -q -m "$MARK" --durations=15 $files
+          python -m pytest -q -m "$MARK" --durations=15 -rs $files
