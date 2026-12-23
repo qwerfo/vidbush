@@ -59,6 +59,25 @@ def _same(a: str, b: str) -> bool:
     return norm(a) == norm(b)
 
 
+REGION_MAX = (12.0, 20.0)  # a state or country up to this many degrees (lat, lon) frames a map of one place whole
+AROUND = 4.5  # degrees of latitude shown either side of a single place in a larger one
+
+
+def surroundings(hit: Any) -> list[tuple[float, float]]:
+    """Two corners of what a map of one place shows: its state, else its country, else the land around it. A dot
+    on a few miles of coast tells the viewer nothing; the outline of Iceland does."""
+    from .. import geo
+    from ..places import _state_of
+    for name in (hit.state or _state_of(hit.name, round(hit.lat, 2), round(hit.lon, 2)), hit.country):
+        area = geo.region_name(name, [(hit.lat, hit.lon)]) if name else None
+        box = geo.region_bbox(area) if area else None
+        if box and box[0] - 0.5 <= hit.lat <= box[2] + 0.5 and box[1] - 0.5 <= hit.lon <= box[3] + 0.5 and \
+                box[2] - box[0] <= REGION_MAX[0] and box[3] - box[1] <= REGION_MAX[1]:
+            return [(box[0], box[1]), (box[2], box[3])]
+    dlon = AROUND / max(0.3, math.cos(math.radians(hit.lat)))
+    return [(max(-85.0, hit.lat - AROUND), hit.lon - dlon), (min(85.0, hit.lat + AROUND), hit.lon + dlon)]
+
+
 US_STATES = {
     "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California", "CO": "Colorado",
     "CT": "Connecticut", "DE": "Delaware", "FL": "Florida", "GA": "Georgia", "HI": "Hawaii", "ID": "Idaho",
@@ -377,6 +396,10 @@ class RouteMap(LayoutComp):
             for h, at in ((ha, rs), (hb, re_)):  # an end that is not a place element shows on the route's timing
                 if not any(abs(h.lat - m.lat) + abs(h.lon - m.lon) < 0.05 for m in mp.markers):
                     mp.markers.append(MapMarker(lat=h.lat, lon=h.lon, label=h.name, appear_at=round(max(0.0, at - 0.25), 3)))
+        spots = [h for h, _ in hits.values()]
+        if spots and not mp.routes and not self.area_pts and all(
+                abs(h.lat - spots[0].lat) + abs(h.lon - spots[0].lon) < 0.05 for h in spots):
+            self.area_pts = surroundings(spots[0])
         if dist is not None and not any(self.route_chip_cues):
             job.notes.append(f"distance '{dist[1].text}' has no checked line to sit on: not shown")
         return mp

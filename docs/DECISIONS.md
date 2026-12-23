@@ -1093,3 +1093,6 @@ One line each: the decision and why.
 - "1.2 million" and "$3bn" are read at their full size, so they compare truly with "800,000".
 - Dated points on a line stand at their years. Values that do not fit are written short (3.4M). A line that goes up and down has its peak in amber; one that only rises or falls, its turning point.
 - A long timeline in a panel runs downward. A panel whose content does not fit at a readable size goes full frame instead of losing its last rows.
+- A map of a single place shows its whole state or country (up to about 12 by 20 degrees), else 4.5 degrees of land around it: a dot on a few miles of coast said nothing.
+- Nothing bounces: markers, dots and numbers ease in and settle.
+- A panel may not touch any letter of burned-in text, and covering part of the subject counts against a position.

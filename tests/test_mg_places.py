@@ -78,3 +78,14 @@ def test_a_route_map_is_drawn_from_its_context_or_dropped_with_the_reason():
     assert not job.missing and m.label == "Santa Monica" and (round(m.lat), round(m.lon)) == (34, -118)
     assert any("in the film's region" in n for n in job.notes)
     assert "could be in" in draw("").missing[0]
+
+
+def test_a_map_of_one_place_shows_its_state_or_country():
+    from vidbush.mg import geo
+    from vidbush.mg.layouts.routemap import surroundings
+    a, b = surroundings(geo.lookup("Reykjavik"))
+    assert a[0] < 63.5 and b[0] > 66 and a[1] < -24 and b[1] > -14  # all of Iceland
+    a, b = surroundings(geo.lookup("Denver"))
+    assert 36 < a[0] < 38 and 40 < b[0] < 42  # Colorado
+    a, b = surroundings(geo.lookup("Irkutsk"))
+    assert 8 < b[0] - a[0] < 13  # the land around it, not all of Russia
