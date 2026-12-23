@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 import subprocess
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
@@ -277,7 +277,6 @@ class LayoutComp:
             x0, y0, x1, y1 = job.frame.visible(self.W, self.H)
             mx, my = 0.07 * self.W, 0.06 * (y1 - y0)
             self.box = (x0 + mx, y0 + my, x1 - mx, y1 - my)
-        self._ground = self.make_ground()
         self.setup()
 
     # sizes and area
@@ -308,6 +307,10 @@ class LayoutComp:
     def make_ground(self) -> Optional[np.ndarray]:
         """House ink ground: soft gradient, faint grain baked in. Subclasses that paint pictures return None."""
         return ink_ground(self.W, self.H, self.house)
+
+    @cached_property
+    def _ground(self) -> Optional[np.ndarray]:
+        return self.make_ground()  # painted with the first frame: a size that is only tried never needs it
 
     def canvas(self, i: int) -> np.ndarray:
         return self._ground.copy() if self._ground is not None else np.zeros((self.H, self.W, 3), np.uint8)

@@ -202,3 +202,20 @@ def test_a_panel_never_touches_burned_in_text_and_prefers_the_place_beside_the_s
     detail[:, 300:] = 0.3
     got = P.choose([P.Analysis([], [], detail, sal)], (620, 600), vis, 1920, 1080, allowed=("left_centre", "right_centre"))
     assert got.position == "right_centre"
+
+
+def test_a_size_that_is_only_tried_paints_no_background(monkeypatch):
+    """Placing a panel tries several sizes; only a drawn frame pays for the ground."""
+    from vidbush.mg.layouts import base
+    made = []
+    monkeypatch.setattr(base.LayoutComp, "make_ground", lambda self: made.append(1) or np.zeros((self.H, self.W, 3), np.uint8))
+
+    class Bare(base.LayoutComp):
+        def draw(self, frame, t):
+            pass
+    from types import SimpleNamespace as NS
+    job = NS(spec=None, house=None, fps=30, duration=1.0, height=1080, frame=FrameProfile())
+    c = Bare(job, 640, 360, True)
+    assert not made
+    c.render(0), c.render(1)
+    assert made == [1]

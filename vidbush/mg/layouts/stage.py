@@ -37,7 +37,7 @@ from .jobs import make_job
 from .panel import DOCK_S, NEVER, OUT_S, PanelPlan, change_time, large_rect
 from .timing import anchor_span
 
-LAYOUT_RENDER_VERSION = "layouts-12"  # bump when drawing code changes pixels
+LAYOUT_RENDER_VERSION = "layouts-13"  # bump when drawing code changes pixels
 PANEL_HOLD_S = 3.6  # a panel stays this long after its last element is spoken (COMPLETE_MIN_S and its fade), then leaves
 PANEL_MIN_S = 3.0  # a panel is on screen at least this long from its first word, else it is not shown
 FULL_MIN_S, FULL_MAX_S = 3.0, 7.0  # a full layout lasts at least FULL_MIN_S from its first word to the cut

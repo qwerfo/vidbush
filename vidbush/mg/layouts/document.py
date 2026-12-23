@@ -870,9 +870,10 @@ class DocumentFocus(LayoutComp):
         o = self.px(10)
         sx0, sy0 = max(0, int(X0 - b + o)), max(0, int(Y0 - b + o))
         sx1, sy1 = min(self.W, int(X1 + b + o)), min(self.H, int(Y1 + b + o))
-        if sx1 > sx0 and sy1 > sy0:  # hard drop shadow, then the paper border
-            frame[sy0:sy1, sx0:sx1] >>= 1
-        cv2.rectangle(frame, (int(X0 - b), int(Y0 - b)), (int(X1 + b), int(Y1 + b)), self.house.rgb("paper"), -1)
+        if X0 > 0 or Y0 > 0 or X1 < self.W or Y1 < self.H:  # hard drop shadow, then the paper border
+            if sx1 > sx0 and sy1 > sy0:
+                frame[sy0:sy1, sx0:sx1] >>= 1
+            cv2.rectangle(frame, (int(X0 - b), int(Y0 - b)), (int(X1 + b), int(Y1 + b)), self.house.rgb("paper"), -1)
         rx0, ry0 = max(0, int(math.ceil(X0))), max(0, int(math.ceil(Y0)))
         rx1, ry1 = min(self.W, int(X1)), min(self.H, int(Y1))
         if rx1 <= rx0 or ry1 <= ry0:
@@ -905,14 +906,20 @@ class DocumentFocus(LayoutComp):
 
         def corners(m: float) -> np.ndarray:
             return np.array([(-m, -m, 1), (iw + m, -m, 1), (iw + m, ih + m, 1), (-m, ih + m, 1)], np.float64) @ M.T
+        far = corners(b + self.px(80) / s)  # nothing is painted beyond the shadow's reach
+        x0, y0 = (max(0, int(v)) for v in far.min(0))
+        x1, y1 = (min(m, int(v) + 1) for m, v in zip((self.W, self.H), far.max(0)))
+        frame = frame[y0:y1, x0:x1]
+        h, w = frame.shape[:2]
+        M[:, 2] -= (x0, y0)
         k = 8  # a soft shadow, drawn small
-        sh = np.zeros((self.H // k + 1, self.W // k + 1), np.uint8)
+        sh = np.zeros((h // k + 1, w // k + 1), np.uint8)
         cv2.fillPoly(sh, [np.round((corners(b) + self.px(12)) / k).astype(np.int32)], 165)
-        sh = cv2.resize(cv2.GaussianBlur(sh, (0, 0), max(1.0, self.px(22) / k)), (self.W, self.H), interpolation=cv2.INTER_LINEAR)
+        sh = cv2.resize(cv2.GaussianBlur(sh, (0, 0), max(1.0, self.px(22) / k)), (w, h), interpolation=cv2.INTER_LINEAR)
         cv2.multiply(frame, cv2.cvtColor(255 - sh, cv2.COLOR_GRAY2RGB), dst=frame, scale=1 / 255.0)
         fill_poly(frame, [corners(b)], self.house.rgb("paper"))
         sc, lvl = self._level(s)
-        cv2.warpAffine(lvl, np.hstack([M[:, :2] / sc, M[:, 2:]]), (self.W, self.H), dst=frame, flags=cv2.INTER_LINEAR,
+        cv2.warpAffine(lvl, np.hstack([M[:, :2] / sc, M[:, 2:]]), (w, h), dst=frame, flags=cv2.INTER_LINEAR,
                        borderMode=cv2.BORDER_TRANSPARENT)
 
     # ------------------------------------------------------------ marks
