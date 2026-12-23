@@ -1077,3 +1077,8 @@ One line each: the decision and why.
 - Judge pass mark: in the blind marks of the hybrid films, real pictures scored 70 to 79 fitted in 3 to 7 percent of rows, 90 and above in 70 to 78 percent. On classic films the score separates less (20 percent against 33 to 44, few rows). So the number ranks, but 70 is no proof of a fit.
 - Prompt set `fit` (judge only, off): the judge names the fit (exact, situation, loose, noun_only, none) and code caps a real picture's score by it, so a loose picture cannot pass. Not the default until scripts/judge_blind_replay.py --live (about 0.45 USD) shows it separates the marked pictures better.
 - Left open on purpose: old segments are never deleted (undo would have to render again); a writer reply that parses but is too short is still replayed from the cache (brief mode only).
+
+## Graphics (parallel3, 2026-12-24, branch graphics/quality)
+
+- Base is the tag trunk-2, the same commit as origin/prod/main and origin/review/opus56 that night. The work ran on Adam's Windows machine in its own worktree, not in the cloud, with at most two drawing processes.
+- The test reel is `python -m vidbush.mg.reel --out DIR`: 342 cases through the real motion stage (placement, drops and all), with only the video writer replaced by a frame sampler. `--bench` measures draw time.
