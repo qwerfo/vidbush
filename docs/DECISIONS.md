@@ -1103,3 +1103,5 @@ One line each: the decision and why.
 - Two pictures follow each other in the order their words are spoken, also when both belong to one long clause.
 - Two things measured in the same sentence frame are compared by the words that differ ("a cup of arabica carries", "a cup of robusta carries"), and a list may start inside its sentence after "with", "from" or "of". An invented film on coffee showed both were missed when the things have no capital letter.
 - A place the offline gazetteer does not know gets no map. A wrong dot is worse than none.
+- A date with no place stays a plain text over the picture. As a timeline panel it was one dot on a line, and with no room beside the faces the renderer showed it as an almost empty full frame.
+- A share keeps its label until the words that explain it are said ("82%, Not served by roads").

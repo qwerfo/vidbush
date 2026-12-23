@@ -153,3 +153,15 @@ def test_a_list_may_start_inside_its_sentence_but_a_description_is_no_list() -> 
     assert [e.text for e in got[0].spec.elements] == ["Arabica", "Robusta", "Liberica"]
     assert not G.list_graphics(reader("The night was cold, dark, and silent."))
     assert not G.list_graphics(reader("They fell back in long, hard, and bitter fighting."))
+
+
+def test_the_label_of_a_share_stays_until_its_words_are_said() -> None:
+    rd = reader("The state says about eighty-two percent of its many small towns aren't served by roads.")
+    g = G.number_graphics(rd)[0]
+    assert (g.spec.title, g.spec.elements[0].text) == ("82%", "Not served by roads")
+    assert g.last_end == rd.words[-1].end
+
+
+def test_a_date_with_no_place_is_no_panel() -> None:
+    rd = reader("It began in May of nineteen forty. By June of nineteen forty it was over in Dover.")
+    assert [g.spec.elements[0].text for g in G.date_graphics(rd)] == ["June 1940: Dover"]

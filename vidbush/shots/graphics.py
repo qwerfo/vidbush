@@ -317,21 +317,22 @@ def phrase_after(words: Sequence[Word], k: int, b: int) -> str:
     return _label(" ".join(got)) if len(got) <= 4 else ""
 
 
-def share_of(words: Sequence[Word], k: int, b: int) -> str:
+def share_of(words: Sequence[Word], k: int, b: int) -> tuple[str, int]:
     """What a percentage says of its whole: 'eighty-two percent of the state's communities aren't served by
-    roads' gives 'Not served by roads'; '' when nothing that short follows."""
+    roads' gives 'Not served by roads', with its last word; ('', k) when nothing that short follows."""
     for j in range(k + 1, min(b, k + 8)):
         low = bare(words[j].text)
         if low in ("are", "is", "were", "was") or low.endswith("n't"):
-            rest = []
+            rest, end = [], j
             for w in words[j + 1:b + 1]:
+                end += 1
                 rest.append(w.text.strip(_EDGE).rstrip(".,;:!?"))
                 if _stops(w.text):
                     break
             if 1 <= len(rest) <= 4:
-                return _label(("not " if low.endswith("n't") else "") + " ".join(rest))
-            return ""
-    return ""
+                return _label(("not " if low.endswith("n't") else "") + " ".join(rest)), end
+            return "", k
+    return "", k
 
 
 def _label(text: str) -> str:
@@ -405,8 +406,9 @@ def number_graphics(rd: _Reader) -> list[Graphic]:
             head = q.unit.lower().split()[-1:] or [""]
             if not q.unit or q.named or (q.value < 10 and q.value == int(q.value)) or head[0] in I.TIME_UNITS:
                 continue
-            if q.unit == "percent":
-                label = share_of(rd.words, q.hi, b)
+            end = q.hi
+            if q.unit == "percent":  # up until the words that say what the share is of have been said
+                label, end = share_of(rd.words, q.hi, b)
             else:
                 label = phrase_after(rd.words, q.hi, b) or phrase_before(rd.words, a, q.lo)
             if not label and q.unit != "percent":
@@ -417,7 +419,7 @@ def number_graphics(rd: _Reader) -> list[Graphic]:
             size = min(1.0, 0.15 * math.log10(max(1.0, q.value)))
             text = q.text()
             if label:
-                parts, title = [("row", label, q.lo, q.hi)], text
+                parts, title = [("row", label, q.lo, end)], text
             else:
                 parts, title = [("row", text, q.lo, q.hi)], ""
             out.append(rd.graphic(LayoutKind.table, parts, _MEASURES.get(head[0], 0.9) * 0.8 + size
@@ -542,8 +544,8 @@ def dates(rd: _Reader) -> list[tuple[int, int, int, str]]:
 
 
 def date_graphics(rd: _Reader) -> list[Graphic]:
-    """Each date on the film's timeline, with the place it is about when its sentence names one. A film with one
-    date has no timeline to build."""
+    """Each date a place carries, on that place's timeline. A date alone is a text over the picture (the seat's
+    own overlay), and a film with one date has no timeline to build."""
     from ..mg import geo
     got = dates(rd)
     if len({d[3] for d in got}) < 2:
@@ -552,9 +554,9 @@ def date_graphics(rd: _Reader) -> list[Graphic]:
     for s, lo, hi, text in got:
         place = next((n[2] for n in rd.names[s] if n[2].lower() in rd.places
                       or (hit := geo.lookup(n[2])) is not None and hit.kind != "country"), "")
-        dated = bool(re.search(r"\d{4}", text))
-        out.append(rd.graphic(LayoutKind.timeline, [("event", f"{text}: {place}", lo, hi)], 1.7 if place else 1.0,
-                              f"d:{text}".lower(), line=place.lower() if place and dated else ""))
+        if place:
+            out.append(rd.graphic(LayoutKind.timeline, [("event", f"{text}: {place}", lo, hi)], 1.7, f"d:{text}".lower(),
+                                  line=place.lower() if re.search(r"\d{4}", text) else ""))
     return out
 
 
