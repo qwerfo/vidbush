@@ -146,10 +146,10 @@ class PanelComp:
         return img
 
     def foot(self, t: float) -> float:
-        """Share of the panel's height that is open at t: a resting panel grows with its rows (DataComp.foot)."""
-        if self.plan.presentation == "full_then_dock" or t >= self.plan.change_at or not hasattr(self.small, "foot"):
+        """Share of the panel's height that is open at t: a resting panel grows with its rows (DataComp.open_to)."""
+        if self.plan.presentation == "full_then_dock" or t >= self.plan.change_at or not hasattr(self.small, "open_to"):
             return 1.0
-        return self.small.foot(t) / self.small.H
+        return self.small.open_to(t) / self.small.H
 
     def opacity(self, t: float) -> tuple[float, float]:
         o_in = ez.ease_out_cubic(ez.progress(t, 0.0, IN_S))

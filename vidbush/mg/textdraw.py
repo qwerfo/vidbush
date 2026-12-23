@@ -226,12 +226,16 @@ def blit(dst: np.ndarray, spr: Sprite | np.ndarray, x: float, y: float, opacity:
     dx0, dy0, dx1, dy1 = max(0, x0), max(0, y0), min(W, x0 + w), min(H, y0 + h)
     if dx1 <= dx0 or dy1 <= dy0:
         return
-    s = arr[dy0 - y0:dy1 - y0, dx0 - x0:dx1 - x0].astype(np.float32)
-    if opacity < 1.0:
-        s *= opacity
-    inv = 1.0 - s[..., 3:4] / 255.0
+    s = arr[dy0 - y0:dy1 - y0, dx0 - x0:dx1 - x0]
+    if opacity < 1.0 or arr.dtype != np.uint8:
+        s = cv2.convertScaleAbs(s, alpha=opacity)
     roi = dst[dy0:dy1, dx0:dx1]
-    roi[...] = (roi.astype(np.float32) * inv + s[..., :roi.shape[2]]).clip(0, 255).astype(np.uint8)
+    left = 255 - cv2.extractChannel(s, 3)
+    if not (left < 255).any():
+        return
+    n = roi.shape[2]
+    under = cv2.multiply(roi, cv2.merge([left] * n), scale=1 / 255)
+    roi[...] = cv2.add(under, s if n == 4 else cv2.cvtColor(s, cv2.COLOR_BGRA2BGR))
 
 
 def scaled(spr: Sprite, s: float) -> Sprite:

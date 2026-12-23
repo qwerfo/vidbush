@@ -18,6 +18,7 @@ import math
 import re
 from typing import Any, Optional, Sequence
 
+import cv2
 import numpy as np
 
 from ...models import LayoutKind, LayoutSpec
@@ -184,8 +185,8 @@ def _fill(frame: np.ndarray, x0: float, y0: float, x1: float, y1: float, col: Se
     c = np.array(col[:roi.shape[2]], np.float32)
     if a >= 0.997:
         roi[...] = c.astype(np.uint8)
-    else:
-        roi[...] = (roi.astype(np.float32) * (1 - a) + c * a).astype(np.uint8)
+    else:  # one table lookup per channel: the colour is the same everywhere
+        roi[...] = cv2.LUT(roi, (np.arange(256, dtype=np.float32)[:, None] * (1 - a) + c * a).astype(np.uint8)[None])
 
 
 def _mix(a: Sequence[int], b: Sequence[int], u: float) -> tuple[int, int, int]:
@@ -292,7 +293,7 @@ class DataComp(LayoutComp):
         self.dx = max(0.0, (self.bw - self.used_w) / 2)
         self.dy = 0.0 if self.fills else max(0.0, (self.bh - self.used_h) / 2)
 
-    def foot(self, t: float) -> float:
+    def open_to(self, t: float) -> float:
         """How much of the panel's height its content takes at t: it opens with its first row and grows for the next,
         rather than standing half empty until the words come."""
         if len(self.steps) < 2:

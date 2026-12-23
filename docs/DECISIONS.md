@@ -1116,3 +1116,4 @@ One line each: the decision and why.
 - A sea route follows the water (shortest way over a raster of the bundled coastlines) and keeps the great circle only where that stays at sea.
 - Suez and Panama are used only when the map's title or labels name the canal or give a year after it opened (1869, 1914). When the way depends on a canal and nothing says which, the two places are shown without a line.
 - Panel clips store one full picture instead of one every 12 frames: same pixels, about a third to a half smaller. Other formats with transparency were tested (PNG, ProRes 4444, FFV1, Ut Video) and were larger or five times slower.
+- Text and boxes are laid on the frame with OpenCV's own 8-bit arithmetic instead of floating point: at most 2 of 255 different, and a table draws in a quarter of the time. This pays for the larger type.
