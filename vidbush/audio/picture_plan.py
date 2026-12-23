@@ -13,10 +13,10 @@ from typing import Any, Callable, Optional
 
 from ..judge.ruling_fill import _COLD, _MADE, _PEOPLE, _middle, shot_years
 from ..models import Narration, ShotList
-from ..shots.ideas import extract_years
+from ..shots.ideas import extract_years, norm_tokens
 from . import sound_plan as sp
 from .library import Sound, review_rank
-from .picture_sound import Fit, View, evidence, fits, sound_text, subjects, view_of
+from .picture_sound import Fit, View, evidence, fits, sound_text, stem, subjects, view_of
 
 LOSS_NEAR_S = 6.0  # words of loss this close to a shot are said over its picture
 PRESENT = 1990  # a picture older than this is a period picture (ruling_fill draws the same line)
@@ -163,3 +163,66 @@ def plan_beds(vs: list[View], sounds: list[Sound], usable: Callable[[Sound], boo
 def _skip(v: View, sound: Optional[Sound], why: str) -> dict[str, Any]:
     return {"t": round(float(v.shot.start), 3), "shot_id": v.shot.id, "sound_id": sound.id if sound else "",
             "depicts": sound.depicts if sound else "", "why": why}
+
+
+# ---------------------------------------------------------------- event effects
+
+EVENT_SPACING_S = 60.0  # a single effect is rare: at most one a minute
+EVENT_LEAD_S = 0.2  # after the cut, so the picture is seen before it is heard
+EVENT_PAUSE_S = 0.4  # a pause between words this long can take the effect
+
+
+def _landing(shot: Any, words: list[Any]) -> float:
+    """Where in the shot an event effect starts: its longest pause between words, else just after the cut."""
+    t0 = float(shot.start) + EVENT_LEAD_S
+    inside = [w for w in words if w.end > t0 and w.start < shot.end]
+    edges = [t0] + [w.end for w in inside]
+    gaps = [(w.start - e, e) for e, w in zip(edges, inside)]
+    length, at = max(gaps, default=(0.0, t0))
+    return round(at if length >= EVENT_PAUSE_S else t0, 3)
+
+
+def _acts(text: str) -> set[str]:
+    """Stems of the words that say something happens (ringing, passing)."""
+    return {stem(w) for w in norm_tokens(text) if w.endswith(("ing", "ed")) and len(w) > 5}
+
+
+def _happens(sound: Sound, view: View, hits: list[str]) -> bool:
+    """The picture shows the thing and what it does: a church with a tower does not ring."""
+    acts = _acts(f"{sound.name} {sound.depicts}")
+    return bool(acts & {stem(w) for w in norm_tokens(view.direct)}) and any(h not in acts for h in hits)
+
+
+def plan_events(vs: list[View], sounds: list[Sound], words: list[Any], quiets: list[sp.QuietSpan],
+                scenes: list[sp.SceneInfo], taken: list[float],
+                usable: Callable[[Sound], bool] = lambda s: True) -> tuple[list[PictureSound], list[dict[str, Any]]]:
+    """Single effects for events a picture clearly shows. Clearly is the thing and what it does, both in what
+    the picture itself is known to show, never in a video's title. None near a quiet clause, at a loss or in a scene
+    about one; each sound plays once in a film. taken: the times of the graphic effects."""
+    weights = subjects(sounds)
+    purpose = {s.id: s.purpose for s in scenes}
+    out: list[PictureSound] = []
+    skipped: list[dict[str, Any]] = []
+    for v in vs:
+        seen = View(v.shot, v.direct, v.direct, v.spoken, {w: x for w, x in v.words.items() if x == 1.0})
+        found = [f for f in fits(seen, sounds, weights) if _happens(f.sound, v, f.hits)]
+        if not found:
+            continue
+        t = _landing(v.shot, words)
+        loss = v.loss or ((m := _LOSS.search(purpose.get(v.shot.scene_id, ""))) and m.group(0).lower())
+        why = (f"a moment of loss ('{loss}') gets no effect" if loss else
+               "its moment is quiet" if any(q.start - sp.QUIET_GUARD_S - sp.QUIET_FADE_S <= t <= q.end + sp.LAND_S
+                                            for q in quiets) else
+               f"within {EVENT_SPACING_S:.0f} s of the previous one" if out and t - out[-1].start < EVENT_SPACING_S else
+               "a graphic effect plays there" if any(abs(t - x) < sp.EFFECT_SPACING_S for x in taken) else "")
+        fit = None
+        if not why:
+            free = [(f, refused(f.sound, v)) for f in found if f.sound.id not in {e.sound.id for e in out}]
+            fit = next((f for f, no in free if not no and usable(f.sound)), None)
+            why = next((no for _, no in free if no), "its sound has played or cannot be used")
+        if fit is None:
+            skipped.append(_skip(v, found[0].sound, why))
+            continue
+        out.append(PictureSound("event", t, round(t + fit.sound.seconds, 3), fit.sound, [v.shot.id],
+                                f"the picture shows {evidence(v, fit.hits)}"))
+    return out, skipped

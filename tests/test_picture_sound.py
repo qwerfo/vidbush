@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from vidbush.audio import picture_plan as pp, picture_sound as ps
+from vidbush.audio import picture_plan as pp, picture_sound as ps, sound_plan as sp
 from vidbush.audio.library import Sound
 from vidbush.models import Candidate, Narration, Shot, ShotList, Word
 
@@ -145,3 +145,38 @@ def test_a_sound_never_contradicts_the_season_hour_or_side_of_the_door() -> None
         assert bool(plan([shot(1, 0, 10, cand(shows))], sounds=[river, SHIP])[0]) is heard_
     assert plan([shot(1, 0, 10, cand("Interior of an ice storage room"))])[0] == []
     assert plan([shot(1, 0, 10, cand("Exterior of an office"))])[0] == []
+
+
+# ---------------------------------------------------------------- single effects
+
+BELL = snd("bell", "bell", "Church bell ringing once", "A church bell ringing, one stroke", "church towers", "effect")
+JET = snd("jet", "jet", "Jet passing", "A jet passing low", "airfields with a jet passing", "effect")
+
+
+def events(shots: list[Shot], words: list[Word] = [], purpose: str = "", **kw: Any) -> tuple[list[Any], list[Any]]:
+    sl = ShotList(project_id="t", duration=shots[-1].end, shots=shots)
+    nar = Narration(audio_path="x", duration=sl.duration, words=words)
+    scenes = [sp.SceneInfo("s1", 0, sl.duration, purpose, "act")]
+    return pp.plan_events(pp.scene_views(sl, nar), [BELL, JET], words, kw.get("quiets", []), scenes, kw.get("taken", []))
+
+
+def test_an_event_effect_needs_the_event_in_the_picture_and_is_rare() -> None:
+    ring = cand("The church bell is ringing over the square")
+    words = said("and on that morning the whole town woke", 0, 4) + said("to the news", 5, 9)
+    got, skipped = events([shot(1, 0, 10, ring), shot(2, 10, 20, cand("A church with a white tower")),
+                           shot(3, 20, 30, ring), shot(4, 100, 110, ring)], words)
+    assert [(e.sound.id, e.shots) for e in got] == [("bell", ["shot_001"])]
+    assert got[0].start == words[7].end  # in the pause between the two phrases, not on a word
+    assert [s["shot_id"] for s in skipped] == ["shot_003", "shot_004"]  # too soon, then already played
+    assert events([shot(1, 0, 10, cand("", title="Church bell ringing"))])[0] == []  # a title only
+
+
+def test_no_event_effect_at_a_loss_in_a_quiet_beside_a_graphic_or_before_its_time() -> None:
+    ring = [shot(1, 0, 10, cand("The church bell is ringing"))]
+    assert events(ring)[0]
+    assert "loss" in events(ring, said("the dead were carried home", 0, 9))[1][0]["why"]
+    assert "loss" in events(ring, purpose="Mourn the crew")[1][0]["why"]
+    assert "quiet" in events(ring, quiets=[sp.QuietSpan(1.0, 4.0, "s1")])[1][0]["why"]
+    assert "graphic" in events(ring, taken=[1.0])[1][0]["why"]
+    jet = events([shot(1, 0, 10, cand("A jet passing over the field", date="1925"))])[1]
+    assert jet and "not heard in 1925" in jet[0]["why"]
