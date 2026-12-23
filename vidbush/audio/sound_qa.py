@@ -243,8 +243,9 @@ def picture_table(plan: dict[str, Any]) -> list[str]:
     """Every sound chosen for a picture, readable: time, sound, reason, level and what it cost."""
     rows, out = plan["picture_sounds"], plan["picture_sounds_skipped"]
     cell = lambda s: " ".join(str(s).split()).replace("|", "/")[:110]  # noqa: E731
-    lines = [f"Sounds matched to the picture: {len(rows)}, {sum(r['cost_usd'] for r in rows):.3f} USD of new sounds "
-             f"(estimated). Left out: {len(out)}, each with its reason in work/sound_plan.json.", ""]
+    paid = sum(r["cost_usd"] for r in rows) + sum(r.get("paid_usd", 0.0) for r in out)
+    lines = [f"Sounds matched to the picture: {len(rows)}, {paid:.3f} USD paid for new sounds in this mix. "
+             f"Left out: {len(out)}, each with its reason in work/sound_plan.json.", ""]
     if rows:
         lines += ["| time | kind | sound | reason | level | USD |", "|---|---|---|---|---|---|"]
         lines += [f"| {r['t']:.1f} to {r['end']:.1f} s | {r['kind']} | {cell(r['depicts'])} | {cell(r['reason'])} | "

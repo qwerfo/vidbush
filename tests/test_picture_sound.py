@@ -167,7 +167,7 @@ def events(shots: list[Shot], words: list[Word] = [], purpose: str = "", **kw: A
     sl = ShotList(project_id="t", duration=shots[-1].end, shots=shots)
     nar = Narration(audio_path="x", duration=sl.duration, words=words)
     scenes = [sp.SceneInfo("s1", 0, sl.duration, purpose, "act")]
-    return pp.plan_events(pp.scene_views(sl, nar), [BELL, JET], words, kw.get("quiets", []), scenes, kw.get("taken", []))
+    return pp.plan_events(pp.scene_views(sl, nar), [BELL, JET], words, kw.pop("quiets", []), scenes, kw.pop("taken", []), **kw)
 
 
 def test_an_event_effect_needs_the_event_in_the_picture_and_is_rare() -> None:
@@ -260,7 +260,7 @@ def test_a_new_sound_is_planned_only_when_nothing_fits_with_its_cost() -> None:
     assert [b.sound.id for b in plan(ship)[0]] == ["ship"]
     beds, _ = plan(ship, sounds=[WIND, OFFICE])
     b = beds[0]
-    assert spans(beds) == [("new/picture_ship_1910s", 0.0, 12.0)]  # both shots share it
+    assert [(i.rsplit("_", 1)[0], a, z) for i, a, z in spans(beds)] == [("new/picture_ship_1910s", 0.0, 12.0)]  # shared
     assert b.sound.prompt.startswith("a ship under way at sea in the 1910s, heard from close by")
     assert b.cost_usd == round(300 * 0.000182, 4) and plan(ship)[0][0].cost_usd == 0.0
     town = [shot(1, 0, 12, cand("A ship off the road to Nome", date="1905"))]  # today's road is refused, not the ship
@@ -269,6 +269,33 @@ def test_a_new_sound_is_planned_only_when_nothing_fits_with_its_cost() -> None:
     # what is made is found by its description the next time
     made = b.sound.model_copy(update={"id": "made", "file": "made.wav"})
     assert [x.sound.id for x in plan(ship, sounds=[WIND, OFFICE, made])[0]] == ["made"]
+
+
+def test_a_new_sound_is_stored_for_its_own_scene_and_never_stands_in_for_another() -> None:
+    def key(shows: str) -> str:
+        return plan([shot(1, 0, 12, cand(shows, date="1915"))], sounds=[WIND])[0][0].sound.key
+    gale, pier = key("A ship labours in a gale at sea"), key("Passenger steamship at the pier")
+    assert gale != pier and gale == key("A ship labours in a gale at sea")
+
+
+def test_a_film_has_at_most_three_new_sounds_over_all_its_mixes() -> None:
+    shots = [shot(i, i * 10, i * 10 + 10, cand(f"{x} fill the frame")) for i, x in
+             enumerate(["Ships", "Trains", "Horses", "Waves", "Sheep"])]
+    vs = pp.scene_views(ShotList(project_id="t", duration=50, shots=shots), Narration(audio_path="x", duration=50, words=[]))
+    first = {b.sound.key for b in pp.plan_beds(vs, [WIND])[0]}
+    assert len(first) == pp.MAX_NEW
+    assert {b.sound.key for b in pp.plan_beds(vs, [WIND], made=first)[0]} == first  # the next mix asks for no other
+    whistle = [shot(1, 0, 10, cand("A stationmaster blowing his whistle"))]
+    assert events(whistle, new_left=0)[0] == []
+
+
+@pytest.mark.parametrize("words", [
+    "he was hanged at dawn", "the airship crashed in flames", "the mine collapsed on them",
+    "fire swept through the ward", "they were shot at the wall", "slaves were sold here"])
+def test_a_crowd_never_cheers_under_a_disaster(words: str) -> None:
+    square = [shot(1, 0, 12, cand("Crowds cheering in the square"))]
+    assert plan(square, said("the town came out to see", 0, 9))[0]
+    assert plan(square, said(words, 0, 9))[0] == []
 
 
 def test_no_new_sound_for_a_loss_a_silent_picture_or_words_alone() -> None:
@@ -283,7 +310,12 @@ def test_no_new_sound_for_a_loss_a_silent_picture_or_words_alone() -> None:
 
 def test_a_new_event_effect_is_planned_for_a_thing_shown_sounding() -> None:
     got, _ = events([shot(1, 0, 10, cand("A stationmaster blowing his whistle"))])
-    assert got[0].sound.id == "new/picture_whistle" and 0 < got[0].cost_usd < 0.01
+    assert got[0].sound.id.startswith("new/picture_whistle_") and 0 < got[0].cost_usd < 0.01
+    tolls = [shot(1, 0, 10, cand("A church bell tolls over the square"))]
+    vs = pp.scene_views(ShotList(project_id="t", duration=10, shots=tolls), Narration(audio_path="x", duration=10, words=[]))
+    want = pp.plan_events(vs, [], [], [], [], [])[0][0].sound
+    made = want.model_copy(update={"id": "made", "file": "made.wav"})
+    assert pp.plan_events(vs, [made], [], [], [], [])[0][0].sound.id == "made"  # known again by its own words
     assert events([shot(1, 0, 10, cand("A brass whistle on a chain"))])[0] == []
 
 
@@ -371,12 +403,27 @@ def test_switched_on_the_plan_lists_every_sound_and_the_voice_wins(tmp_path: Pat
     bell = next(r for r in rows if r["kind"] == "event")
     assert bell["shots"] == ["shot_005"] and bell["level_db"] <= -20.0
     assert all(r["depicts"] and r["reason"] and r["cost_usd"] == 0.0 for r in rows)
-    ship = next(r for r in plan_["picture_sounds_skipped"] if r["sound_id"] == "new/picture_ship")
+    ship = next(r for r in plan_["picture_sounds_skipped"] if r["sound_id"].startswith("new/picture_ship_"))
     assert "not made" in ship["why"] and ship["prompt"] and ship["cost_usd"] > 0  # offline: planned, never bought
     assert plan_["qa"]["faults"] == [], plan_["qa"]["faults"]  # the own sound took over from the bed without a step
     crowd = next(b for b in plan_["qa"]["beds"] if b["place"].startswith("crowd"))
     assert abs(crowd["rel_db"] - (-30.0)) < 2.5
     assert "| 36.0 to 50.0 s | bed |" in qa and "Left out:" in qa
+
+
+def test_the_plan_shows_what_was_paid_and_a_second_mix_pays_nothing(tmp_path: Path, settings: Any,
+                                                                     monkeypatch: Any) -> None:
+    monkeypatch.setattr(library.elevenlabs_sfx, "generate", lambda *a: (b"x", 300.0))
+    monkeypatch.setattr(library, "decode", lambda data, channels: noise(12) * 0.3)
+    try:
+        for paid in (0.0546, 0.0):
+            plan_, qa, _ = film(tmp_path, settings, True)
+            ship = next(r for r in plan_["picture_sounds"] if "ship" in r["sound_id"])
+            assert ship["cost_usd"] == pytest.approx(paid) and f"{paid:.3f} USD paid" in qa
+            assert len(plan_["picture_sounds_made"]) == 1
+        assert len(library.bought()) == 1
+    finally:
+        library._PAID.pop(threading.get_ident(), None)
 
 
 def test_picture_sounds_rise_only_in_a_long_pause() -> None:

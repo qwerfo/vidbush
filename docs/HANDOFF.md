@@ -1577,11 +1577,11 @@ archive clip's own sound when it measures as clean. Music, room tone and graphic
 Read the plan in the Sound section of `qa_report.md` (a table) or in `work/sound_plan.json`:
 
 - `picture_sounds`: `t`, `end`, `kind` (bed, event, own), `sound_id`, `depicts`, `reason`, `level_db` (relative to the
-  narration), `cost_usd` (estimated, 0 for a sound that existed), `shots`.
+  narration), `cost_usd` (paid in this mix, 0 for a sound that existed), `shots`.
 - `picture_sounds_skipped`: every sound considered and left out, with `why`. A sound that was planned and could not be
   made carries its `prompt` and price. A sound that is not made changes nothing else in the mix.
 
-A new sound is made only when nothing in the library fits, at most three a film (about 0.055 USD a bed), through the
+A new sound is made only when nothing in the library fits, at most three a film over all its mixes (about 0.055 USD a bed; `picture_sounds_made` lists them), through the
 same path as every other library sound, and is stored under its description. A wrong choice is corrected in the
 library: a sound's `name`, `depicts` and `suits` decide what it matches, `review_status` "refused by Adam" ends it.
 

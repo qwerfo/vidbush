@@ -228,7 +228,7 @@ def usable_bed(settings: Settings, place: str, log: JsonLogger, wanted: Any = No
     for snd in found:
         if bed_ready(root, snd, log):
             return snd
-    if len(found) >= MAX_TAKES:
+    if len(found) >= (1 if wanted else MAX_TAKES):
         log.warn("no steady bed for this place in the library; leaving it without one", place=place, takes=len(found))
         return None
     snd = library.ensure(settings, "bed", place, log, variant=len(found), wanted=wanted)
@@ -292,9 +292,10 @@ def track_table(folder: Path, log: JsonLogger) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------- picture sounds
 
 def plan_pictures(narration: Narration, shotlist: ShotList, scenes: list[sp.SceneInfo], quiets: list[sp.QuietSpan],
-                  cfg: Any, settings: Settings, work_dir: Path, log: JsonLogger
+                  cfg: Any, settings: Settings, work_dir: Path, log: JsonLogger, made: list[str]
                   ) -> tuple[list[Any], list[Any], list[Any], list[dict[str, Any]]]:
-    """(beds, event effects, clips that keep their own sound, what was left out) from what the pictures show."""
+    """(beds, event effects, clips that keep their own sound, what was left out) from what the pictures show. made:
+    keys of the sounds earlier mixes of this film had made."""
     from . import library, picture_plan as pp
     from .own_sound import plan_own
     root = library_root_of(settings)
@@ -309,7 +310,7 @@ def plan_pictures(narration: Narration, shotlist: ShotList, scenes: list[sp.Scen
     beds, events = [], []
     if cfg.ambience:  # room tone is for quiet moments, never for a picture
         beds, no = pp.plan_beds(vs, [s for s in sounds if s.category == "bed" and s.place != "room_tone"],
-                                lambda s: pp.is_new(s) or bed_ready(root, s, log))
+                                lambda s: pp.is_new(s) or bed_ready(root, s, log), made)
         skipped += no
     if cfg.effects:  # the graphic effects belong to graphics; a clip with its own sound needs no other
         graphic = [e.t for e in sp.plan_effects(shotlist, narration, quiets)[0]]
@@ -317,16 +318,34 @@ def plan_pictures(narration: Narration, shotlist: ShotList, scenes: list[sp.Scen
         events, no = pp.plan_events([v for v in vs if v.shot.id not in heard],
                                     [s for s in sounds if s.category == "effect" and s.key not in library.EFFECTS],
                                     narration.words, quiets, scenes, graphic,
-                                    new_left=pp.MAX_NEW - len({b.sound.id for b in beds if pp.is_new(b.sound)}))
+                                    new_left=pp.MAX_NEW - len({*made, *(b.sound.key for b in beds if pp.is_new(b.sound))}),
+                                    made=made)
         skipped += no
     return beds, events, own, sorted(skipped, key=lambda r: r["t"])
 
 
-def unmade(p: Any, t: float, shots: list[str]) -> dict[str, Any]:
-    """The skipped line of a planned sound that is not there: what to make, and what it would cost."""
+def paid_for(p: Any, since: int) -> float:
+    """USD this mix has paid for a planned sound (0 when the library already held it)."""
+    from . import library
+    return round(sum(e.cost_usd for e in library.bought(since) if e.note == f"{p.sound.category} {p.sound.key}"), 4)
+
+
+def unmade(p: Any, t: float, shots: list[str], made: bool, paid: float) -> dict[str, Any]:
+    """The skipped line of a planned sound that does not play: what to make and what it would cost, or what was paid
+    for a sound that turned out unusable."""
     return {"t": round(t, 3), "shot_id": shots[0], "sound_id": p.sound.id, "depicts": p.sound.depicts,
-            "why": "planned, but not made (offline, no key or not usable)" if not p.sound.file else "could not be read",
-            "prompt": p.sound.prompt, "cost_usd": p.cost_usd}
+            "why": "could not be read" if p.sound.file else "made, but not usable" if made else
+            "planned, but not made (offline or no key)",
+            "prompt": p.sound.prompt, "cost_usd": paid if made else p.cost_usd, "paid_usd": paid}
+
+
+def made_before(work_dir: Path) -> list[str]:
+    """Keys of the sounds earlier mixes of this film had made: a film may have a few made, not a few per mix."""
+    from .sound_qa import load_plan
+    try:
+        return list(load_plan(work_dir).get("picture_sounds_made", []))
+    except (OSError, ValueError):
+        return []
 
 
 def picture_row(p: Any, snd: Any, level_db: float, cost: float = 0.0) -> dict[str, Any]:
@@ -405,11 +424,18 @@ def build_sound(narration: Narration, script: Script, shotlist: ShotList, brand:
     amb = np.zeros((n, 2), dtype=np.float32)
     amb_rows, amb_skipped = [], []
     chosen: dict[str, Any] = {}  # one bed choice (and at most one generation) per place per render
-    pic_rows, pic_skipped, bought = [], [], set()
+    pic_rows, pic_skipped, billed = [], [], set()
+    since = len(library.bought())
+    made: list[str] = []  # keys of the sounds earlier mixes of this film had made
+
+    def was_made(p: Any) -> tuple[bool, float]:
+        paid = paid_for(p, since)
+        return bool(paid) or p.sound.key in made, paid
     pic_beds, pic_events, pic_own = [], [], []
     if cfg.picture_sounds:  # these beds take the place of the ones read from the shot description
+        made = made_before(work_dir)
         pic_beds, pic_events, pic_own, pic_skipped = plan_pictures(narration, shotlist, scenes, quiets, cfg, settings,
-                                                                   work_dir, log)
+                                                                   work_dir, log, made)
         pic_gain = curve([(t, db_to_amp(v)) for t, v in sp.music_gain_points(speech, duration, 0.0, PICTURE_OPEN_DB)],
                          n)[:, None]  # the voice wins: the rise is gone before the first word after a pause
         beds = [sp.AmbienceBed(b.sound.id, b.start, b.end, b.shots, b.reason) for b in pic_beds]
@@ -436,7 +462,8 @@ def build_sound(narration: Narration, script: Script, shotlist: ShotList, brand:
         if snd is None:
             amb_skipped.append({"place": place, "start": a, "end": b, "why": "no bed in the library and none generated"})
             if place in wanted:
-                pic_skipped.append(unmade(wanted[place], a, shots))
+                pic_skipped.append(unmade(wanted[place], a, shots, *was_made(wanted[place])))
+                billed.add(place)
             continue
         path = Path(snd.file) if Path(snd.file).is_absolute() else library.library_root(settings) / snd.file
         lo, hi = max(0.0, a - ein / 2), min(duration, b + eout / 2)
@@ -450,8 +477,8 @@ def build_sound(narration: Narration, script: Script, shotlist: ShotList, brand:
         _place(amb, sig * (gain * env)[:, None], lo)
         if place in wanted:
             p = next(p for p in pic_beds if p.sound.id == place and p.start == a)
-            cost = 0.0 if p.sound.file or place in bought else p.cost_usd
-            bought.add(place)
+            cost = 0.0 if place in billed else paid_for(p, since)
+            billed.add(place)
             pic_rows.append(picture_row(p, snd, db, cost=cost))
         amb_rows.append({"place": place, "start": round(a, 3), "end": round(b, 3), "file": str(path), "id": snd.id,
                          "level_db": db, "ease_in_s": ein, "ease_out_s": eout, "review_status": snd.review_status,
@@ -508,7 +535,7 @@ def build_sound(narration: Narration, script: Script, shotlist: ShotList, brand:
             log.warn("effect could not be read, skipped", id=snd.id, error=str(e)[:200])
             sig = None
         if sig is None:
-            pic_skipped.append(unmade(p, p.start, p.shots))
+            pic_skipped.append(unmade(p, p.start, p.shots, *was_made(p)))
             continue
         i0 = int(round(p.start * SR))
         sig = sig[: max(0, n - i0)] * pic_gain[i0: i0 + len(sig)]
@@ -517,7 +544,7 @@ def build_sound(narration: Narration, script: Script, shotlist: ShotList, brand:
         level = round(cfg.effects_db - trim, 1)
         fx_rows.append({"t": p.start, "kind": snd.key, "shot_id": p.shots[0], "file": str(path), "id": snd.id,
                         "level_db": level, "review_status": snd.review_status, "reason": p.reason})
-        pic_rows.append(picture_row(p, snd, level, cost=p.cost_usd))
+        pic_rows.append(picture_row(p, snd, level, cost=paid_for(p, since)))
     fx_rows.sort(key=lambda r: r["t"])
 
     # sum, normalise, stems
@@ -555,6 +582,8 @@ def build_sound(narration: Narration, script: Script, shotlist: ShotList, brand:
     if cfg.picture_sounds:
         plan["picture_sounds"] = sorted(pic_rows, key=lambda r: r["t"])
         plan["picture_sounds_skipped"] = sorted(pic_skipped, key=lambda r: r["t"])
+        plan["picture_sounds_made"] = sorted({*made, *(p.sound.key for p in [*pic_beds, *pic_events]
+                                                       if not p.sound.file and paid_for(p, since))})
     plan["qa"] = measure_mix(work_dir, plan, speech, quiets, [(w.start, w.end) for w in narration.words])
     write_json(work_dir / "sound_plan.json", plan)
     (work_dir / "sound_qa.md").write_text(qa_markdown(plan), encoding="utf-8")

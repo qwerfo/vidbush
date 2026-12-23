@@ -1098,7 +1098,11 @@ One line each: the decision and why.
 - Second searches do not start before sourcing has ended: they share the search budgets, so an early start could change what the later shots find.
 - The stills of the repeat ruling are still made one by one. The model film needs almost none, and making them early could buy a still nobody uses.
 - Finished shots are written to work/sourced until their stage is saved, so a stopped stage does not cut their frames again. An operator who re-sources a shot always gets a new search.
-- A stopped packaging stage keeps the thumbnail background it had bought.
+- A kept shot is used again only under the same brand rules, search settings and own library.
+- A stopped packaging stage keeps the thumbnail background it had bought. `--force packaging` buys a new one.
+- Scores made ahead count only in the run that made them. A later run asks again, free from the reply cache, so a changed judge prompt or model never meets old verdicts.
+- A shot in its second search waits for an earlier shot's still only when that still decides whether a picture can be borrowed.
+- No more than eight shots load preview pictures at once, as before: with sixteen, archive.org would have refused some.
 
 ### Sound matched to the picture
 - Off by default (`sound.picture_sounds`). When on, beds chosen from the pictures replace the place beds; music, room tone and graphic effects stay.
@@ -1109,11 +1113,15 @@ One line each: the decision and why.
 - Words of death, disaster or battle near a shot allow only neutral air, and no single effects.
 - A single effect needs the thing and its action in the picture's own evidence, at most one a minute, each sound once a film, 12 dB under the words it overlaps.
 - An archive clip keeps its own sound only when it is steady, holds no tones and has a speech probability of at most 0.25. Film from before 1927 counts as silent.
-- At most three new sounds a film, with their price in the plan; none for a loss or for an AI picture.
+- At most three new sounds a film over all its mixes, with what was paid in the plan; none for a loss or for an AI picture.
+- A new sound is stored for the scene it was made for. Another film finds it by its description, never by its subject alone.
+- The list of words that mark a loss is generous (fire, crash, shot, collapse): a false hit costs a sound, a miss would put a cheering crowd under a disaster.
 - Sections cut from long films carry no sound track, so own sound stays rare. Downloading the track for every section would cost every film for a feature that is off.
 
 ### Housekeeping
 - `python -m vidbush cleanup` only lists; `--delete` deletes. It keeps what the current shot list, every recorded edit and every other project's shot list name.
+- A film edited before the log named its segments keeps all of them: nobody can tell which ones an undo needs.
+- A film whose folder another project works in through a link is cleaned only when that project is finished and at rest too.
 - A film is finished when every stage is done or skipped. A project whose status says running, or whose shot list cannot be read, is left alone.
 - Each edit now records the segments the film showed before it, so an undo after a clean-up needs no new render.
 - A script refused as too short takes its refused replies out of the reply cache. A film that is stuck already needs two resumes: one to drop them, one to ask again.

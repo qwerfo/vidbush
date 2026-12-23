@@ -241,6 +241,11 @@ def trim_effect(x: np.ndarray, floor_db: float = -45.0) -> np.ndarray:
 _PAID: dict[int, list[CostEntry]] = {}  # by thread (one mix each): generated sounds not in a cost report yet
 
 
+def bought(since: int = 0) -> list[CostEntry]:
+    """The sounds this thread has paid for and not yet written to a cost report, from the since-th on."""
+    return _PAID.get(threading.get_ident(), [])[since:]
+
+
 def flush_costs(ctx: Any) -> None:
     """Write the sounds this thread's mix generated into the project's cost report."""
     for entry in _PAID.pop(threading.get_ident(), []):

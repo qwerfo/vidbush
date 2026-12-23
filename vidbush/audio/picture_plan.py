@@ -7,9 +7,10 @@ younger than the picture's period, and at a moment of loss only neutral air may 
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Collection, Optional
 
 from ..judge.ruling_fill import _COLD, _MADE, _PEOPLE, _middle, shot_years
 from ..models import Narration, ShotList
@@ -29,7 +30,15 @@ _LOSS = re.compile(
     r"sinking|shipwreck\w*|wreck\w*|victims?|casualt\w+|wounded|massacre\w*|genocide|atrocit\w+|execut(?:ed|ion)\w*|"
     r"murder\w*|slaughter\w*|disasters?|catastroph\w+|traged\w+|tragic\w*|earthquakes?|famines?|starv\w+|epidemics?|"
     r"outbreaks?|plague|bomb\w*|torpedo\w*|explosions?|battles?|attack\w*|invasion|memorials?|suffer\w*|refugees?|"
-    r"devastat\w+|destroyed)\b", re.I)
+    r"devastat\w+|destroyed|"
+    # generous on purpose: a false hit costs a sound, a miss puts a cheering crowd under a hanging
+    r"crash\w*|collaps\w*|hanged|hangings?|gallows|lynch\w*|burn(?:s|ed|t|ing)?|fires?|flames?|ablaze|inferno|flood\w*|"
+    r"avalanches?|landslides?|hurricanes?|tornado\w*|cyclones?|tsunamis?|capsiz\w*|sinks?|sunk|lost at sea|missing|"
+    r"slave\w*|enslave\w*|gassed|gassing|poison\w*|assassinat\w*|strangl\w*|stabb\w*|suicides?|tortur\w*|"
+    r"bod(?:y|ies) (?:of|were|was|lay)|lifeless|fatal\w*|injur\w+|trapped|deport\w*|holocaust|"
+    r"concentration camps?|terror\w*|riots?|ambush\w*|shelled|shelling|shrapnel|"
+    r"(?:was|were|been|being|got|is|are) shot|shot (?:dead|down|at|him|her|them|himself|herself|and killed)|"
+    r"shoot(?:s|ings?)?)\b", re.I)
 # not neutral: a voice, a crowd, a machine or a blow; under a loss it would comment or make a show of it
 _LIVELY = re.compile(r"\b(murmur\w*|chatter\w*|talking|voices?|cheer\w*|applau\w*|clap\w*|laugh\w*|footsteps?|footfall|"
                      r"music|engines?|motors?|machine\w*|guns?|shots?|bells?|storm\w*|thunder\w*|crash\w*|roar\w*|"
@@ -147,6 +156,14 @@ def is_new(sound: Sound) -> bool:
     return sound.id.startswith(NEW)
 
 
+def _for_this(sound: Sound) -> Sound:
+    """A planned sound under a key of this very scene: another film's ship in a gale is no ship at a pier."""
+    if not is_new(sound):
+        return sound
+    key = f"{sound.key}_{hashlib.sha1(sound.prompt.encode()).hexdigest()[:6]}"
+    return sound.model_copy(update={"id": NEW + key, "place" if sound.category == "bed" else "effect": key})
+
+
 def _made_for(view: View, found: "re.Match[str]", category: str) -> Sound:
     """The record of a sound to be made for what the picture shows, in the picture's own words. It is stored under
     this record, so the next film finds it by its description."""
@@ -181,10 +198,11 @@ def _run(vs: list[View], ok: list[dict[str, Fit]], i: int, sound: Sound) -> list
     return got
 
 
-def plan_beds(vs: list[View], sounds: list[Sound], usable: Callable[[Sound], bool] = lambda s: True
-              ) -> tuple[list[PictureSound], list[dict[str, Any]]]:
+def plan_beds(vs: list[View], sounds: list[Sound], usable: Callable[[Sound], bool] = lambda s: True,
+              made: Collection[str] = ()) -> tuple[list[PictureSound], list[dict[str, Any]]]:
     """(beds, what was left out and why). A shot no library sound fits, but whose picture shows something with a steady
-    sound, asks for one to be made; at most MAX_NEW of those are planned. None is made for a thing whose
+    sound, asks for one to be made; at most MAX_NEW of those are planned, the ones earlier mixes of the film had made
+    (made: their keys) included. None is made for a thing whose
     library sound was refused: a new one would contradict the picture in the same way."""
     weights = subjects(sounds)
     skipped: list[dict[str, Any]] = []
@@ -214,7 +232,7 @@ def plan_beds(vs: list[View], sounds: list[Sound], usable: Callable[[Sound], boo
             i += 1
             continue
         fit, run = best
-        beds.append(PictureSound("bed", float(vs[i].shot.start), float(vs[run[-1]].shot.end), fit.sound,
+        beds.append(PictureSound("bed", float(vs[i].shot.start), float(vs[run[-1]].shot.end), _for_this(fit.sound),
                                  [vs[j].shot.id for j in run], f"the picture shows {evidence(vs[i], fit.hits)}"
                                  + (f"; {len(run)} shots share the setting" if len(run) > 1 else "")))
         i = run[-1] + 1
@@ -222,7 +240,9 @@ def plan_beds(vs: list[View], sounds: list[Sound], usable: Callable[[Sound], boo
     for b in beds:
         if is_new(b.sound):
             heard[b.sound.id] = heard.get(b.sound.id, 0.0) + b.end - b.start
-    kept = set(sorted(heard, key=heard.get, reverse=True)[:MAX_NEW])
+    had = {NEW + key for key in made}
+    longest = sorted(heard.keys() - had, key=lambda i: (-heard[i], i))
+    kept = had | set(longest[:max(0, MAX_NEW - len(had))])
     for b in [b for b in beds if is_new(b.sound) and b.sound.id not in kept]:
         beds.remove(b)
         skipped.append({"t": b.start, "shot_id": b.shots[0], "sound_id": b.sound.id, "depicts": b.sound.depicts,
@@ -254,8 +274,8 @@ def _landing(shot: Any, words: list[Any]) -> float:
 
 
 def _acts(text: str) -> set[str]:
-    """Stems of the words that say something happens (ringing, passing)."""
-    return {stem(w) for w in norm_tokens(text) if w.endswith(("ing", "ed")) and len(w) > 5}
+    """Stems of the words that say something happens (ringing, passing, tolls)."""
+    return {stem(w) for w in norm_tokens(text) if (w.endswith(("ing", "ed")) and len(w) > 5) or re.fullmatch(_DOES, w)}
 
 
 def _happens(sound: Sound, view: View, hits: list[str]) -> bool:
@@ -266,11 +286,12 @@ def _happens(sound: Sound, view: View, hits: list[str]) -> bool:
 
 def plan_events(vs: list[View], sounds: list[Sound], words: list[Any], quiets: list[sp.QuietSpan],
                 scenes: list[sp.SceneInfo], taken: list[float],
-                usable: Callable[[Sound], bool] = lambda s: True, new_left: int = MAX_NEW
+                usable: Callable[[Sound], bool] = lambda s: True, new_left: int = MAX_NEW, made: Collection[str] = ()
                 ) -> tuple[list[PictureSound], list[dict[str, Any]]]:
     """Single effects for events a picture clearly shows. Clearly is the thing and what it does, both in what
     the picture itself is known to show, never in a video's title. None near a quiet clause, at a loss or in a scene
-    about one; each sound plays once in a film. taken: the times of the graphic effects."""
+    about one; each sound plays once in a film. taken: the times of the graphic effects. new_left: how many sounds
+    may still be made besides those of earlier mixes (made, their keys)."""
     weights = subjects(sounds)
     purpose = {s.id: s.purpose for s in scenes}
     out: list[PictureSound] = []
@@ -278,10 +299,11 @@ def plan_events(vs: list[View], sounds: list[Sound], words: list[Any], quiets: l
     for v in vs:
         seen = View(v.shot, v.direct, v.direct, v.spoken, {w: x for w, x in v.words.items() if x == 1.0})
         found = [f for f in fits(seen, sounds, weights) if _happens(f.sound, v, f.hits)]
-        moment = _MOMENT.search(v.direct) if not found and not v.why_not and \
-            sum(is_new(e.sound) for e in out) < new_left else None
+        moment = _MOMENT.search(v.direct) if not found and not v.why_not else None
         if moment:
-            found = [Fit(_made_for(v, moment, "effect"), 1.0, list(things(moment.group(0))))]
+            new = _for_this(_made_for(v, moment, "effect"))
+            if new.key in made or sum(is_new(e.sound) and e.sound.key not in made for e in out) < new_left:
+                found = [Fit(new, 1.0, list(things(moment.group(0))))]
         if not found:
             continue
         t = _landing(v.shot, words)
