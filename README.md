@@ -24,6 +24,7 @@ python -m vidbush revise demo "make the first 30 seconds faster and replace shot
 python -m vidbush swap demo 12 path/to/my_clip.mp4
 python -m vidbush learn-style reference.mp4 my_style
 python -m vidbush resume demo
+python -m vidbush cleanup                 # space old segments of finished films take; --delete frees it
 python -m vidbush doctor
 ```
 

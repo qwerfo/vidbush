@@ -389,6 +389,12 @@ to one shot changes only that shot's hash, so only that segment re-renders.
 `work/render_stats.json` records how many segments were rendered and how
 many came from cache on the last assembly.
 
+Old segments stay until `python -m vidbush cleanup [project ...] --delete`
+(`vidbush/jobs/cleanup.py`; without `--delete` it only lists them). It frees
+the segments and prepared stills (`segments/_stills`) of finished films that
+no shot list, kept snapshot, recorded edit (`segments` in `work/edits.jsonl`)
+or other project refers to.
+
 ### Reply cache
 
 Every LLM and vision reply (`Seats.llm_json`, `llm_text`, `vision_json`) is

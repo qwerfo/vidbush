@@ -414,6 +414,11 @@ def framed_image(im: Any, w: int, h: int, vis_h: int, max_scale: float = FRAMED_
     return Image.fromarray(ground[..., :3])
 
 
+def still_key(fingerprint: str, crop: Optional[list[float]], w: int, h: int, vis: int) -> str:
+    """File name (without .png) of a prepared still; jobs/cleanup.py asks it which stills are still in use."""
+    return stable_hash("still-9", fingerprint, crop, w, h, vis)
+
+
 def _prepare_still(path: Path, crop: Optional[list[float]], kb: dict[str, float], settings: Settings,
                    cache_dir: Path, vis_h: Optional[int] = None) -> np.ndarray:
     """RGB array of the still: EXIF upright, cropped, cover resized with every face whole (or blur filled when
@@ -424,7 +429,7 @@ def _prepare_still(path: Path, crop: Optional[list[float]], kb: dict[str, float]
     zmax = max(kb["zoom0"], kb["zoom1"], 1.0)
     w, h = int(np.ceil(r.width * zmax)), int(np.ceil(r.height * zmax))
     vis = int(np.ceil((vis_h or r.height) * zmax))
-    key = stable_hash("still-9", content_fingerprint(path), crop, w, h, vis)
+    key = still_key(content_fingerprint(path), crop, w, h, vis)
     cached = cache_dir / f"{key}.png"
     if cached.exists():
         return np.asarray(Image.open(cached).convert("RGB"))
