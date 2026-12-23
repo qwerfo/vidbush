@@ -412,7 +412,7 @@ class MapComp(CompBase):
 
     def _build_sprites(self) -> None:
         pal = self.pal
-        f = font("SemiBold", self.px(28))
+        f = font("SemiBold", self.type_px(28))
         self.marker_pills = [pill(m.label, f, pal.rgb("panel_text"), pal.rgb("panel"), self.px(14), self.px(8),
                                   accent=pal.rgb("accent")) if m.label else None for m, _ in self.markers]
         halo = mix(pal.rgb("land"), pal.rgb("bg"), 0.3)
@@ -422,9 +422,9 @@ class MapComp(CompBase):
             size, weight, tr = sizes.get(lb.size, sizes["medium"])
             text = lb.text.upper() if lb.size == "large" else lb.text
             self.label_sprites.append((lb, self.proj.uv(np.array([[lb.lat, lb.lon]], np.float64)),
-                                       halo_text(text, self.px(size), weight, pal.rgb("text"), halo, tr,
+                                       halo_text(text, self.type_px(size), weight, pal.rgb("text"), halo, tr,
                                                  max(2, self.px(4)))))
-        rf = font("SemiBold", self.px(26))
+        rf = font("SemiBold", self.type_px(26))
         self.route_pills = [pill(r.label, rf, pal.rgb("panel_text"), pal.rgb("panel"), self.px(12), self.px(7))
                             if r.label else None for r, _ in self.routes]
         self.arrow_pills = [pill(a.label, rf, pal.rgb("panel_text"), pal.rgb("panel"), self.px(12), self.px(7))
@@ -436,7 +436,7 @@ class MapComp(CompBase):
     def _title_sprite(self) -> Optional[Sprite]:
         if not self.p.title:
             return None
-        f, ln = fit_text(self.p.title.upper(), "Bold", self.px(40), self.W * 0.55, 1, self.px(22), 0.08)
+        f, ln = fit_text(self.p.title.upper(), "Bold", self.type_px(40), self.W * 0.55, 1, self.type_px(22), 0.08)
         return pill(ln[0], f, self.pal.rgb("panel_text"), self.pal.rgb("panel"), self.px(24), self.px(14),
                     0.08 * f.size, accent=self.pal.rgb("accent"))
 

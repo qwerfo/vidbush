@@ -443,11 +443,16 @@ class CompBase:
         """Design pixels at 1080p to output pixels."""
         return int(round(v * self.k))
 
+    def type_px(self, v: float) -> int:
+        """Font size: design pixels, never under the house floor (house.MIN_LABEL_PX)."""
+        from .house import MIN_LABEL_PX
+        return max(self.px(v), int(round(MIN_LABEL_PX * self.H / 1080.0 * self.ui_scale)))
+
     def _note_sprite(self, note: str) -> Optional[Sprite]:
         note = (note or "").strip()
         if not note:
             return None
-        f, lines = fit_text(note, "Medium", self.px(21), self.W * 0.45, 1, self.px(13))
+        f, lines = fit_text(note, "Medium", self.type_px(21), self.W * 0.6, 1, self.type_px(13))
         col = self.pal.rgb("muted") if not self.transparent else (235, 235, 235)
         return text_sprite(lines[0], f, col, tracking=f.size * 0.02, shadow=0.6 if self.transparent else 0.0)
 

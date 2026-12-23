@@ -319,6 +319,7 @@ class LayoutComp:
         """A text sprite in house type that fits max_w: shrinking to the floor in `lines` lines, then up to
         `most` lines, and only then cut after a whole word."""
         t = text.upper() if caps else text
+        floor = max(floor, MIN_LABEL_PX)  # no caller can go under what a phone shows readably
         size = self.fs(base, floor)
         for n in range(lines, max(lines, most) + 1):
             f, ln = fit_text(t, weight, size, max_w or self.bw, n, self.fs(floor, floor), tracking_em if caps else 0.0)

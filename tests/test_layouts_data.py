@@ -131,7 +131,7 @@ def test_line_values_never_overlap_and_years_keep_their_distance():
 
 
 def test_a_timeline_reaches_the_margin_and_runs_downward_in_a_narrow_panel():
-    texts = [f"{1900 + 10 * i}: Harbour closed by the ice for the winter {i}" for i in range(5)]
+    texts = [f"{1900 + 10 * i}: Harbour closed by the ice for the winter {i}" for i in range(4)]
     c = _comp("timeline", "event", texts, 1920, 1080)
     assert not c.down and c._extent(9.0) == c.box[2]
     w, h = comp_class(LayoutKind.timeline).panel_share(c.spec)

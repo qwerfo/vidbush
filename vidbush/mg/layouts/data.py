@@ -2,7 +2,7 @@
 
 Each follows the pictures.py pattern: setup() measures and builds sprites once, draw() places them from
 the cues, nothing shows before the first cue. Type goes through fs() at the house floors (cells and labels
-40 px, titles 56 px full frame and 40 px in a panel), so a panel is as readable as the full layout.
+42 px, titles 56 px full frame and 42 px in a panel), so a panel is as readable as the full layout.
 setup() also records `need`, the content size (w, h) it needs at those floors, and `ok` (no text had to
 be cut), which panel_share() uses to choose a panel size that fits its own content.
 
@@ -29,6 +29,7 @@ from .base import LayoutComp, LayoutJob
 from .panel import NEVER
 from .timing import Cue
 
+PANEL_ROOM = 0.84  # share of the tallest panel its content may take (the rest is margin and SLACK)
 SLACK = 1.08  # panels get this much room over their measured need, so content breathes
 HIDDEN = NEVER / 2  # a cue at or after this is never shown (stage 2 while a panel): left out of the layout
 _NUM = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
@@ -296,6 +297,7 @@ class DataComp(LayoutComp):
             align: str = "left") -> Sprite:
         """Text fitted to max_w: shrink to the floor, wrap to `lines`; a cut (ellipsis) marks the layout not ok."""
         t = text.upper() if caps else text
+        floor = max(floor, MIN_LABEL_PX)
         want = self.fs(base, floor)
         f, ln = fit_text(t, weight, want, max_w or self.bw, lines, self.fs(floor, floor), tracking_em)
         if f.size < want:
@@ -693,7 +695,7 @@ class Table(DataComp):
             f0, h0 = font("Medium", floor_sz), font("SemiBold", floor_sz)
             two = fixed + sum(max([_min2(r[c], f0) for r in body] + [_min2(hdr[c].upper(), h0, trh * floor_sz)]) for c in range(nc))
             lines = len(body) + (1 if self.header else 0)
-            if self.title_h + lines * (2.3 * floor_sz + 2 * self.pady) <= (self.share_max[1] - 0.05) * self.job.height:
+            if self.title_h + lines * (2.3 * floor_sz + 2 * self.pady) <= PANEL_ROOM * self.share_max[1] * self.job.height:
                 one = max(0.4 * self.job.width, two)
         self.need_w(one)
         if deficit > 0:
@@ -832,7 +834,7 @@ class Timeline(DataComp):
         one = fixed + max(text_width(ev["lab"], fl) for ev in order)
         mingap = self.fs(14, 8)
         two = self.title_h + len(order) * (2.3 * fl.size + mingap)  # tall with every label on two lines
-        self.need_w(one if one <= 0.34 * W or two > (self.share_max[1] - 0.05) * self.job.height else
+        self.need_w(one if one <= 0.34 * W or two > PANEL_ROOM * self.share_max[1] * self.job.height else
                     max(0.34 * W, fixed + max(_min2(ev["lab"], fl) for ev in order)))
         for ev in order:
             hist = ev["cue"] is None

@@ -1096,3 +1096,5 @@ One line each: the decision and why.
 - A map of a single place shows its whole state or country (up to about 12 by 20 degrees), else 4.5 degrees of land around it: a dot on a few miles of coast said nothing.
 - Nothing bounces: markers, dots and numbers ease in and settle.
 - A panel may not touch any letter of burned-in text, and covering part of the subject counts against a position.
+- Smallest type is 38 px (labels) and 42 px (sentences, cells) at 1080p, chosen for a phone; the drawing code raises any smaller request, older map and chart cards included. A test draws every layout and checks it.
+- The source note of an older chart card has its own line under the axis.
