@@ -80,8 +80,9 @@ class Claims:
         self.clauses: list[Clause] = segment(script, narration)
         self.sentence: list[int] = self._sentences()
         self.by_beat: dict[str, list[int]] = {}
-        for k, c in enumerate(self.clauses):
-            self.by_beat.setdefault(c.beat, []).append(k)
+        for k, c in enumerate(self.clauses):  # a short clause may hold the end of one beat and the start of the next
+            for b in dict.fromkeys([c.beat, *[b for b, (x, y) in spans.items() if min(y, c.end) - max(x, c.start) > 0.2]]):
+                self.by_beat.setdefault(b, []).append(k)
         self.stems = [content_stems(c.text) for c in self.clauses]
         spoken: dict[str, int] = {}
         for st in self.stems:

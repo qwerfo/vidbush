@@ -117,3 +117,12 @@ def test_two_pictures_of_one_long_clause_keep_the_order_of_their_words() -> None
     c, nar = claims(ideas, long)
     shown = [p.idea for p in P.place_pictures(c, 0.0, nar.duration + 1.0, profile(), random.Random(1))]
     assert shown.index(1) < shown.index(0)
+
+
+def test_a_picture_for_words_inside_a_clause_of_two_beats_still_has_a_place() -> None:
+    texts = ["Every cup on this long street starts with arabica, robusta, or liberica.",
+             "They hit hard. A small cup of the first one carries less than the second one ever did."]
+    ideas = [VisualIdea(beat_id="b001", family="footage", intent="Beans pouring", anchor="Every cup"),
+             VisualIdea(beat_id="b002", family="still", intent="Barista at a counter", anchor="They hit hard")]
+    c, _nar = claims(ideas, texts)
+    assert all(i in c.home for i in range(2))
