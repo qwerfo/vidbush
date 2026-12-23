@@ -757,6 +757,7 @@ class SoundStyle(Model):
     effects_db: float = -20.0  # graphic effects: felt more than heard
     ambience: bool = True
     effects: bool = True
+    picture_sounds: bool = False  # beds and rare single effects chosen from what the chosen picture shows
 
 
 class MotionStyle(Model):

@@ -228,6 +228,8 @@ def qa_markdown(plan: dict[str, Any]) -> str:
              f"- Mix {q['lufs']} LUFS, true peak {q['true_peak']} dBTP, longest dead air {q['longest_dead_air_any_s']} s.",
              f"- Shortest ramps (s): " + ", ".join(f"{k} {v}" for k, v in q["shortest_ramps_s"].items()) + ".",
              ""]
+    if "picture_sounds" in plan:
+        lines += picture_table(plan)
     if q["faults"]:
         lines += ["Faults:", ""] + [f"- {f}" for f in q["faults"]] + [""]
     else:
@@ -235,6 +237,19 @@ def qa_markdown(plan: dict[str, Any]) -> str:
     lines.append("Every music section, change, quiet, bed and effect with its time, file, level and reason: "
                  "work/sound_plan.json.")
     return "\n".join(lines) + "\n"
+
+
+def picture_table(plan: dict[str, Any]) -> list[str]:
+    """Every sound chosen for a picture, readable: time, sound, reason, level and what it cost."""
+    rows, out = plan["picture_sounds"], plan["picture_sounds_skipped"]
+    cell = lambda s: " ".join(str(s).split()).replace("|", "/")[:110]  # noqa: E731
+    lines = [f"Sounds matched to the picture: {len(rows)}, {sum(r['cost_usd'] for r in rows):.3f} USD of new sounds "
+             f"(estimated). Left out: {len(out)}, each with its reason in work/sound_plan.json.", ""]
+    if rows:
+        lines += ["| time | kind | sound | reason | level | USD |", "|---|---|---|---|---|---|"]
+        lines += [f"| {r['t']:.1f} to {r['end']:.1f} s | {r['kind']} | {cell(r['depicts'])} | {cell(r['reason'])} | "
+                  f"{r['level_db']} dB | {r['cost_usd']:.3f} |" for r in rows] + [""]
+    return lines
 
 
 def qa_section(work_dir: Path) -> str:
