@@ -173,8 +173,10 @@ def _ai_background(concept: str, ctx: Any, out_dir: Path) -> Path:
     prompt = _ai_background_prompt(concept)
     out = ctx.work / "thumbs" / "ai_background.png"
     note = out.with_suffix(".json")  # written after the picture: a stopped packaging stage does not buy it again
+    extra = getattr(ctx, "extra", {})
+    again = "packaging" in extra.get("forced", ()) and not extra.get("edit_render")  # asked for by hand: a new picture
     try:
-        if out.is_file() and read_json(note).get("prompt") == prompt:
+        if not again and out.is_file() and read_json(note).get("prompt") == prompt:
             return out
     except (OSError, ValueError, AttributeError):
         pass
