@@ -13,10 +13,15 @@ A prepared still is only a cache: no file names it. It is kept when its key (ren
 the picture of a shot on a kept shot list.
 
 Only a finished film is touched: done or needs_review, every stage done, final.mp4 on disk, no live lock. Links
-and junctions are never followed: some projects share folders with another one.
+and junctions are never followed: some projects share folders with another one. The project that owns a shared folder
+is cleaned only when every project linked to it is finished and at rest too.
+
+An edit from before the log named the segments it replaced could show any file, so such a film keeps its segments.
 """
 from __future__ import annotations
 
+import contextlib
+import json
 import math
 import os
 import re
@@ -32,6 +37,7 @@ from .paths import read_rebased, stored_root
 
 SEGMENT = re.compile(r"[0-9a-f]{20}\.mp4")
 STILL = re.compile(r"[0-9a-f]{20}\.png")
+UNNAMED = "an edit from before the log named its segments"
 REPARSE_POINT = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT: a symlink or a junction (Path.is_symlink misses junctions)
 
 
@@ -77,22 +83,51 @@ def _refs(root: Path) -> dict[str, set[str]]:
             "undo of an edit": names([edits] if edits.exists() else [])}
 
 
+def _edits_unnamed(root: Path) -> bool:
+    """True when an applied edit does not say which segments the film showed before it."""
+    log = root / "work" / "edits.jsonl"
+    lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    edits = [json.loads(line) for line in lines if line.strip()]
+    return any(e.get("status") == "applied" and "segments" not in e for e in edits)
+
+
+def _linked_here(settings: Settings, project_id: str) -> list[str]:
+    """The other projects that work in this one's folders through a link."""
+    own = (output_dir(settings) / project_id).resolve()
+    out = []
+    for pid in project_ids(settings):
+        work = output_dir(settings) / pid / "work"
+        used = [p.resolve() for p in (work.parent, work, work / "segments", work / "segments" / "_stills")]
+        if pid != project_id and any(own == p or own in p.parents for p in used):
+            out.append(pid)
+    return out
+
+
 def scan(settings: Settings, project_id: str, refs: dict[str, dict[str, set[str]]]) -> Scan:
     """What can be freed in this project now. Reads only; refs (segment_refs) covers the other projects."""
     root = output_dir(settings) / project_id
     out = Scan(project_id)
     try:
         project = read_rebased(root / "project.json", Project, project_id, root, _old_roots(root))
-        out.skipped = _not_finished(root, project)
+        out.skipped = _not_finished(root, project) or _is_linked(root)
+        films = {project_id: project}
+        for pid in [] if out.skipped else _linked_here(settings, project_id):
+            other = output_dir(settings) / pid
+            films[pid] = read_rebased(other / "project.json", Project, pid, other, _old_roots(other))
+            busy = _not_finished(other, films[pid])
+            out.skipped = out.skipped or (f"{pid} works in its folder: {busy}" if busy else "")
         if out.skipped:
             return out
         why = _refs(root)
         why["another project"] = {n for pid, r in refs.items() if pid != project_id for ns in r.values() for n in ns}
         seg_dir = root / "work" / "segments"
+        rest = UNNAMED if any(_edits_unnamed(output_dir(settings) / pid) for pid in films) else ""
         for path, size in _files(seg_dir, SEGMENT):
-            _sort(out, path, size, next((k for k, names in why.items() if path.name in names), ""))
+            _sort(out, path, size, next((k for k, names in why.items() if path.name in names), rest))
         stills = _files(seg_dir / "_stills", STILL)
-        wanted = _wanted_stills(settings, project, root, [p for p, _ in stills]) if stills else set()
+        wanted = {n for pid, film in films.items()
+                  for n in _wanted_stills(settings, film, output_dir(settings) / pid, [p for p, _ in stills])} \
+            if stills else set()
         for path, size in stills:
             _sort(out, path, size, "stills of kept shots" if path.name in wanted else "")
     except (OSError, ValueError) as e:  # a shot list that cannot be read may refer to any file
@@ -125,6 +160,10 @@ def _not_finished(root: Path, project: Project) -> str:
     pending = [n for n, r in project.stages.items() if r.status not in (StageStatus.done, StageStatus.skipped)]
     if pending:
         return f"stages not done: {', '.join(pending)}"
+    return ""
+
+
+def _is_linked(root: Path) -> str:
     linked = [p for p in (root, root / "work", root / "work" / "segments") if _is_link(p)]
     return f"{linked[0]} is a link to another folder" if linked else ""
 
@@ -177,16 +216,18 @@ def _wanted_stills(settings: Settings, project: Project, root: Path, stills: lis
             for fp in [content_fingerprint(resolve_media(path, settings))] for frame in frames}
 
 
-def delete(settings: Settings, listed: Scan, refs: dict[str, dict[str, set[str]]]) -> tuple[dict[Path, int], list[str]]:
+def delete(settings: Settings, listed: Scan) -> tuple[dict[Path, int], list[str]]:
     """Delete the listed files under the project lock: (files deleted with their bytes, problems).
 
-    The project is scanned again once the lock is held; a file that is needed by now stays."""
+    Every project is read again once the lock is held; a file that is needed by now stays."""
     root = output_dir(settings) / listed.project
     gone: dict[Path, int] = {}
     problems: list[str] = []
     try:
-        with lock.project_lock(root, listed.project, owner=f"cleanup {listed.project}"):
-            now = scan(settings, listed.project, refs)
+        with contextlib.ExitStack() as held:
+            for pid in [listed.project, *_linked_here(settings, listed.project)]:
+                held.enter_context(lock.project_lock(output_dir(settings) / pid, pid, owner=f"cleanup {listed.project}"))
+            now = scan(settings, listed.project, segment_refs(settings))
             if now.skipped:
                 return gone, [f"{listed.project}: {now.skipped}"]
             for path in listed.free:
@@ -198,7 +239,7 @@ def delete(settings: Settings, listed: Scan, refs: dict[str, dict[str, set[str]]
                     gone[path] = now.free[path]
                 except OSError as e:
                     problems.append(f"{path}: {e.strerror or e}")
-    except lock.ProjectBusy as e:
+    except (lock.ProjectBusy, OSError, ValueError) as e:
         problems.append(str(e))
     return gone, problems
 

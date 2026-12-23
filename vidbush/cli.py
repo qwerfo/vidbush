@@ -257,7 +257,7 @@ def cmd_cleanup(settings: Settings, args: argparse.Namespace) -> int:
     if not args.delete:
         print("nothing was deleted; pass --delete to free this space")
         return 0
-    results = [cleanup.delete(settings, s, refs) for s in scans if s.free]
+    results = [cleanup.delete(settings, s) for s in scans if s.free]
     for _, problems in results:
         for p in problems:
             print(f"not deleted: {p}", file=sys.stderr)

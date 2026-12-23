@@ -147,7 +147,7 @@ def test_a_file_that_cannot_be_deleted_or_is_needed_by_now_is_reported(settings,
     root = _film(settings, "a", (OLD, NOW, SNAP, EDIT))
     listed = cleanup.scan(settings, "a", {})
     write_json(root / "work" / "judge.shotlist.json", _shotlist(SNAP))  # an operator put a kept list back meanwhile
-    gone, problems = cleanup.delete(settings, listed, {})
+    gone, problems = cleanup.delete(settings, listed)
     assert {p.name for p in gone} == {OLD, EDIT} and len(problems) == 1 and "in use now" in problems[0]
     (root / "work" / "segments" / OLD).write_bytes(b"x")
     real = Path.unlink
@@ -207,3 +207,36 @@ def test_an_edit_undone_after_the_cleanup_renders_nothing(settings, run_cli):
     assert run_cli("--delete")[0] == 0
     swap("p1")
     assert render() == 0  # and forward again
+
+
+def test_a_folder_another_project_works_in_is_cleaned_only_when_that_one_is_at_rest(settings, run_cli):
+    root, other = _film(settings, "a"), _film(settings, "b", ())
+    (other / "work" / "segments").rmdir()
+    _link(other / "work" / "segments", root / "work" / "segments")
+    listed = cleanup.scan(settings, "a", cleanup.segment_refs(settings))
+    assert {p.name for p in listed.free} == {OLD}
+    _finish(other, "running")  # it rendered a segment its shot list does not name yet
+    (root / "work" / "segments" / SNAP).write_bytes(b"x")
+    assert cleanup.delete(settings, listed) == ({}, ["a: b works in its folder: status is running"])
+    code, out = run_cli("--delete")
+    assert code == 0 and "a: skipped, b works in its folder" in out and _names(root) == {OLD, NOW, SNAP}
+    _finish(other)
+    assert run_cli("a", "--delete")[0] == 0 and _names(root) == {NOW}
+
+
+def test_what_other_projects_wrote_since_the_list_was_made_counts(settings):
+    root, other = _film(settings, "a"), _film(settings, "b", ())
+    listed = cleanup.scan(settings, "a", cleanup.segment_refs(settings))
+    write_json(other / "work" / "judge.shotlist.json", _shotlist(OLD))
+    gone, problems = cleanup.delete(settings, listed)
+    assert not gone and "in use now" in problems[0] and _names(root) == {OLD, NOW}
+
+
+def test_an_edit_that_does_not_name_its_segments_keeps_them_all(settings, run_cli):
+    root = _film(settings, "a")
+    log = root / "work" / "edits.jsonl"
+    log.write_text(json.dumps({"op": "swap_shot", "status": "applied"}) + "\n", encoding="utf-8")
+    code, out = run_cli("--delete")
+    assert code == 0 and f"keep  1 files (0.0 MB): {cleanup.UNNAMED}" in out and _names(root) == {OLD, NOW}
+    log.write_text(json.dumps({"op": "swap_shot", "status": "failed"}) + "\n", encoding="utf-8")
+    assert run_cli("--delete")[0] == 0 and _names(root) == {NOW}
