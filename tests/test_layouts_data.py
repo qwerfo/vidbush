@@ -90,3 +90,50 @@ def test_panel_share_fits_at_floors():
     wide = TL.model_copy(update={"elements": [E(role="event", text=f"{1900 + 10 * i}: Harbour closed by the ice again {i}")
                                               for i in range(5)]})
     assert comp_class(LayoutKind.timeline).panel_share(wide)[0] > comp_class(LayoutKind.timeline).panel_share(TL)[0]
+
+
+def test_values_with_size_words_and_short_forms():
+    from vidbush.mg.layouts.data import compact_value, without_unit
+    assert parse_value("Profit: 1.2 million")[2] == 1_200_000 and parse_value("Debt: $3bn")[2] == 3e9
+    assert parse_value("Height: 828 m")[2] == 828 and parse_value("Cost: $5m")[2] == 5e6 and parse_value("Temp: -3%")[2] == -3
+    assert compact_value("3,400,000 people") == "3.4M people" and compact_value("$1.25 million") == "$1.25M"
+    assert compact_value("480,000") == "480K" and compact_value("1,480") == "1,480"
+    assert without_unit("158,000 men") == "158,000" and without_unit("82%") == "82%" and without_unit("2 million") == "2 million"
+
+
+def _comp(kind: str, role: str, texts: list[str], W: int, H: int, panel: bool = False):
+    spec = LayoutSpec(kind=kind, elements=[E(role=role, text=t) for t in texts], title="Trade")
+    job = _job(spec, [0.0] * len(texts))
+    job.width, job.height = 1920, 1080
+    return comp_class(spec.kind)(job, W, H, panel)
+
+
+def test_negative_bars_grow_left_of_zero_and_a_bar_without_a_number_is_never_drawn():
+    c = _comp("chart", "bar", ["North: -14%", "Capital: 9%", "South: 27%"], 1920, 1080)
+    f = c.render(150)
+    assert c.x0 > c.box[0] + 0.3 * c.bw  # 14 of 41 points lie left of zero
+    y = int(c.items[0]["by"] + c.dy + c.bt / 2)
+    left, right = f[y, int(c.x0 + c.dx - 60)].astype(int), f[y, int(c.x0 + c.dx + 60)].astype(int)
+    assert left.sum() > right.sum() + 100
+    assert _comp("chart", "bar", ["North: 4", "South: unknown"], 1920, 1080).job.missing
+
+
+def test_line_values_never_overlap_and_years_keep_their_distance():
+    pts = ["1890: 125000", "1900: 480000", "1910: 1250000", "1920: 990000", "1930: 2150000", "1940: 1875000", "1950: 3400000"]
+    for W, H, panel in ((1920, 1080, False), (900, 560, True)):
+        c = _comp("chart", "point", pts, W, H, panel)
+        boxes = [(it["vat"][0], it["vat"][1], it["vat"][0] + it["vs"].w, it["vat"][1] + it["vs"].h) for it in c.items if it["vat"]]
+        assert len(boxes) == 7 or panel
+        assert all(b[0] >= c.box[0] - 1 and b[2] <= c.box[2] + 1 for b in boxes)
+        assert not any(a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1] for i, a in enumerate(boxes) for b in boxes[:i])
+    x = [it["x"] for it in _comp("chart", "point", ["1998: 20", "2008: 140", "2009: 44", "2020: 110"], 1920, 1080).items]
+    assert x[1] - x[0] > 2 * (x[2] - x[1])
+
+
+def test_a_timeline_reaches_the_margin_and_runs_downward_in_a_narrow_panel():
+    texts = [f"{1900 + 10 * i}: Harbour closed by the ice for the winter {i}" for i in range(5)]
+    c = _comp("timeline", "event", texts, 1920, 1080)
+    assert not c.down and c._extent(9.0) == c.box[2]
+    w, h = comp_class(LayoutKind.timeline).panel_share(c.spec)
+    p = _comp("timeline", "event", texts, int(1920 * w), int(1080 * h), True)
+    assert p.down and p.fits() and w < 0.45

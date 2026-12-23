@@ -4,6 +4,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from vidbush.mg.layouts.base import LayoutJob, cover
@@ -71,8 +72,8 @@ def test_panel_with_under_3_s_before_the_cut_is_dropped_not_clipped():
     spec = LayoutSpec(kind="table", elements=[LayoutElement(role="row", text="a", anchor="a")])
     job = LayoutJob(spec=spec, cues=[Cue(0, 3.75, 4.0, 4.4, True)], duration=6.5)
     assert _panel_window(job, "panel", 6.5) is None  # 2.5 s from the first word to the cut
-    start, end = _panel_window(job, "panel", 7.5)
-    assert start == 3.75 and end == 7.0  # 3 s from the first word, not to the cut
+    start, end = _panel_window(job, "panel", 9.0)
+    assert start == 3.75 and end == pytest.approx(8.0)  # its last word plus the hold, not the cut
 
 
 def test_crop_keeps_a_face_near_the_edge_whole():

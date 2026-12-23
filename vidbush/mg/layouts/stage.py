@@ -503,6 +503,8 @@ def _plan_panel(shot: Shot, job: LayoutJob, pres: str, previous: str, ctx: Any) 
     share = panel_share(job.spec, dict(job.extra, pictures={i: r.path for i, r in job.pictures.items()}))
     size = (share[0] * W, share[1] * H)
     complete_early(job, OUT_S)
+    if pres != "panel_then_expand" and not _fits(job, size):  # (an expanding panel hides what it has no room for yet)
+        return None, "its content does not fit a panel at a readable size"
     change = change_time(job, pres)
     if pres == "full_then_dock":  # the panel rests only after the dock; read the picture over that time
         lo = min(job.duration, change + DOCK_S)

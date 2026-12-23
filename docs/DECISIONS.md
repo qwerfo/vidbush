@@ -1089,3 +1089,7 @@ One line each: the decision and why.
 - A panel stays 3.6 s after its last word (was 2.5), so the whole graphic is complete for at least 3 s before it fades. Elements that come too late enter earlier, 0.2 s apart, in spoken order.
 - While a panel changes size the content swaps in one frame, never a cross-fade: the fade showed every word twice.
 - A panel that expands fills the whole frame when there are no letterbox bars; its content stays above the caption band.
+- Bars in a panel have the label left and the value right above a bar of the panel's full width, so the panel is only as wide as its words. Negative bars grow left from a zero line. A bar without a number is not drawn: the graphic is dropped and flagged.
+- "1.2 million" and "$3bn" are read at their full size, so they compare truly with "800,000".
+- Dated points on a line stand at their years. Values that do not fit are written short (3.4M). A line that goes up and down has its peak in amber; one that only rises or falls, its turning point.
+- A long timeline in a panel runs downward. A panel whose content does not fit at a readable size goes full frame instead of losing its last rows.

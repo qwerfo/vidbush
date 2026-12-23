@@ -115,7 +115,8 @@ def fit_text(text: str, weight: str, size: float, max_w: float, max_lines: int =
             if max_lines > 1:
                 lines = wrap(_hyphenate(text, f, max_w, tr), f, max_w, tr)
             if len(lines) > max_lines or text_width(lines[0], f, tr) > max_w:
-                lines = lines[:max_lines - 1] + [_truncate(lines[max_lines - 1], f, max_w, tr)]
+                last = min(len(lines), max_lines) - 1
+                lines = lines[:last] + [_truncate(lines[last], f, max_w, tr)]
             return f, lines
         s *= 0.94
 
