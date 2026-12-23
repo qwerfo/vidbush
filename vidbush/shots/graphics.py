@@ -29,6 +29,7 @@ from .rules import PLAIN
 
 LEAD_S = 0.3  # a graphic enters this long before its first word
 WHOLE_S = 3.7  # Adam: whole for at least 3 s. The last part needs about 0.5 s from its words to be drawn
+ROUTE_S = 1.7  # a route is drawn for about a second, so its words last at least this long: whole for 3 s after it
 AFTER_S = 2.5  # it leaves this long after its last words (the renderer's own hold)
 MOVE_S = 5.8  # a panel that changes size stays at least this long
 GAP_S = 5.0  # seconds of plain picture between two graphics
@@ -63,6 +64,7 @@ _THINGS = {"road", "ice", "ridge", "wall", "hose", "trail", "route", "park", "sh
 _AFTER = {"off", "over", "out", "into", "to", "for", "at", "across", "inside", "from", "under", "apiece", "each", "aboard"}
 _GROUPS = {"divisions", "battalions", "companies", "regiments", "brigades", "squadrons", "fleets", "teams", "crews",
            "families", "armies", "units", "groups", "corps"}  # many in one: never set against a count of single things
+_FATES = {"lost", "killed", "captured", "destroyed", "saved", "rescued", "raised", "sank", "sunk", "wounded"}
 _RATES = {"day", "week", "month", "year", "hour", "minute", "night"}
 _DETERMINERS = {"a", "an", "the", "its", "his", "her", "their", "one", "this", "that"}
 _LIST_OPENS = {"with", "from", "of", "between", "like", "into", "for", "grow", "sell", "make"}  # a list of things follows
@@ -357,6 +359,19 @@ def count_of(words: Sequence[Word], k: int, b: int) -> tuple[str, int]:
     return "", k
 
 
+def fate_of(words: Sequence[Word], a: int, lo: int) -> str:
+    """'lost' for 'The air force lost around a hundred aircraft': without it the number says the opposite. Only what
+    happened: 'might rescue', 'never lost' and 'had not saved' give ''."""
+    j = lo - 1
+    while j >= a and bare(words[j].text) in _HEDGES:
+        j -= 1
+    w = bare(words[j].text) if j >= a else ""
+    before = {bare(x.text) for x in words[max(a, j - 3):j]}
+    if w not in _FATES or before & {"never", "not", "nearly", "almost"} or any(x.endswith("n't") for x in before):
+        return ""
+    return "sunk" if w == "sank" else w
+
+
 def rate_of(words: Sequence[Word], k: int, b: int) -> str:
     """'a day' when the words within reach after k say 'in a single day', 'every day' or 'a day'."""
     low = [bare(w.text) for w in words[k + 1:min(b, k + 7) + 1]]
@@ -459,6 +474,8 @@ def number_graphics(rd: _Reader) -> list[Graphic]:
                 text += " of " + re.sub(r"^.*['’]s\s+", "", whole).lower()  # '82% of communities'
             elif rate := rate_of(rd.words, q.hi, b):
                 text += f" {rate}"
+            elif fate := fate_of(rd.words, a, q.lo):
+                text += f" {fate}"
             if label:
                 parts, title = [("row", label, q.lo, end)], text
             else:
@@ -648,6 +665,9 @@ def list_graphics(rd: _Reader) -> list[Graphic]:
                 bare(x[0].split()[-1]) in I.CONCRETE | {"food"} or x[0].endswith("s") for x in run))
             joined = bare(rd.words[run[-1][1] - 1].text) in ("and", "or")
             opened = run[0][1] > a and bare(rd.words[run[0][1] - 1].text) in _LIST_OPENS
+            if bare(rd.words[min(run[-1][2] + 1, b)].text) in ("combined", "together") or bare(
+                    rd.words[run[-1][2]].text) in ("combined", "together"):
+                continue  # a sum ('bigger than Yosemite and Switzerland combined'), and three names show no size
             same = same or joined and opened and not any(known) and all(_one_word(x[0].lower()) for x in run)
             if same:  # places, or things: a person, a town and a state in one breath are no list
                 out.append(rd.graphic(LayoutKind.table, [("row", t, lo, hi) for t, lo, hi in run], 1.8,
@@ -769,6 +789,8 @@ def _map(rd: _Reader, idea: VisualIdea, spec: MotionSpec, marks: list[dict], spa
         low = {bare(w) for w in text.split()}
         via = (routes[0].get("via") if routes else "") or next((v for v, ws in _VIAS if low & set(ws)), "")
         end = near.get(y) or near.get(x) or (centre, min(centre + 1, rd.sent[s][1]))
+        while end[1] < b and rd.words[end[1]].end < rd.words[end[0]].start + ROUTE_S:
+            end = (end[0], end[1] + 1)
         parts.append(("route", f"{x} to {y}" + (f" by {via}" if via and via not in ("line", "arc") else ""), *end))
         if miles and _fits(miles[0], ends, routes):
             parts.append(("distance", _distance(miles[0]), miles[0].lo, miles[0].hi))
@@ -884,7 +906,7 @@ def attach(shots: list[Shot], kept: Sequence[Graphic], locked: frozenset[str] = 
             lost.append(f"{g.key} at {g.first:.1f} s: " + ("a cut falls inside it" if s is None else "its shot is taken"))
             continue
         s.layout = g.spec
-        heard = content_stems(" ".join(w.text for w in words if s.start <= w.start < g.last_end))
+        heard = content_stems(" ".join(w.text for w in words if s.start <= w.start < g.last + 0.6))
         if g.spec.presentation == "full_then_dock" and heard & content_stems(" ".join([s.intent, *s.must_show])):
             g.spec.presentation = "panel"
         s.layout_at = round(max(0.0, g.on - s.start), 3)

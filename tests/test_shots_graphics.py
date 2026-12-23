@@ -174,7 +174,7 @@ def label(text: str) -> tuple[str, str]:
 
 def test_a_number_says_what_it_counts_or_stays_off() -> None:
     assert label("Three hundred men were back in Hull.") == ("300 men", "Back in Hull")
-    assert label("They lost about a hundred forty boats off the coast.") == ("140 boats", "Off the coast")
+    assert label("They counted about a hundred forty boats off the coast.") == ("140 boats", "Off the coast")
     assert label("A good picker brings in two hundred pounds of cherries in a single day.") == ("200 pounds a day", "Cherries")
     assert label("About forty percent of the state's villages aren't served by roads.") == ("40% of villages", "Not served by roads")
     assert not G.number_graphics(reader("The whole island would hold about twenty-nine people."))
@@ -209,3 +209,13 @@ def test_a_map_never_shows_half_of_a_list_or_a_voyage_over_land() -> None:
         return [[a[0] + (b[0] - a[0]) * k / 20, a[1] + (b[1] - a[1]) * k / 20] for k in range(21)]
     assert G._over_land(line((12.8, 45.0), (52.4, 4.9)), geo)  # Aden to Amsterdam
     assert not G._over_land(line((51.1, 1.4), (51.05, 2.3)), geo)  # Dover to Dunkirk
+
+
+def test_a_loss_is_called_a_loss_and_a_hope_is_not_called_a_fact() -> None:
+    assert label("The air force lost around a hundred and forty-five aircraft over Dunkirk.") == ("145 aircraft lost", "Over Dunkirk")
+    assert label("They never lost two hundred boats off the coast.") == ("200 boats", "Off the coast")
+    assert label("They hoped to rescue two hundred men off the coast.") == ("200 men", "Off the coast")
+
+
+def test_a_sum_is_no_list() -> None:
+    assert not G.list_graphics(reader("That is Yellowstone, Yosemite and Switzerland combined."))

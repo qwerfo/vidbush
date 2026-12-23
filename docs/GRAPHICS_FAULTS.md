@@ -34,3 +34,9 @@ touched. Shot numbers are those of the clip that showed the fault.
    cover its own route when small (Red Devil).
 8. **Overlay files are large.** The qtrle clips took about 150 MB per panel at 1080p: 15 of them filled 2.3 GB. A film
    with 25 graphics needs about 4 GB of work space for them.
+9. **A panel stays about 2.5 s after its last word although it has long been whole** (`PANEL_HOLD_S`). On the Renda,
+   338,000 men, November 2011 and 145 aircraft clips the extra time only hides the picture longer. Leaving 3 s after
+   the panel is complete, and no sooner than 0.8 s after its last word, would do.
+
+The same reader checked a second set of 16 after the plan fixes: 2 clips without a fault, 8 with small faults, 6 with a
+serious one. Four of those six are fault 1 (list over a face, November 2011, 338,000 men, Renda).

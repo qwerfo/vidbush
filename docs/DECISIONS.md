@@ -1112,3 +1112,5 @@ One line each: the decision and why.
   - a map that would leave out a place its sentence lists is not planned, and a sea route whose arc crosses land shows its two places without a line;
   - a date with its place is one small card, not a timeline: two dates on a line said "Nome" twice and not what happened;
   - "whole for 3 s" now counts from when the last part is drawn, 0.5 s after its words.
+- After its second round: a loss is called a loss ("145 aircraft lost"), but a hope is not ("might rescue forty-five thousand men" shows only the count); "X, Y and Z combined" is a sum and no list; a route map waits until its line has been whole for 3 s.
+- Lists stay in although the blind reader would drop them ("they only repeat the words"): the task asks for list graphics, so Adam decides on the reel.
