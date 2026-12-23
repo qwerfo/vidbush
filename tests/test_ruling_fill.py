@@ -118,3 +118,34 @@ def test_an_overlay_is_shown_whole_for_3_s_or_not_at_all(start_at, dur, kept, mo
     assert (out.overlay is not None) == kept
     if kept:
         assert out.duration - out.overlay.start_at == pytest.approx(3.0)
+
+
+def test_a_far_place_takes_a_picture_of_the_subject_before_one_of_nothing(monkeypatch):
+    """The words are in a far city: a dog team from the film's own country serves a shot about a dog; a still life
+    that shares only a word of the furniture never does."""
+    from vidbush.judge import ruling_fill as F
+    dogs = real("shot_001", 1, 1)
+    dogs.title, dogs.judge_reason = "Sled dogs in Lapland", "A team of dogs runs across snow."
+    glass = real("shot_002", 2, 2)
+    glass.title, glass.judge_reason = "Glass bottles", "Empty bottles on a table."
+    s = shot(0, 30.0, 4.0, [ai("shot_000", 1, 0)])
+    s.intent = "The dog in a glass case in a museum gallery"
+    donors = [shot(1, 200.0, 4.0, [dogs]), shot(2, 300.0, 4.0, [glass])]
+    film = F.film_of([s, *donors])
+    monkeypatch.setattr(F, "far_places", lambda film, said: {"cleveland"})
+    a = {x.cand.title: x for x in film.assets.values()}
+    assert F.fit(film, s, a["Sled dogs in Lapland"], 30.0, 34.0, last=True) > 0
+    assert F.fit(film, s, a["Glass bottles"], 30.0, 34.0, last=True) == 0
+    monkeypatch.setattr(F, "far_places", lambda film, said: set())
+    assert F.fit(film, s, a["Sled dogs in Lapland"], 30.0, 34.0, last=True) == 0  # at home the usual checks stand
+
+
+def test_a_weak_picture_of_its_own_gives_way_to_a_usable_one_of_the_film(monkeypatch):
+    weak = real("shot_000", 2, 2, score=38.0)
+    weak.reject_reason = "wrong_subject"
+    s = shot(0, 30.0, 4.0, [ai("shot_000", 1, 1, brief={"people": ["Ann Reed"]}), weak])
+    s.intent, s.must_show = "Fishing boats leaving a harbour at dawn", ["fishing boats", "harbour"]
+    said = say("the boats left the harbour", 30, 34)
+    out = run([s.model_copy(deep=True), far_shot("Fishing boats in a harbour")], said, monkeypatch)
+    assert out[0].selected_candidate().title == "Fishing boats in a harbour"
+    assert run([s], said, monkeypatch)[0].selected == weak.id  # nothing better in the film

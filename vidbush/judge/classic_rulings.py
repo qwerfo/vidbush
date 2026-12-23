@@ -266,14 +266,15 @@ def fix(shots: list[Shot], i: int, rules: list[str], ctx: Any, film: F.Film) -> 
             _split_off(shots, i, real, first, tag)
             return f"{s.id}: {tag}; {real.selected} takes {real.start} to {real.end}"
     c = _loose(shots, i)
-    if c is not None:
+    got = F.cover(film, shots, s) if c is not None and (c.score or 0.0) < F.FILM_MIN else []
+    if c is not None and not got:  # its own weak picture gives way to a usable one of the film
         _select(s, c, f"ruling:{tag}:loose_real")
         return f"{s.id}: {tag}; loosely related real {c.id}"
-    if not ai:  # hard: another take, else a new AI still where one may stand
+    if not ai and not got:  # hard: another take, else a new AI still where one may stand
         done = _other_take(shots, i, tag) or _new_still(shots, i, tag, ctx)
         if done:
             return done
-    got = F.cover(film, shots, s)
+    got = got or F.cover(film, shots, s)
     if got:
         s.candidates.append(got[0].candidates[0])
         _select(s, got[0].candidates[0], f"ruling:{tag}:film_real")

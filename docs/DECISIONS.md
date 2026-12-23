@@ -1041,3 +1041,5 @@ One line each: the decision and why.
 - A ship named after the place asked for ("USS Anchorage" for "Anchorage 1950s") is a homonym unless the query names the ship.
 - A face on one stored keyframe of several is left to the played frames. With the rule above, clips shown narrow on a fill fell from 58.8 s to 26.3 s over both films; 13.6 s of what is left holds real faces, the rest is a cliff and an engine room.
 - Segment cache seg-14 and layout cache layouts-12, because the crops and the map frames changed.
+- A shot's own weak real picture (judge score 30 to 44) gives way to a usable film picture: a hand on a leaf stood for a sled thrown over in a blizzard.
+- When the words are in a far place the film has no picture of, the last pass takes a film picture that visibly shows a word of the shot's subject, wherever it was taken: a dog team for the dog kept in Cleveland, instead of medicine bottles.

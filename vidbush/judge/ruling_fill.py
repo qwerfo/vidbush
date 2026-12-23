@@ -246,9 +246,10 @@ def holds(c: Candidate, start: float, end: float, earlier: float = 0.0) -> bool:
     return end - start <= limit + 1e-6 and can_cover(c, start, end, earlier=earlier)
 
 
-def fit(film: Film, s: Shot, a: Asset, start: float, end: float) -> float:
+def fit(film: Film, s: Shot, a: Asset, start: float, end: float, last: bool = False) -> float:
     """How well a film picture serves the words spoken over [start, end) of shot s: over 1 when it shares their
-    subject, over 0 when it only shows the setting, 0 when it does neither."""
+    subject, over 0 when it only shows the setting, 0 when it does neither. last: the words are in a far place the film
+    has no picture of, so one that shows a word of the subject serves wherever it was taken (a dog team for a dog)."""
     said = " ".join(w.text for w in spoken(film, start - 1.0, end + 1.0))
     brief = " ".join([said, s.intent, *s.must_show])
     want = _stems(brief) - _VERDICT
@@ -257,7 +258,7 @@ def fit(film: Film, s: Shot, a: Asset, start: float, end: float) -> float:
     if a.portrait and not names & {w[:5].lower() for w in re.findall(r"\b[A-Z][a-z]{3,}", a.cand.title)}:
         return 0.0
     far = far_places(film, said)
-    if a.places and film.words:
+    if a.places and film.words and not last:
         # words that name a place far off take a picture of that place; otherwise one of the scene's or the film's own
         scene = _flat(" ".join([brief, *s.queries]))
         if not (a.places & far if far else any(p in film.setting or f" {p} " in scene for p in a.places)):
@@ -274,6 +275,11 @@ def fit(film: Film, s: Shot, a: Asset, start: float, end: float) -> float:
     near = 0.15 if a.donor.beat_id == s.beat_id else 0.08 if a.donor.scene_id == s.scene_id else 0.0
     value = share + near + (0.1 if place else 0.0) + (a.cand.score or 0.0) / 400
     common = (shared - here) & a.title & brief_words
+    if last:
+        one = lambda ws: {w.rstrip("s") for w in ws}  # noqa: E731  dog, dogs
+        seen = one(_stems(_NOT_SHOWN.sub(" ", a.cand.judge_reason)))  # a title says much that is not on screen
+        common = one(want - here) & one(a.title) & one(brief_words) & seen
+        return value if far and common and not a.portrait else 0.0
     if share >= MIN_FIT and len(common) >= max(SUBJECT_WORDS, TITLE_SHARE * len(a.title - here)):
         return 1.0 + value
     if far and not a.places & far:
@@ -284,7 +290,7 @@ def fit(film: Film, s: Shot, a: Asset, start: float, end: float) -> float:
         if a.places:
             return 0.0
         # last choice, below any other: a picture of the film's place that carries one word of the shot's subject
-        return 0.5 * value if common and not a.portrait else 0.0
+        return 0.5 * value if common and place and not a.portrait else 0.0
     if a.portrait or not (place or (near and a.timeless)):
         return 0.0
     cold = bool(_COLD.search(around)) and bool(_COLD.search(a.text))
@@ -307,20 +313,27 @@ def _beside(shots: Sequence[Shot], s: Shot, key: str, c: Candidate, length: floa
 
 
 def film_pick(film: Film, shots: Sequence[Shot], s: Shot, start: float, end: float) -> Optional[Candidate]:
-    """The film's best real picture for [start, end) of s, as a copy for that span, or None."""
+    """The film's best real picture for [start, end) of s, as a copy for that span, or None. A second pass, only
+    when the first finds nothing, looks past places for a picture of the shot's subject."""
+    return _film_pick(film, shots, s, start, end) or _film_pick(film, shots, s, start, end, last=True)
+
+
+def _film_pick(film: Film, shots: Sequence[Shot], s: Shot, start: float, end: float,
+               last: bool = False) -> Optional[Candidate]:
     from .classic_rulings import _key
     best, top, best_at = None, 0.0, None
     seen = [_key(t) for t in shots]
     years = [y for t in shots if t.scene_id == s.scene_id for y in shot_years(t)]
     for k, a in film.assets.items():
-        if not period_ok(s, a, years) or not holds(a.cand, start, end):
+        undated = last and a.year is None and not _MADE.search(a.text) and not staged(a)
+        if not (undated or period_ok(s, a, years)) or not holds(a.cand, start, end):
             continue
         at = None
         if shown_near(shots, k, start, end, skip=(s,)):
             at = _beside(shots, s, k, a.cand, end - start) if start <= s.start + 1e-6 else None
             if at is None:
                 continue
-        v = fit(film, s, a, start, end)
+        v = fit(film, s, a, start, end, last)
         if v <= 0:
             continue
         # a picture the film has not shown yet comes first, inside its tier
