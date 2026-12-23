@@ -67,3 +67,10 @@ def test_a_thread_the_clock_wakes_reads_the_new_time() -> None:
     clock._moving[1] = [4.0, 10.0, Woken()]
     clock._step()
     assert seen == [1.0]
+
+
+def test_the_fingerprint_changes_with_a_pick_or_a_call() -> None:
+    def run(pick: str, n: int) -> M.Result:
+        return M.Result(1.0, 1.0, M.Counter({("judge", "score"): n}), [("shot_000", pick)], None)
+    assert M.fingerprint(run("a", 1)) == M.fingerprint(run("a", 1))
+    assert len({M.fingerprint(run(p, n)) for p, n in (("a", 1), ("b", 1), ("a", 2))}) == 3

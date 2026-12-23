@@ -576,6 +576,13 @@ def spend(r: Result) -> dict[str, int]:
     return dict(out)
 
 
+def fingerprint(r: Result) -> str:
+    """Equal for two runs that picked the same pictures, scores, flags and notes and asked the same of every seat and
+    source. Compare runs with fixed_search: a real search budget goes to whoever asks first."""
+    picks, calls = (hashlib.sha1(repr(x).encode()).hexdigest()[:12] for x in (r.picks, sorted(r.calls.items(), key=repr)))
+    return f"{len(r.picks)} picks {picks}, {sum(r.calls.values())} calls {calls}"
+
+
 def main(argv: Optional[list[str]] = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--check", type=int, nargs="*", metavar="RUN", help="measured runs by number, all without one")
@@ -584,6 +591,8 @@ def main(argv: Optional[list[str]] = None) -> None:
     ap.add_argument("--hard", type=float, default=World.hard)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--set", action="append", default=[], metavar="FIELD=NUMBER", help="another World field")
+    ap.add_argument("--picks", choices=("serial", "scheduled"), help="print a fingerprint of picks and calls, "
+                    "sourced and judged one shot after another or as the pipeline does")
     a = ap.parse_args(argv)
     if a.check is not None:
         for name, world, src, jud in [CHECKS[i] for i in a.check or range(len(CHECKS))]:
@@ -593,6 +602,13 @@ def main(argv: Optional[list[str]] = None) -> None:
         return
     more = {k: type(getattr(World, k))(float(v)) for k, v in (x.split("=") for x in a.set)}
     world = World(shots=a.shots, hard=a.hard, seed=a.seed, **more)
+    if a.picks:
+        world = replace(world, fixed_search=True, ahead=a.picks == "scheduled")
+        if a.picks == "serial":
+            registry._workers, director_loop.RESOLVE_WORKERS = lambda: 1, 1
+        r = simulate(world)
+        print(f"{world.shots} shots, seed {world.seed}, {a.picks}: {fingerprint(r)}, {r.total:.0f} min", flush=True)
+        return
     r = simulate(world)
     rest = sum(OTHER.values())
     print(f"{world.shots} shots, {world.hard:.0%} hard {more or ''}: sourcing {r.sourcing_min:.0f} min, judge {r.judge_min:.0f} min, "
