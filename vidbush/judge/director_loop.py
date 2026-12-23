@@ -32,7 +32,7 @@ from .. import prompt_set
 from ..providers.base import ProviderError
 from ..models import GENERATED_SOURCES, OVERLAY_TYPES, Candidate, Script, Shot, ShotList, ShotType, SourceKind
 from ..visuals.ai_images import needs_readable_text
-from .judge import (AI_PHOTO, DESIGNED, GRAPHIC, JUDGE_MOCK_FLAG, candidate_branding, is_real,
+from .judge import (AI_PHOTO, DESIGNED, GRAPHIC, JUDGE_MOCK_FLAG, JudgeOutage, candidate_branding, is_real,
                     picture_kind, score_many, source_value)
 from .prefilter import apply_prefilter
 
@@ -52,9 +52,10 @@ BORROWED_FLAG = "borrowed_from_beat"  # a real candidate taken from another shot
 BORROW_TRIES = 3  # beat candidates tried for one floor slot (each may cost a judge call)
 DESIGNED_FLAG = "designed_animation"  # marker on an ai_image shot whose pick is designed animation
 UNJUDGED_FLAG = "unjudged"  # nothing on the shot was judged (judge replies unusable): an unseen pick shipped
-SHOT_FLAGS = {"mock", "low_res", "small_archival", "nc_nd", "anachronism", "no_match_accepted",
+NO_PICTURE_FLAG = "no_picture"  # nothing sourced and the AI still failed: the fill before the render covers it
+SHOT_FLAGS = {"mock", "low_res", "small_archival", "nc_nd", "licence_unknown", "anachronism", "no_match_accepted",
               "standard_youtube_licence", NEEDS_MOTION_FLAG, BELOW_FLOOR_FLAG, BORROWED_FLAG, DESIGNED_FLAG,
-              UNJUDGED_FLAG}
+              UNJUDGED_FLAG, NO_PICTURE_FLAG}
 MAX_QUERIES = 6
 NAMED_PERSON_REJECT = "ai ruling: the moment is about a named real person"
 
@@ -136,7 +137,12 @@ def judge_and_select(shotlist: ShotList, ctx: Any) -> ShotList:
     threshold = float(ctx.settings.judge.threshold)
     active = [s for s in shotlist.shots if s.type != ShotType.motion_graphic]
     _seed_ai(active, ctx)
-    _prefilter_and_score([(s, c) for s in active for c in s.candidates if c.score is None], ctx)
+    todo = [(s, c) for s in active for c in s.candidates if c.score is None]
+    refused = _prefilter_and_score(todo, ctx) or []
+    # a generic http 400 or 404 is a refusal too: when nothing in the main pass got a score, the seat is broken, not the
+    # pictures (a local reject, the same text as reason and reject, never reached the judge)
+    if len(refused) > 1 and not any(c.score is not None and c.judge_reason != c.reject_reason for _, c in todo):
+        raise ProviderError(f"the judge refused all {len(refused)} candidates it was asked about: check the judge seat")
     for s in active:
         s.attempts = max(s.attempts, 1)
     failing = [s for s in active if not _passing(s, threshold)]
@@ -157,10 +163,11 @@ def judge_and_select(shotlist: ShotList, ctx: Any) -> ShotList:
 
 # ---------------------------------------------------------------- helpers: scoring state
 
-def _prefilter_and_score(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: Optional[int] = None) -> None:
-    """Local pre-filter first (hard rejects get score 0), then the vision judge on what is still unscored."""
+def _prefilter_and_score(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: Optional[int] = None) -> list[str]:
+    """Local pre-filter first (hard rejects get score 0), then the vision judge on what is still unscored.
+    Returns the ids the judge refused."""
     apply_prefilter([c for _, c in pairs], ctx.settings, ctx.log)
-    score_many([(s, c) for s, c in pairs if c.score is None], ctx, workers=workers)
+    return score_many([(s, c) for s, c in pairs if c.score is None], ctx, workers=workers)
 
 
 def _clean(c: Candidate, shot: Shot) -> bool:
@@ -199,21 +206,39 @@ def asset_key(c: Candidate) -> str:
 
 # ---------------------------------------------------------------- AI shots
 
+def _is_outage(e: Exception) -> bool:
+    """No judge, or no image provider, answered: the stage stops, so a resume makes the picture. A refused prompt
+    is not one: it would be refused again on every resume."""
+    return isinstance(e, JudgeOutage) or (isinstance(e, ProviderError) and "all providers failed" in str(e)
+                                          and not getattr(e, "refused", False))
+
+
 def _seed_ai(shots: list[Shot], ctx: Any) -> None:
-    """Director planned ai_image / ai_video shots get a generated still when they have none."""
+    """Director planned ai_image / ai_video shots get a generated still when they have none; a shot whose still
+    fails is left to _resolve and selection."""
     todo = [s for s in shots if s.type in AI_TYPES and not _ai_tried(s)]
     if not todo:
         return
+
+    def one(shot: Shot) -> None:
+        try:
+            add_ai(shot, ctx)
+        except Exception as e:  # noqa: BLE001  one refused prompt must not sink the stage
+            if _is_outage(e):
+                raise
+            ctx.log.warn("planned AI still failed", shot=shot.id, error=str(e)[:300])
+
     with ThreadPoolExecutor(max_workers=RESOLVE_WORKERS) as pool:
-        list(pool.map(lambda s: add_ai(s, ctx), todo))
+        list(pool.map(one, todo))
 
 
-def add_ai(shot: Shot, ctx: Any, prompt: Optional[str] = None) -> Optional[Candidate]:
+def add_ai(shot: Shot, ctx: Any, prompt: Optional[str] = None, reuse: bool = True) -> Optional[Candidate]:
     """Generate an AI still, judge it, and regenerate a failed one with what it must show and the judge's
     reason as direction, up to settings.judge.ai_retries times. Every take is appended; the best judged take
     is returned, None when no take could be judged (an unseen still is never handed out as a pick).
     A failed retry keeps the takes made so far; a failed first take raises.
-    A mock judge score is image statistics, not content, so it never buys a retry."""
+    A mock judge score is image statistics, not content, so it never buys a retry.
+    reuse=False (an operator reroll) never takes a still an earlier run made from the same prompt."""
     from ..visuals.ai_images import generate_ai_candidate
     threshold = float(ctx.settings.judge.threshold)
     retries = int(getattr(ctx.settings.judge, "ai_retries", 2))
@@ -221,7 +246,7 @@ def add_ai(shot: Shot, ctx: Any, prompt: Optional[str] = None) -> Optional[Candi
     problem = ""
     for take in range(1 + max(0, retries)):
         try:
-            cand = generate_ai_candidate(shot, ctx, prompt=prompt, problem=problem)
+            cand = generate_ai_candidate(shot, ctx, prompt=prompt, problem=problem, reuse=reuse)
         except Exception as e:  # noqa: BLE001  a later take failing keeps the earlier ones
             if not takes:
                 raise
@@ -286,6 +311,8 @@ def _resolve(shot: Shot, ctx: Any, threshold: float, siblings: Sequence[Shot] = 
                 shot.type = ShotType.ai_image
                 notes.append(f"converted to AI image at attempt {shot.attempts}")
             add_ai(shot, ctx)
+    except JudgeOutage:
+        raise
     except Exception as e:  # noqa: BLE001  keep what we have, selection still guarantees a pick
         ctx.log.warn("director loop attempt failed", shot=shot.id, error=str(e)[:300])
         notes.append(f"attempt {shot.attempts} failed: {type(e).__name__}")
@@ -297,7 +324,7 @@ def _requery(shot: Shot, ctx: Any) -> str:
     queries = requery_queries(shot, ctx, reasons)
     new = _source(shot, ctx, queries)
     added = add_candidates(shot, new)
-    _prefilter_and_score([(shot, c) for c in added], ctx, workers=2)
+    _prefilter_and_score([(shot, c) for c in added], ctx)
     shot.queries = _dedupe(shot.queries + queries, 24)
     ctx.log.info("requery", shot=shot.id, queries=queries, new_candidates=len(added))
     return f"requery ({', '.join(queries[:3])}) found {len(added)} new"
@@ -315,7 +342,7 @@ def requery_queries(shot: Shot, ctx: Any, reasons: list[str]) -> list[str]:
         raw = ctx.seats.llm_json("director", "requery", prompt_set.choose(REQUERY_SYSTEM, fable1=REQUERY_SYSTEM_FABLE1),
                                  user, ctx.stage or "judge")
     except ProviderError as e:  # BadJSON and transport failures included
-        if "all providers failed" in str(e):
+        if "all providers failed" in str(e) and not getattr(e, "refused", False):
             raise  # an outage, not a bad answer: no outage-time queries are written (as in judge.score_many)
         ctx.log.warn("requery seat failed, heuristic queries", shot=shot.id, error=str(e)[:300])
         raw = None
@@ -612,11 +639,13 @@ def _select_all(shotlist: ShotList, ctx: Any, threshold: float, notes: dict[str,
     foresaw wrongly (a still upstream failed, so the picks after it moved) is left unused."""
     with ThreadPoolExecutor(max_workers=RESOLVE_WORKERS) as pool:
         ahead = _Ahead(pool, ctx)
-        _select_pass(shotlist.model_copy(deep=True), _quiet(ctx), threshold, {}, ahead)
-        ahead.rehearsal = False
-        _select_pass(shotlist, ctx, threshold, notes, ahead)
-        for unused in ahead.stills.values():
-            unused.cancel()
+        try:
+            _select_pass(shotlist.model_copy(deep=True), _quiet(ctx), threshold, {}, ahead)
+            ahead.rehearsal = False
+            _select_pass(shotlist, ctx, threshold, notes, ahead)
+        finally:  # also when an outage stops the stage: the stills still queued would each wait it out
+            for unused in ahead.stills.values():
+                unused.cancel()
 
 
 def _select_pass(shotlist: ShotList, ctx: Any, threshold: float, notes: dict[str, list[str]],
@@ -625,7 +654,15 @@ def _select_pass(shotlist: ShotList, ctx: Any, threshold: float, notes: dict[str
     for shot in shotlist.shots:
         if shot.type == ShotType.motion_graphic:
             continue
-        _ensure_usable(shot, ctx, ahead)
+        try:
+            _ensure_usable(shot, ctx, ahead)
+        except Exception as e:  # noqa: BLE001  one shot without a picture must not sink the stage
+            if _is_outage(e):
+                raise
+            ctx.log.warn("no candidate and no AI still, shot left without a picture", shot=shot.id, error=str(e)[:300])
+            if NO_PICTURE_FLAG not in shot.flags:
+                shot.flags.append(NO_PICTURE_FLAG)
+            continue
         pick, accepted, repeat, below = _choose(shot, usage, threshold, ctx, _beat_siblings(shotlist.shots, shot),
                                                 ahead)
         _apply(shot, pick, accepted, notes.get(shot.id, []), repeat, below)
@@ -800,6 +837,8 @@ def _try_ai(shot: Shot, ctx: Any, ahead: Optional["_Ahead"] = None) -> bool:
     try:
         if (ahead.add_ai(shot) if ahead else add_ai(shot, ctx)) is None:
             return False  # no take could be judged: the least bad judged candidate stays the fallback
+    except JudgeOutage:
+        raise
     except Exception as e:  # noqa: BLE001  generation failure falls back to the least penalised repeat
         ctx.log.warn("AI still for a repeated segment failed", shot=shot.id, error=str(e)[:300])
         return False
@@ -844,8 +883,8 @@ def _apply(shot: Shot, pick: Candidate, accepted: bool, notes: list[str], repeat
     shot.flags = [f for f in shot.flags if f not in SHOT_FLAGS and f != SEGMENT_REPEAT_FLAG]
     if "mock" in pick.flags or JUDGE_MOCK_FLAG in pick.flags:
         shot.flags.append("mock")
-    shot.flags += [f for f in ("low_res", "small_archival", "nc_nd", "anachronism", "standard_youtube_licence",
-                               BORROWED_FLAG) if f in pick.flags]
+    shot.flags += [f for f in ("low_res", "small_archival", "nc_nd", "licence_unknown", "anachronism",
+                               "standard_youtube_licence", BORROWED_FLAG) if f in pick.flags]
     if accepted:
         shot.flags.append("no_match_accepted")
     if needs_readable_text(shot) and (accepted or picture_kind(pick) == AI_PHOTO):

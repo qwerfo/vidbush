@@ -136,3 +136,14 @@ def test_a_tall_still_with_the_pixels_to_cover_the_frame_fills_it(tmp_path, sett
     edge = img[200:880, 0:150].reshape(-1, 3)
     stripe = (np.abs(edge - [230, 200, 120]).sum(axis=1) < 60).mean()
     assert img.shape[:2] == (1080, 1920) and stripe > 0.03, "the picture's own stripes reach the frame edge"
+
+
+def test_a_clip_with_longer_audio_is_read_inside_its_picture(tmp_path) -> None:
+    clip = tmp_path / "long_audio.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=5", "-f", "lavfi",
+                    "-i", "sine=d=12", "-pix_fmt", "yuv420p", str(clip)], check=True)
+    cand = Candidate(id="c", source="local", local_path=str(clip), media="video", in_point=7.0, out_point=11.8)
+    plan = footage_plan(cand, clip, 4.0, FPS)
+    assert abs(plan.start - 1.0) < 0.05 and plan.hold == 0.0
+    plan = footage_plan(cand.model_copy(update={"in_point": 0.0}), clip, 8.0, FPS)
+    assert plan.hold > 1.0, "the frozen tail is measured, so the shot is flagged"

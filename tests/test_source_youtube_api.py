@@ -86,3 +86,34 @@ def test_budget_stops_new_downloads(tmp_path, monkeypatch):
 def test_client_never_puts_the_key_in_errors():
     c = youtube_api.VdaClient("SECRETKEY")
     assert "SECRETKEY" not in c._scrub("http 401 for https://p.savenow.to/x?apikey=SECRETKEY")
+
+
+def test_a_file_over_the_limits_is_dropped_and_not_fetched_again(tmp_path, monkeypatch):
+    gets = []
+
+    class Resp:
+        status_code = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return None
+
+        def raise_for_status(self):
+            return None
+
+        def iter_content(self, chunk_size):
+            yield from [b"x" * chunk_size] * 3
+
+    c = youtube_api.VdaClient("k", SimpleNamespace(get=lambda url, **k: gets.append(url) or Resp()))
+    monkeypatch.setattr(c, "_get", lambda *a: {"success": True, "id": "1"})
+    monkeypatch.setattr(c, "_wait", lambda *a: "https://file")
+    monkeypatch.setattr(youtube_api, "MAX_FILE_BYTES", 10_000)
+    with pytest.raises(youtube_api.VdaError, match="limit"):
+        c.download("u", tmp_path / "v.mp4")
+    monkeypatch.setattr(youtube_api, "MAX_FILE_BYTES", 10**9)
+    monkeypatch.setattr(youtube_api, "SAVE_TIMEOUT_S", -1.0)
+    with pytest.raises(youtube_api.VdaError, match="limit"):
+        c.download("u", tmp_path / "v.mp4")
+    assert len(gets) == 2 and not list(tmp_path.iterdir())

@@ -10,13 +10,15 @@ rejects anything that is not a still image.
 """
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
 
 from ..config import Settings
-from ..models import Candidate, Shot
+from ..models import Candidate, CostEntry, Shot
 from ..providers import http as provider_http
+from ..providers.search import COST_PER_QUERY_USD
 from . import base
 from .base import BaseAdapter, Media, RawResult, cached_download, link_into, make_candidates
 
@@ -37,6 +39,20 @@ NEWSPAPER_WORDS = ("newspaper", "front page", "headline", "gazette")
 SEAT_PROVIDERS = ("serper", "brave", "tavily")
 IMAGE_ACCEPT = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
 FORMAT_EXT = {"JPEG": ".jpg", "MPO": ".jpg", "PNG": ".png", "WEBP": ".webp", "TIFF": ".tif"}
+
+_PAID: list[CostEntry] = []  # searches not in a cost report yet: adapters have no tracker
+_PAID_LOCK = threading.Lock()
+
+
+def flush_costs(ctx: Any) -> None:
+    """Write this process's new web image searches into the project's cost report."""
+    if getattr(ctx, "tracker", None) is None:
+        return  # kept for a context that has a cost report
+    with _PAID_LOCK:
+        paid = _PAID[:]
+        _PAID.clear()
+    for entry in paid:
+        ctx.tracker.add(entry)
 
 
 def http_post_json(url: str, payload: dict[str, Any], headers: Optional[dict[str, str]] = None,
@@ -165,6 +181,9 @@ class WebImageAdapter(BaseAdapter):
         else:
             body = {"query": query, "max_results": ask, "include_images": True, "include_image_descriptions": True}
             res = parse_tavily(http_post_json(TAVILY, body, {"Authorization": f"Bearer {key}"}, timeout=t))
+        with _PAID_LOCK:
+            _PAID.append(CostEntry(role="source", provider=provider, stage="sourcing", units=1, unit_kind="queries",
+                                   cost_usd=COST_PER_QUERY_USD, note=f"web image search: {query}"[:200]))
         seen: set[str] = set()
         return [r for r in res if not (r.url in seen or seen.add(r.url))][:n]
 

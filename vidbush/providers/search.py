@@ -6,6 +6,8 @@ from typing import Any
 from .base import CallResult, ProviderSpec, TransportError
 from .http import get_json, post_json
 
+COST_PER_QUERY_USD = 0.005  # flat estimate: the providers' replies carry no cost
+
 
 def search(spec: ProviderSpec, query: str, n: int = 8) -> CallResult:
     """Return value=[{url, title, snippet}]."""
@@ -27,7 +29,7 @@ def search(spec: ProviderSpec, query: str, n: int = 8) -> CallResult:
                  for r in (data.get("web") or {}).get("results", [])]
     else:
         raise TransportError(f"unknown search provider {kind}")
-    return CallResult(value=items[:n], provider=spec, mock=False, cost_usd=0.005, units=1, unit_kind="queries")
+    return CallResult(value=items[:n], provider=spec, mock=False, cost_usd=COST_PER_QUERY_USD, units=1, unit_kind="queries")
 
 
 def _user_agent() -> str:

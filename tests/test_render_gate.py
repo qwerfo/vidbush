@@ -78,3 +78,22 @@ def test_the_renderer_searches_a_clip_for_faces_on_the_frames_the_gate_checks(tm
     shot = _shot(0, 0.0, 4.0, cand, ShotType.footage)
     gate.clip_face_cuts(shot, StyleProfile(id="t", name="t"), load_settings(use_dotenv=False))
     assert len(asked) == 2 and asked[0] == asked[1]
+
+
+def test_a_segment_that_cannot_be_checked_is_a_problem(tmp_path):
+    junk = tmp_path / "junk.mp4"
+    junk.write_bytes(b"x" * 1000)
+    shot = _shot(0, 10.0, 14.0)
+    for path in (junk, tmp_path / "gone.mp4"):
+        got = gate.black_stretches([gate.Seg(shot, 10.0, path, 0.0, 0.0)])
+        assert [(p["rule"], p["at"], p["to"]) for p in got] == [("no_picture", 10.0, 14.0)]
+        assert "could not be checked" in got[0]["why"]
+
+
+def test_a_missing_overlay_clip_fails_the_gate(tmp_path, still):
+    pic = Candidate(id="c", source=SourceKind.wikimedia, media="image", local_path=str(still), width=2400, height=1350)
+    shot = _shot(0, 0.0, 5.0, pic, ShotType.image_overlay)
+    shot.overlay_path = str(tmp_path / "gone.mov")
+    sl = ShotList(project_id="p", shots=[shot], duration=5.0)
+    report = gate.check(sl, StyleProfile(id="p", name="p"), load_settings(use_dotenv=False), [])
+    assert report["counts"] == {"overlay_missing": 1}

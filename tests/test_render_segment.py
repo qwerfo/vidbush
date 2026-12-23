@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+import time
 
 import numpy as np
 import pytest
@@ -10,7 +11,7 @@ from test_render_helpers import FPS, build_shotlist, caption_lines, count_frames
 from vidbush.models import StyleProfile
 from vidbush.render.cache import frame_range, kenburns_for, lines_in_window, segment_hash
 from vidbush.render.segment import kb_progress, render_segment, still_frames
-from vidbush.util import ffprobe
+from vidbush.util import ToolError, ffprobe
 
 
 @pytest.fixture(scope="module")
@@ -130,3 +131,36 @@ def test_colour_lut_applied_to_footage(media, settings, tmp_path) -> None:
     out = render_segment(shot, prof, [], settings, tmp_path, (0, 6))
     img = frame_at(out, 3)
     assert img[200:900, :, 1].max() < 30, "LUT zeroes the green channel"
+
+
+def test_hash_does_not_change_when_a_shot_moves_along_the_film(media, settings) -> None:
+    shot = media.shots[0]
+    lines = [{"text": "words", "start": 10.1, "end": 11.0}]
+    later = [{"text": "words", "start": 12.1, "end": 13.0}]
+    base = segment_hash(shot, _profile(), lines, settings, (300, 336))
+    assert segment_hash(shot, _profile(), later, settings, (360, 396)) == base
+    assert segment_hash(shot, _profile(), later, settings, (300, 336)) != base
+    assert segment_hash(shot, _profile(), lines, settings, (300, 337)) != base
+
+
+def test_a_segment_with_the_wrong_frame_count_is_never_cached(media, settings, tmp_path, monkeypatch) -> None:
+    from vidbush.render import segment
+    real = segment._run
+
+    def short(cmd, frames, limit_s):  # noqa: ANN001
+        cmd = list(cmd)
+        cmd[cmd.index("-frames:v") + 1] = "5"
+        real(cmd, frames, limit_s)
+    monkeypatch.setattr(segment, "_run", short)
+    with pytest.raises(ToolError, match="5 frames, expected 36"):
+        render_segment(media.shots[0], _profile(), [], settings, tmp_path, (0, 36))
+    assert not list(tmp_path.glob("*.mp4"))
+
+
+def test_a_stuck_ffmpeg_is_killed() -> None:
+    from vidbush.render.segment import _run
+    t0 = time.monotonic()
+    with pytest.raises(ToolError):
+        _run(["ffmpeg", "-v", "error", "-nostdin", "-re", "-f", "lavfi", "-i", "testsrc=d=60", "-f", "null", "-"],
+             None, 1.0)
+    assert time.monotonic() - t0 < 30

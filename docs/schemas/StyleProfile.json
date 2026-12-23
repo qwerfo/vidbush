@@ -1,5 +1,82 @@
 {
   "$defs": {
+    "ArtProfile": {
+      "description": "Art layer shares (vidbush/art). Every default is off: a profile that sets none gets no art.",
+      "properties": {
+        "illustrated_maps": {
+          "default": 0.0,
+          "title": "Illustrated Maps",
+          "type": "number"
+        },
+        "illustrations": {
+          "default": 0.0,
+          "title": "Illustrations",
+          "type": "number"
+        },
+        "clip_every_s": {
+          "default": 0.0,
+          "title": "Clip Every S",
+          "type": "number"
+        },
+        "clip_opening_s": {
+          "default": 60.0,
+          "title": "Clip Opening S",
+          "type": "number"
+        },
+        "clip_min_s": {
+          "default": 3.0,
+          "title": "Clip Min S",
+          "type": "number"
+        },
+        "clip_max_s": {
+          "default": 5.0,
+          "title": "Clip Max S",
+          "type": "number"
+        },
+        "map_variants": {
+          "default": 3,
+          "title": "Map Variants",
+          "type": "integer"
+        },
+        "illustration_variants": {
+          "default": 2,
+          "title": "Illustration Variants",
+          "type": "integer"
+        },
+        "map_repeat_s": {
+          "default": 180.0,
+          "title": "Map Repeat S",
+          "type": "number"
+        },
+        "map_model": {
+          "default": "nano_banana_pro",
+          "title": "Map Model",
+          "type": "string"
+        },
+        "map_fallback_model": {
+          "default": "gemini_flash_image",
+          "title": "Map Fallback Model",
+          "type": "string"
+        },
+        "illustration_model": {
+          "default": "nano_banana_pro",
+          "title": "Illustration Model",
+          "type": "string"
+        },
+        "clip_from_ai_stills": {
+          "default": false,
+          "title": "Clip From Ai Stills",
+          "type": "boolean"
+        },
+        "hour_credit_cap": {
+          "default": 0.0,
+          "title": "Hour Credit Cap",
+          "type": "number"
+        }
+      },
+      "title": "ArtProfile",
+      "type": "object"
+    },
     "CaptionStyle": {
       "properties": {
         "enabled": {
@@ -98,6 +175,21 @@
           ],
           "default": null,
           "title": "Lut Path"
+        },
+        "match_look": {
+          "default": false,
+          "title": "Match Look",
+          "type": "boolean"
+        },
+        "match_strength": {
+          "default": 0.6,
+          "title": "Match Strength",
+          "type": "number"
+        },
+        "brand_grade": {
+          "default": "",
+          "title": "Brand Grade",
+          "type": "string"
         }
       },
       "title": "ColourGrade",
@@ -253,6 +345,53 @@
       "title": "PacingProfile",
       "type": "object"
     },
+    "SoundStyle": {
+      "description": "Levels of the layers under the narration (vidbush/audio/mixer.py), dB relative to the narration loudness.\nUnheard defaults: Adam picks from the 5 dB ladders on sound/levels.html.",
+      "properties": {
+        "planned": {
+          "default": true,
+          "title": "Planned",
+          "type": "boolean"
+        },
+        "music_under_speech_db": {
+          "default": -18.0,
+          "title": "Music Under Speech Db",
+          "type": "number"
+        },
+        "music_open_db": {
+          "default": -10.0,
+          "title": "Music Open Db",
+          "type": "number"
+        },
+        "ambience_db": {
+          "default": -30.0,
+          "title": "Ambience Db",
+          "type": "number"
+        },
+        "room_tone_db": {
+          "default": -36.0,
+          "title": "Room Tone Db",
+          "type": "number"
+        },
+        "effects_db": {
+          "default": -20.0,
+          "title": "Effects Db",
+          "type": "number"
+        },
+        "ambience": {
+          "default": true,
+          "title": "Ambience",
+          "type": "boolean"
+        },
+        "effects": {
+          "default": true,
+          "title": "Effects",
+          "type": "boolean"
+        }
+      },
+      "title": "SoundStyle",
+      "type": "object"
+    },
     "Transitions": {
       "properties": {
         "cut_probability": {
@@ -328,8 +467,14 @@
     "music": {
       "$ref": "#/$defs/MusicStyle"
     },
+    "sound": {
+      "$ref": "#/$defs/SoundStyle"
+    },
     "motion": {
       "$ref": "#/$defs/MotionStyle"
+    },
+    "art": {
+      "$ref": "#/$defs/ArtProfile"
     },
     "palette": {
       "default": "documentary_warm",
@@ -340,6 +485,11 @@
       "default": false,
       "title": "Top10",
       "type": "boolean"
+    },
+    "planner": {
+      "default": "",
+      "title": "Planner",
+      "type": "string"
     },
     "provenance": {
       "additionalProperties": true,

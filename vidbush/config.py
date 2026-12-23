@@ -140,7 +140,7 @@ class Settings(BaseModel):
     reply_cache: bool = True  # store every LLM and vision reply by request hash (providers/reply_cache.py)
     describe_cache_folder: str = ""  # empty: <source cache>/describe
     reply_cache_folder: str = ""  # empty: beside the source cache (<parent of source cache>/reply_cache)
-    prompt_set: str = ""  # empty: original prompts; "fable1": rewritten set (vidbush/prompt_set.py)
+    prompt_set: str = ""  # empty: original prompts; "fable1": rewritten set; "fit": strict picture judge only (vidbush/prompt_set.py)
 
     def key(self, name: str) -> str:
         return self.env.get(name, "")

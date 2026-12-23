@@ -15,7 +15,9 @@ Rules carried over from RadioPlay, each for a reason:
 - A script under MIN_SCRIPT_CHARS is padded with break tags, because Algrow answers HTTP 400
   "Text must be at least 200 characters." The original text stays the exact prefix.
 - A job is polled until a terminal status or options.timeout_s (default 600 s), because RadioPlay
-  measured about 31 s plus 1 ms per character and saw queue waits of several minutes.
+  measured about 31 s plus 1 ms per character and saw queue waits of several minutes. A failed poll counts
+  as still running. A job still running at the deadline, or finished with a failed download, is remembered:
+  the next call for the same request (ProviderClient's transport retry) resumes it instead of paying again.
 - A refused model moves the whole run to options.fallback_model (sticky per provider, the same rule
   as the ElevenLabs adapter), so one video never mixes models. Quota and auth errors are not the
   model's fault and are raised as they are.
@@ -43,7 +45,13 @@ DEFAULT_POLL_S = 3.0
 _TERMINAL = {"completed", "failed", "error", "cancelled"}
 _NOT_MODEL = ("quota", "credit", "unauthorized", "invalid_api_key", "http 401", "http 403", "insufficient")
 _MODEL_CACHE: dict[str, str] = {}  # provider name -> model the run switched to after a refusal
+# (provider, script, voice, model) -> submit reply of a paid job whose audio was not collected yet
+_PENDING: dict[tuple[str, str, str, str], dict[str, Any]] = {}
 _LOCK = threading.Lock()
+
+
+class _StillRunning(TransportError):
+    """The job had no terminal status at the deadline."""
 
 
 def _base(spec: ProviderSpec) -> str:
@@ -73,9 +81,10 @@ def resolve_model(spec: ProviderSpec, requested: str) -> str:
 
 
 def reset_models() -> None:
-    """Forget sticky model switches (between runs and in tests)."""
+    """Forget sticky model switches and remembered jobs (between runs and in tests)."""
     with _LOCK:
         _MODEL_CACHE.clear()
+        _PENDING.clear()
 
 
 def _float(value: Any) -> Optional[float]:
@@ -139,8 +148,11 @@ def _poll(spec: ProviderSpec, job_id: str, sleep: Any = None, clock: Any = None)
     deadline = clock() + limit
     while True:
         sleep(poll_s)
-        job = get_json(f"{_base(spec)}/api/job-status/{job_id}", headers=_headers(spec), timeout=60) or {}
-        _envelope_error(job, f"Algrow job {job_id}")
+        try:
+            job = get_json(f"{_base(spec)}/api/job-status/{job_id}", headers=_headers(spec), timeout=60) or {}
+            _envelope_error(job, f"Algrow job {job_id}")
+        except TransportError:
+            job = {}  # a failed poll never resubmits: keep polling until the deadline
         status = str(job.get("status", "")).lower()
         if status in _TERMINAL:
             if status != "completed":
@@ -150,7 +162,7 @@ def _poll(spec: ProviderSpec, job_id: str, sleep: Any = None, clock: Any = None)
                 raise TransportError(f"Algrow job {job_id} {status}: {detail}")
             return job
         if clock() >= deadline:
-            raise TransportError(f"Algrow job {job_id} did not finish within {limit:.0f} s")
+            raise _StillRunning(f"Algrow job {job_id} did not finish within {limit:.0f} s")
 
 
 def _is_model_refusal(err: Exception) -> bool:
@@ -170,8 +182,10 @@ def synthesize(spec: ProviderSpec, text: str, voice_id: str, model: str, out_pat
         raise RefusalError("algrow_tts needs a voice id (brand voice.voice_ids.algrow_tts or voice.voice_id)")
     model_id = resolve_model(spec, model)
     script = padded_script(text)
+    with _LOCK:
+        submitted = _PENDING.pop((spec.name, script, voice_id, model_id), None)
     try:
-        submitted = _submit(spec, script, voice_id, model_id)
+        submitted = submitted or _submit(spec, script, voice_id, model_id)
     except RefusalError as e:
         fallback = str(spec.options.get("fallback_model") or FALLBACK_MODEL)
         if model not in ("", "auto") or model_id == fallback or not _is_model_refusal(e):
@@ -180,11 +194,22 @@ def synthesize(spec: ProviderSpec, text: str, voice_id: str, model: str, out_pat
             _MODEL_CACHE[spec.name] = fallback  # the rest of the run stays on the fallback model
         model_id = fallback
         submitted = _submit(spec, script, voice_id, model_id)
-    job = _poll(spec, str(submitted["job_id"]))
+    key = (spec.name, script, voice_id, model_id)
+    try:
+        job = _poll(spec, str(submitted["job_id"]))
+    except _StillRunning:
+        with _LOCK:
+            _PENDING[key] = submitted
+        raise
     url = job.get("audio_url") or (job.get("audio_urls") or [None])[0]
     if not url:
         raise TransportError(f"Algrow job {submitted['job_id']} completed without an audio_url")
-    audio = get_bytes(str(url), timeout=120)
+    try:
+        audio = get_bytes(str(url), timeout=120)
+    except TransportError:
+        with _LOCK:
+            _PENDING[key] = submitted
+        raise
     if len(audio) < 512:
         raise TransportError(f"Algrow audio download is only {len(audio)} bytes")
     out_path.parent.mkdir(parents=True, exist_ok=True)

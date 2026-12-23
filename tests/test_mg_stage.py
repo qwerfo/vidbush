@@ -86,3 +86,20 @@ def test_failed_render_draws_nothing_and_is_retried(make_ctx, monkeypatch) -> No
     sl, outs2 = r.render_all_motion(sl, ctx)
     assert len(outs2) == 1 and outs2[0].exists() and ".fallback" not in outs2[0].name
     assert sl.shots[0].selected_candidate().local_path == str(outs2[0])
+
+
+def test_layout_clips_are_outputs_of_the_stage(make_ctx, monkeypatch) -> None:
+    """A resume reruns the stage when a designed layout clip is gone, so the clips must be listed."""
+    from vidbush.mg import renderer as r
+    from vidbush.mg.layouts import stage
+    from vidbush.models import LayoutKind, LayoutSpec
+    monkeypatch.setattr(stage, "render_shot_layouts", lambda sl, ctx: {})
+    spec = LayoutSpec(kind=next(iter(LayoutKind)))
+    panel = Shot(id="s1", beat_id="b1", start=0, end=4, duration=4.0, type=ShotType.footage, intent="a",
+                 layout=spec, overlay_path="panel.mov",
+                 candidates=[Candidate(id="p", source=SourceKind.local, local_path="clip.mp4")], selected="p")
+    full = Shot(id="s2", beat_id="b1", start=4, end=8, duration=4.0, type=ShotType.motion_graphic, intent="b",
+                layout=spec, candidates=[Candidate(id="s2_layout_1", source=SourceKind.motion, local_path="full.mp4")],
+                selected="s2_layout_1")
+    _, outs = r.render_all_motion(ShotList(project_id="t1", duration=8.0, shots=[panel, full]), make_ctx())
+    assert outs == [Path("panel.mov"), Path("full.mp4")]

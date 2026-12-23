@@ -140,6 +140,36 @@
           "additionalProperties": true,
           "title": "Checks",
           "type": "object"
+        },
+        "query": {
+          "default": "",
+          "title": "Query",
+          "type": "string"
+        },
+        "rank": {
+          "default": 0,
+          "title": "Rank",
+          "type": "integer"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "date": {
+          "default": "",
+          "title": "Date",
+          "type": "string"
+        },
+        "page_url": {
+          "default": "",
+          "title": "Page Url",
+          "type": "string"
+        },
+        "found_by": {
+          "default": "",
+          "title": "Found By",
+          "type": "string"
         }
       },
       "required": [
@@ -147,6 +177,147 @@
         "source"
       ],
       "title": "Candidate",
+      "type": "object"
+    },
+    "LayoutElement": {
+      "properties": {
+        "role": {
+          "title": "Role",
+          "type": "string"
+        },
+        "text": {
+          "default": "",
+          "title": "Text",
+          "type": "string"
+        },
+        "anchor": {
+          "default": "",
+          "title": "Anchor",
+          "type": "string"
+        },
+        "picture": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Picture"
+        },
+        "at": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "At"
+        },
+        "stage": {
+          "default": 1,
+          "enum": [
+            1,
+            2
+          ],
+          "title": "Stage",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "role"
+      ],
+      "title": "LayoutElement",
+      "type": "object"
+    },
+    "LayoutKind": {
+      "description": "Designed full-frame layouts and data panels drawn by our own renderer (vidbush/mg/layouts).",
+      "enum": [
+        "split_comparison",
+        "number_over_footage",
+        "name_card",
+        "list_slideshow",
+        "date_title",
+        "route_map",
+        "equals_card",
+        "chart",
+        "table",
+        "timeline",
+        "document_focus"
+      ],
+      "title": "LayoutKind",
+      "type": "string"
+    },
+    "LayoutSpec": {
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/LayoutKind"
+        },
+        "elements": {
+          "items": {
+            "$ref": "#/$defs/LayoutElement"
+          },
+          "title": "Elements",
+          "type": "array"
+        },
+        "title": {
+          "default": "",
+          "title": "Title",
+          "type": "string"
+        },
+        "presentation": {
+          "anyOf": [
+            {
+              "enum": [
+                "full",
+                "panel",
+                "full_then_dock",
+                "panel_then_expand"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Presentation"
+        },
+        "id": {
+          "default": "",
+          "title": "Id",
+          "type": "string"
+        },
+        "purpose": {
+          "anyOf": [
+            {
+              "enum": [
+                "evidence",
+                "period",
+                "subject"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Purpose"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "LayoutSpec",
       "type": "object"
     },
     "MotionKind": {
@@ -231,6 +402,35 @@
       "title": "MotionSpec",
       "type": "object"
     },
+    "RealThing": {
+      "description": "The specific real thing a clause names (v2 planner): a person, place, document, object or event.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "kind": {
+          "default": "",
+          "title": "Kind",
+          "type": "string"
+        },
+        "date": {
+          "default": "",
+          "title": "Date",
+          "type": "string"
+        },
+        "place": {
+          "default": "",
+          "title": "Place",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "RealThing",
+      "type": "object"
+    },
     "Shot": {
       "properties": {
         "id": {
@@ -291,6 +491,27 @@
           "title": "Queries",
           "type": "array"
         },
+        "source_queries": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": "Source Queries",
+          "type": "object"
+        },
+        "real_thing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RealThing"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "overlay": {
           "anyOf": [
             {
@@ -312,6 +533,11 @@
             }
           ],
           "default": null
+        },
+        "operator_wish": {
+          "default": "",
+          "title": "Operator Wish",
+          "type": "string"
         },
         "ai_prompt": {
           "default": "",
@@ -414,6 +640,45 @@
           "default": "",
           "title": "Render Hash",
           "type": "string"
+        },
+        "layout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LayoutSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "still_sequence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StillSequence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "layout_notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Layout Notes",
+          "type": "array"
+        },
+        "layout_at": {
+          "default": 0.0,
+          "title": "Layout At",
+          "type": "number"
+        },
+        "grade": {
+          "default": "",
+          "title": "Grade",
+          "type": "string"
         }
       },
       "required": [
@@ -447,17 +712,48 @@
         "wikimedia",
         "archive",
         "loc",
+        "nara",
         "nasa",
         "pexels",
         "pixabay",
+        "webimage",
+        "openverse",
+        "chronam",
         "local",
         "ai_image",
         "ai_video",
         "upload",
-        "motion"
+        "motion",
+        "illustrated_map",
+        "illustration",
+        "art_video"
       ],
       "title": "SourceKind",
       "type": "string"
+    },
+    "StillSequence": {
+      "description": "One high resolution photograph serving consecutive shots (planner labelled): whole, closer, detail.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "step": {
+          "default": "whole",
+          "enum": [
+            "whole",
+            "closer",
+            "detail"
+          ],
+          "title": "Step",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "StillSequence",
+      "type": "object"
     },
     "StyleTokens": {
       "properties": {

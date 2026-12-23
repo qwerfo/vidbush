@@ -19,7 +19,8 @@ from typing import Any, Iterable, Optional
 import numpy as np
 from pydantic import BaseModel
 
-from ..util import run
+from ..models import CostEntry
+from ..util import ToolError, run
 from . import elevenlabs_sfx
 from .loudness import SR, measure, write_audio
 
@@ -27,6 +28,7 @@ APPROVED = "approved by Adam"
 UNREVIEWED = "not yet reviewed by Adam"
 REFUSED = "refused by Adam"
 NEVER = 2  # review_rank of a refused sound: never offered
+UNSAVED: set[str] = set()  # library roots where a bought sound could not be saved: nothing more is bought for them
 
 BED_LOOP = "All at a low, even level, one seamless loop."
 PLACES: dict[str, dict[str, str]] = {
@@ -234,28 +236,49 @@ def trim_effect(x: np.ndarray, floor_db: float = -45.0) -> np.ndarray:
 
 # ---------------------------------------------------------------- ensure
 
+_PAID: list[CostEntry] = []  # generated sounds not in a cost report yet: ensure() has no tracker
+
+
+def flush_costs(ctx: Any) -> None:
+    """Write the sounds this process generated into the project's cost report."""
+    while _PAID:
+        ctx.tracker.add(_PAID.pop(0))
+
+
 def ensure(settings: Any, category: str, key: str, log: Any = None, variant: int = 0) -> Optional[Sound]:
     """The variant-th usable sound for a key (reviewed first); generated, treated and labelled when the
-    library holds fewer than variant + 1. None when offline or without a key, so the mix still runs."""
+    library holds fewer than variant + 1. None when offline, without a key or when the library cannot be
+    written, so the mix still runs."""
     if category not in ("bed", "effect") or key not in (PLACES if category == "bed" else EFFECTS):
         raise ValueError(f"unknown {category} key {key!r}")
     root = library_root(settings)
     found = candidates(root, category, key)
     if len(found) > variant:
         return found[variant]
+    if str(root) in UNSAVED:
+        return None
+    try:  # before paying: a library that cannot be written would lose the sound and buy it again on every retry
+        root.mkdir(parents=True, exist_ok=True)
+        probe = root / ".write_test"
+        probe.write_bytes(b"x")
+        probe.unlink()
+    except OSError as e:
+        if log is not None:
+            log.warn(f"sound library: cannot write to {root}, no {category} generated for {key}: {e}")
+        return None
     prompt = bed_prompt(key) if category == "bed" else effect_prompt(key)
     try:
         if category == "bed":
             mp3, credits = elevenlabs_sfx.generate(prompt, BED_GEN_SECONDS, 0.3, settings)
-            data = loop_tile(decode(mp3, 2))
         else:
             seconds = max(1.0, EFFECTS[key]["seconds"] * 1.5)  # room to trim; very short renders come out thin
             mp3, credits = elevenlabs_sfx.generate(prompt, seconds, 0.7, settings)
-            data = trim_effect(decode(mp3, 1))
     except elevenlabs_sfx.SoundGenerationError as e:
         if log is not None:
             log.warn(f"sound library: no {category} for {key}: {e}")
         return None
+    _PAID.append(CostEntry(role="sound", provider="elevenlabs", stage="mix", units=1, unit_kind="sounds", credits=credits,
+                           cost_usd=credits * elevenlabs_sfx.USD_PER_CREDIT, note=f"{category} {key}"))
     if category == "bed":
         p = PLACES[key]
         sound = Sound(id="", file="", category="bed", place=key, name=p["name"], depicts=p["depicts"],
@@ -264,7 +287,14 @@ def ensure(settings: Any, category: str, key: str, log: Any = None, variant: int
         e = EFFECTS[key]
         sound = Sound(id="", file="", category="effect", effect=key, family=e["family"], name=e["name"],
                       depicts=e["depicts"], suits="map and graphic moments", prompt=prompt)
-    sound = store(root, sound, data, credits)
+    try:
+        data = loop_tile(decode(mp3, 2)) if category == "bed" else trim_effect(decode(mp3, 1))
+        sound = store(root, sound, data, credits)
+    except (OSError, ToolError) as e:
+        UNSAVED.add(str(root))
+        if log is not None:
+            log.warn(f"sound library: the {category} generated for {key} could not be saved: {e}")
+        return None
     if log is not None:
         log.info(f"sound library: generated {sound.id} ({credits:.0f} credits)")
     return sound

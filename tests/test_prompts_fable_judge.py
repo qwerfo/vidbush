@@ -403,3 +403,63 @@ def test_auditor_parser_takes_the_fable1_reply():
     assert got["overlay_true"] is False and got["noticeable"] is True and got["kind"] == "real_footage"
     quiet = auditor.normalize({**reply, "overlay": "", "overlay_true": None, "defect": "", "noticeable": False})
     assert quiet["overlay_true"] is None and quiet["noticeable"] is False and quiet["defect"] == ""
+
+
+# ---------------------------------------------------------------- the judge-only set "fit"
+
+def _judged(tmp_path, reply: dict[str, Any], **kw: Any) -> tuple[str, str, Candidate]:
+    sent: dict[str, str] = {}
+
+    def vision(role, task, system, prompt, images, stage, intent="", details=None):
+        sent.update(system=system, user=prompt)
+        return reply
+
+    ctx = SimpleNamespace(seats=SimpleNamespace(vision_json=vision), stage="judge", settings=None, log=NullLogger(),
+                          maybe_load=lambda name, model: _script() if name == "script" else None)
+    cand = _real(tmp_path).model_copy(update=kw)
+    judge.score_many([(_shot(), cand)], ctx, workers=1)
+    return sent["system"], sent["user"], cand
+
+
+def test_fit_sends_the_fable1_judge_text_with_the_source_record_of_a_real_picture(tmp_path):
+    record = {"date": "2019-05-01", "description": "tourists on\n the beach " + "x" * 300}
+    reply = {"fit": "situation", "score": 75, "reason": "ok", "rejects": ["dramatisation"]}
+    prompt_set.use("fable1")
+    _s, plain, _c = _judged(tmp_path, reply, **record)
+    assert "Source record" not in plain
+    prompt_set.use("fit")
+    system, user, cand = _judged(tmp_path, reply, **record)
+    assert system == judge.JUDGE_SYSTEM_FABLE1 and cand.reject_reason == "dramatisation"
+    line = user[len(plain):]
+    assert user.startswith(plain) and line == (
+        "\nSource record (a clue, the date may be an upload date): 2019-05-01, "
+        + ("tourists on the beach " + "x" * 300)[:200])
+    assert _judged(tmp_path, reply)[1] == plain  # nothing known, no line
+    assert "Source record" not in _judged(tmp_path, reply, source=SourceKind.ai_image, **record)[1]
+
+
+@pytest.mark.parametrize("fit, score", [("exact", 90.0), ("situation", 90.0), ("loose", 54.0), ("noun_only", 39.0),
+                                        ("none", 19.0), ("", 90.0), ("perfect", 90.0)])
+def test_fit_holds_a_real_picture_inside_the_band_of_its_fit(tmp_path, fit, score):
+    reply = {"fit": fit, "score": 90, "reason": "r", "rejects": []}
+    prompt_set.use("fit")
+    assert _judged(tmp_path, reply)[2].score == score
+    assert _judged(tmp_path, {**reply, "score": 10})[2].score == 10.0  # a cap, never a lift
+    assert _judged(tmp_path, reply, source=SourceKind.ai_image, media="image")[2].score == 90.0
+
+
+def test_the_other_sets_neither_clamp_nor_send_the_source_record(tmp_path):
+    """An unfinished film's stored replies depend on it: same request, same score as before the fit set existed."""
+    reply = {"fit": "loose", "score": 90, "reason": "r", "rejects": []}
+    record = {"date": "2019-05-01", "description": "tourists"}
+    system, user, cand = _judged(tmp_path, reply, **record)
+    assert (system, user, cand.score, cand.judge_reason) == (
+        judge.JUDGE_SYSTEM, "Narration: The ship entered the first lock at dawn.\n"
+        "Director's intent (a hint, not a checklist): Wide view of the canal locks\nHoped to show (hint): lock gates\n"
+        "Must avoid: cruise ships\nShot type: footage, framing full, 4.0 seconds on screen\n"
+        "Candidate: video from pexels, title: Canal locks\nThe 1 attached images are keyframes of this candidate.\n"
+        "Return strict JSON with score, reason and rejects.", 90.0, "r")
+    prompt_set.use("fable1")
+    system, user, cand = _judged(tmp_path, reply, **record)
+    assert user.endswith("Keyframes attached: 1") and (cand.score, cand.judge_reason) == (90.0, "loose: r")
+    assert hashlib.sha256(system.encode("utf-8")).hexdigest()[:16] == "431648c257518c67"

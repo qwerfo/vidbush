@@ -22,3 +22,12 @@ def test_setting_switches_and_resets(tmp_path, monkeypatch):
         prompt_set.use("")
     with pytest.raises(ValueError):
         prompt_set.use("nope")
+
+
+def test_fit_covers_the_judge_only():
+    """Every other prompt, and every record stored per prompt set, is the original one under fit."""
+    prompt_set.use("fit")
+    try:
+        assert prompt_set.active() == "fit" and prompt_set.choose("old", fable1="new") == "old"
+    finally:
+        prompt_set.use("")

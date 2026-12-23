@@ -1,10 +1,11 @@
 """The picture gate before assembly: the run fails, with timestamps, when the picture breaks a rule.
 
-Three rules, checked on the rendered segments and the shot list, never on a model's opinion:
+Four rules, checked on the rendered segments and the shot list, never on a model's opinion:
 - no picture: a shot without a usable picture (it renders a slate), or a stretch of black of at least
   BLACK_MIN_S anywhere outside a deliberate fade (the fades through black the transitions ask for);
 - a graphic shown under GRAPHIC_MIN_S: a full frame graphic, a panel, an inset or a text overlay whose time
   on screen is shorter (a graphic is shown complete for long enough to read, or not at all);
+- an overlay clip that is gone from disk: the segment was rendered without its graphic;
 - a face cut by a crop: a face found in the picture (still: the file; clip: five frames of the played part)
   that is not whole inside the visible band (between the letterbox bars) of the window the renderer shows,
   at both ends of a still's move.
@@ -15,13 +16,12 @@ It detects; it does not choose replacement pictures. The report goes to work/ren
 from __future__ import annotations
 
 import re
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
 from ..models import Shot, ShotList, ShotType, SourceKind
-from ..util import ToolError, ffprobe
+from ..util import ToolError, ffprobe, run
 
 GRAPHIC_MIN_S = 3.0
 BLACK_MIN_S = 0.5
@@ -65,20 +65,26 @@ _BLACK = re.compile(r"black_start:([\d.]+) black_end:([\d.]+)")
 
 
 def black_spans(path: Path) -> list[tuple[float, float]]:
-    """Black intervals (seconds into the file) of at least BLACK_MIN_S."""
+    """Black intervals (seconds into the file) of at least BLACK_MIN_S; ToolError when it cannot be decoded."""
     cmd = ["ffmpeg", "-v", "info", "-nostdin", "-i", str(path), "-vf",
            f"blackdetect=d={BLACK_MIN_S}:pix_th={BLACK_PIX_TH}", "-an", "-f", "null", "-"]
-    err = subprocess.run(cmd, capture_output=True, text=True, errors="replace").stderr
+    err = run(cmd, timeout=600).stderr.decode(errors="replace")
     return [(float(a), float(b)) for a, b in _BLACK.findall(err)]
 
 
 def black_stretches(segs: Sequence[Seg]) -> list[dict[str, Any]]:
     out = []
     for g in segs:
-        if not g.path.is_file():
-            continue
         dur = g.shot.duration
-        for a, b in black_spans(g.path):
+        try:
+            if not g.path.is_file():
+                raise ToolError("the file is missing")
+            spans = black_spans(g.path)
+        except ToolError as e:
+            out.append({"rule": "no_picture", "shot": g.shot.id, "at": round(g.t0, 2), "to": round(g.t0 + dur, 2),
+                        "why": f"segment could not be checked: {str(e)[-200:]}"})
+            continue
+        for a, b in spans:
             # a deliberate fade through black darkens the head or the tail of a segment, never more
             if b <= g.fade_in + FADE_SLACK_S or a >= dur - g.fade_out - FADE_SLACK_S:
                 continue
@@ -118,6 +124,13 @@ def graphic_spans(shotlist: ShotList, settings: Any) -> list[tuple[Shot, str, fl
         what = s.layout.kind if s.layout is not None else (s.overlay.kind if s.overlay is not None else "overlay")
         out.append((s, str(getattr(what, "value", what)), s.start + lead, end))
     return out
+
+
+def missing_overlays(shotlist: ShotList, settings: Any) -> list[dict[str, Any]]:
+    from .cache import resolve_media
+    return [{"rule": "overlay_missing", "shot": s.id, "at": round(s.start, 2), "to": round(s.end, 2),
+             "why": f"overlay clip not found, its graphic is not in the film: {s.overlay_path}"}
+            for s in shotlist.shots if s.overlay_path and not resolve_media(s.overlay_path, settings).is_file()]
 
 
 def short_graphics(shotlist: ShotList, settings: Any) -> list[dict[str, Any]]:
@@ -228,7 +241,7 @@ def face_cuts(shotlist: ShotList, profile: Any, settings: Any) -> list[dict[str,
 
 def check(shotlist: ShotList, profile: Any, settings: Any, segs: Sequence[Seg]) -> dict[str, Any]:
     problems = (no_picture(shotlist, settings) + black_stretches(segs) + short_graphics(shotlist, settings)
-                + face_cuts(shotlist, profile, settings))
+                + missing_overlays(shotlist, settings) + face_cuts(shotlist, profile, settings))
     problems.sort(key=lambda p: p["at"])
     counts: dict[str, int] = {}
     for p in problems:

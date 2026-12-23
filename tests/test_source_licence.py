@@ -18,6 +18,7 @@ from vidbush.source.licence import is_nc_nd, is_public_domain, licence_flags, no
     ("http://creativecommons.org/publicdomain/mark/1.0/", "Public domain"),
     ("Public domain", "Public domain"),
     ("PD-US", "Public domain"),
+    ("Not in the public domain", "Not in the public domain"),
     ("Public domain (NASA)", "Public domain (NASA)"),
     ("Creative Commons Attribution-NonCommercial-ShareAlike 4.0", "CC BY-NC-SA 4.0"),
     ("Creative Commons Attribution", "Creative Commons Attribution"),
@@ -65,3 +66,10 @@ def test_blocklist_matches_subdomains_only() -> None:
     assert not bl.blocked("https://notexample.com/a", "https://example.com.evil.org/")
     assert not bl.blocked("/local/file.mp4", "")
     assert not Blocklist([])
+
+
+def test_restricted_and_not_public_domain_are_flagged_unknown(settings) -> None:
+    from vidbush.source.loc import rights_to_licence
+    lic = rights_to_licence("This photograph is not in the public domain.")
+    assert lic.startswith("Rights restricted") and licence_flags(lic, settings) == ["licence_unknown"]
+    assert licence_flags("Not in the public domain", settings) == ["licence_unknown"]

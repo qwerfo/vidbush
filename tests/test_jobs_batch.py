@@ -264,3 +264,39 @@ def test_batch_metrics_carry_the_audit_noticeable(settings):
     (root / "audit" / "audit_summary.json").write_text(json.dumps({"noticeable": 23.5}), encoding="utf-8")
     m = project_metrics(settings, "audited")
     assert m["audit_noticeable"] == 23.5 and m["qa_pct"] is None
+
+
+def test_batch_never_replaces_a_project_made_after_it_was_planned(settings, tmp_path, stub_runs):
+    d = tmp_path / "one"
+    d.mkdir()
+    (d / "x.md").write_text("# X\n\nOne line.")
+    for bid in ("first", "second"):
+        batch.create_batch(settings, d, batch_id=bid)
+    batch.run_batch(settings, "second", echo=False)
+    final = pipeline.project_dir(settings, "x") / "final.mp4"
+    final.write_bytes(b"paid work")
+    state = batch.run_batch(settings, "first", echo=False)
+    assert final.read_bytes() == b"paid work"
+    assert state.items[0].project_id == "x_2" and state.items[0].status == "done"
+    assert load_project(settings, "x_2").status == "done"
+
+
+def test_project_ids_ignore_case():
+    assert batch.project_id_for(Path("Canal.md"), "", {"canal"}) == "Canal_2"
+
+
+def test_an_error_in_on_item_does_not_stop_the_batch(settings, tmp_path, stub_runs, monkeypatch, capsys):
+    awake: list = []
+    monkeypatch.setattr(batch, "_keep_awake", awake.append)
+    batch.create_batch(settings, _folder(tmp_path), batch_id="b6")
+
+    def on_item(state, item):
+        raise PermissionError("report is locked")
+    state = batch.run_batch(settings, "b6", echo=False, on_item=on_item)
+    assert state.status == "done" and all(i.status == "done" for i in state.items)
+    assert "report is locked" in capsys.readouterr().err and awake == [True, False]
+
+
+def test_a_stop_by_a_dead_provider_can_be_retried(settings):
+    out = batch.outcome(settings, "p", "needs_review", "cheap seat down: judge; stopped inside judge")
+    assert out["status"] == "failed" and out["note"].startswith("cheap seat down")

@@ -733,7 +733,10 @@ class YoutubeAdapter(BaseAdapter):
         from yt_dlp.utils import download_range_func
         return {"format": format_selector(settings), "format_sort": FORMAT_SORT,
                 "download_ranges": download_range_func(None, [(a, b)]), "force_keyframes_at_cuts": False,
-                "retries": 3, "socket_timeout": settings.sources.timeout_s, **cookie_opts(settings)}
+                "retries": 3, "socket_timeout": settings.sources.timeout_s,
+                # the sections are read by an external ffmpeg that yt-dlp waits on without a limit: a silent
+                # connection fails after 60 s (microseconds) instead of holding the stage forever
+                "external_downloader_args": {"ffmpeg_i": ["-rw_timeout", "60000000"]}, **cookie_opts(settings)}
 
 
 FORMAT_SORT = ["hdr:SDR", "res", "vcodec:h264", "fps"]  # resolution is never traded; h264 breaks ties (OpenCV decodes it about 10x faster than AV1)

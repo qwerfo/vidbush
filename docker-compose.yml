@@ -8,8 +8,11 @@ services:
     env_file:
       - path: .env
         required: false
+      - path: .env.local  # the later file wins, as in load_settings
+        required: false
     environment:
       VIDBUSH_ROOT: /app
+      SOUND_LIBRARY: /app/data/sound_library  # config/vidbush.yaml names a Windows folder
     volumes:
       - ./output:/app/output
       - ./data:/app/data

@@ -253,8 +253,9 @@ def cap_card_holds(shots: list[Shot], profile: StyleProfile, ideas: list[VisualI
             if give > 0:
                 _move(shots, j, k, give)
                 excess -= give
-        if excess > 1e-6 and footage_for is not None:
-            cut = round(max(excess, MIN_SHOT), 3)
+        cut = round(max(excess, MIN_SHOT), 3)
+        # a card cut under READ_MIN_S fails the picture gate after the render: it stays a little over its cap instead
+        if excess > 1e-6 and footage_for is not None and s.duration - cut >= I.READ_MIN_S - 1e-6:
             rest = s.model_copy(deep=True, update={"id": f"{s.id}_hold", "type": ShotType.footage, "motion": None,
                                                    "overlay": None, "transition_in": "cut", "duration": cut})
             s.duration = round(s.duration - cut, 3)

@@ -36,9 +36,9 @@ from typing import Any, Optional
 
 import requests
 
-from .base import (POLICY_WORDS, CallResult, ProviderSpec, RateLimitError, RefusalError, TransportError,
-                   http_error_to_exc)
-from .http import USER_AGENT, get_json
+from .base import (POLICY_WORDS, CallResult, DeadlineError, ProviderError, ProviderSpec, RateLimitError,
+                   RefusalError, TransportError, http_error_to_exc)
+from .http import USER_AGENT, get_json, request_error
 from .llm import (CONTINUE_PROMPT, JSON_RETRIES, REFUSAL_RE, BadJSONError, declined, max_tokens_option,
                   parse_json_loose)
 
@@ -191,7 +191,7 @@ def post_message(url: str, body: dict[str, Any], hdrs: dict[str, str], timeout: 
     try:
         r = requests.post(url, json=body, headers=hdrs, timeout=timeout)
     except requests.RequestException as e:
-        raise TransportError(str(e)[:300]) from e
+        raise request_error(e) from e
     if r.status_code >= 400:
         raise http_error_to_exc(r.status_code, r.text, r.headers.get("Retry-After"))
     try:
@@ -222,7 +222,7 @@ def post_message_stream(url: str, body: dict[str, Any], hdrs: dict[str, str], ti
                 return data
             for raw in r.iter_lines(decode_unicode=True):
                 if time.monotonic() > deadline:
-                    raise TransportError(f"stream not finished within {timeout:.0f} s")
+                    raise DeadlineError(f"stream not finished within {timeout:.0f} s")
                 if not raw or not raw.startswith("data:"):
                     continue  # event: lines, blank lines and : comments
                 try:
@@ -250,7 +250,7 @@ def post_message_stream(url: str, body: dict[str, Any], hdrs: dict[str, str], ti
                     done = True
                     break
     except requests.RequestException as e:
-        raise TransportError(str(e)[:300]) from e
+        raise request_error(e) from e
     if not done and stop_reason is None:
         raise TransportError("stream ended before message_stop or a stop reason (partial reply dropped)")
     return {"content": [blocks[i] for i in sorted(blocks)], "stop_reason": stop_reason, "usage": usage}
@@ -351,22 +351,27 @@ def _build(spec: ProviderSpec, text: str, want_json: bool, tokens: float, cost: 
 def _chat_once(spec: ProviderSpec, system: str, user: Any, want_json: bool, temperature: float,
                timeout: float) -> CallResult:
     data = _post(spec, system, user, want_json, temperature, timeout, [])
-    if _stop(data) == "refusal":
-        raise RefusalError(f"model declined the request (stop_reason refusal) on {spec.model}")
-    t1, c1 = usage_cost(spec, data.get("usage") or {})
-    if _stop(data) != "max_tokens":
-        return _build(spec, _text(data), want_json, t1, c1, _stop(data))
-    partial = _text(data)
-    more = [{"role": "assistant", "content": partial.rstrip() or "..."},
-            {"role": "user", "content": CONTINUE_PROMPT}]
-    data2 = _post(spec, system, user, False, temperature, timeout, more)
-    if _stop(data2) in ("max_tokens", "refusal"):
-        raise RefusalError(f"reply cut off twice ({_stop(data2)}) on {spec.model}")
-    t2, c2 = usage_cost(spec, data2.get("usage") or {})
+    tokens, cost = usage_cost(spec, data.get("usage") or {})
     try:
-        return _build(spec, partial + _text(data2), want_json, t1 + t2, c1 + c2, _stop(data2))
-    except BadJSONError as e:
-        raise RefusalError(f"continued reply still not JSON on {spec.model}: {e}") from e
+        if _stop(data) == "refusal":
+            raise RefusalError(f"model declined the request (stop_reason refusal) on {spec.model}")
+        if _stop(data) != "max_tokens":
+            return _build(spec, _text(data), want_json, tokens, cost, _stop(data))
+        partial = _text(data)
+        more = [{"role": "assistant", "content": partial.rstrip() or "..."},
+                {"role": "user", "content": CONTINUE_PROMPT}]
+        data2 = _post(spec, system, user, False, temperature, timeout, more)
+        t2, c2 = usage_cost(spec, data2.get("usage") or {})
+        tokens, cost = tokens + t2, cost + c2
+        if _stop(data2) in ("max_tokens", "refusal"):
+            raise RefusalError(f"reply cut off twice ({_stop(data2)}) on {spec.model}")
+        try:
+            return _build(spec, partial + _text(data2), want_json, tokens, cost, _stop(data2))
+        except BadJSONError as e:
+            raise RefusalError(f"continued reply still not JSON on {spec.model}: {e}") from e
+    except ProviderError as e:
+        e.cost_usd = cost  # the replies received are billed although none is kept
+        raise
 
 
 def chat(spec: ProviderSpec, system: str, user: Any, want_json: bool, temperature: float = 0.6,
@@ -381,6 +386,9 @@ def chat(spec: ProviderSpec, system: str, user: Any, want_json: bool, temperatur
             if attempt >= JSON_RETRIES:
                 raise BadJSONError(str(e), spent) from e
             continue
+        except ProviderError as e:
+            e.cost_usd += spent
+            raise
         res.cost_usd += spent
         return res
     raise AssertionError("unreachable")

@@ -242,3 +242,14 @@ def test_elevate_audio_without_timings_is_aligned_and_gets_neighbour_text(make_c
         kw = seats.calls[c.text]
         assert kw["previous_text"] == (chunks[i - 1].text if i else "")
         assert kw["next_text"] == (chunks[i + 1].text if i + 1 < len(chunks) else "")
+
+
+def test_failed_poll_or_download_never_pays_twice(tmp_path: Path, monkeypatch) -> None:
+    done = _ok({"status": "completed", "result_url": "https://cdn/a.mp3"})
+    sent = _wire(monkeypatch, [_ok({"id": "t"}), Resp({"error": "bad gateway"}, status=502), done,
+                               Resp({"error": "down"}, status=503), done, Resp(raw=MP3)])
+    with pytest.raises(TransportError):
+        tts_elevate.synthesize(_spec(), "z" * 40, "v", "auto", tmp_path / "a.mp3")
+    r = tts_elevate.synthesize(_spec(), "z" * 40, "v", "auto", tmp_path / "a.mp3")
+    assert r.value[0].read_bytes() == MP3 and [s["method"] for s in sent].count("POST") == 1
+    assert not tts_elevate._PENDING

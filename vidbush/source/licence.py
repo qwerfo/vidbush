@@ -22,6 +22,7 @@ _CC_TEXT = re.compile(r"\bcc[\s\-_]*((?:by)(?:[\s\-_]*(?:sa|nc|nd))*)(?:[\s\-_]*
 _ANNOTATED = re.compile(r"^\s*(cc0|cc by[a-z\- ]*|public domain)( [0-9.]+)? \([^)]*\)\s*$")
 _PD_WORDS = ("public domain", "publicdomain", "pd-", "no known copyright", "no known restrictions",
              "not in copyright", "no copyright", "pdm")
+NOT_PUBLIC_DOMAIN = re.compile(r"\bnot (?:in (?:the )?)?public domain", re.I)
 
 
 def _cc_name(parts: str, version: str | None) -> str:
@@ -48,7 +49,7 @@ def normalise_licence(raw: str) -> str:
         return _cc_name(m.group(1), m.group(2))
     if "creative commons attribution" in low:
         return _creative_commons_words(low)
-    if any(w in low for w in _PD_WORDS) or low in {"pd", "cc-pd"}:
+    if (any(w in low for w in _PD_WORDS) or low in {"pd", "cc-pd"}) and not NOT_PUBLIC_DOMAIN.search(low):
         return f"{PUBLIC_DOMAIN} ({_pd_owner(low)})" if _pd_owner(low) else PUBLIC_DOMAIN
     return re.sub(r"\s+", " ", text)[:120]
 
@@ -114,4 +115,6 @@ UNKNOWN_FLAG = "licence_unknown"
 
 
 def is_unknown(licence: str) -> bool:
-    return (licence or "").strip().lower().startswith(UNKNOWN)
+    """True when no reuse licence is known, a source's "rights restricted" statement included."""
+    low = (licence or "").strip().lower()
+    return low.startswith((UNKNOWN, "rights restricted")) or bool(NOT_PUBLIC_DOMAIN.search(low))

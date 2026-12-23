@@ -127,3 +127,23 @@ def test_every_search_is_checked_for_another_thing_of_the_name() -> None:
     assert not firstlook.other_subject(_hit("Hurricane"), q, terms)  # says too little to tell
     assert not firstlook.other_subject(_hit("Hurricane, 1940", "Trees, a hangar, ground crew, sheep"), q + " 1940", terms)
     assert not firstlook.other_subject(storm, q, set())
+
+
+def test_cached_look_follows_the_pictures_when_other_results_join(tmp_path, monkeypatch) -> None:
+    from PIL import Image
+    calls = []
+
+    def vision_json(*a, **k):
+        calls.append(a)
+        return {"tiles": [{"n": 1, "fit": 2, "kind": []}, {"n": 2, "fit": 0, "kind": ["drama"]}]}
+
+    monkeypatch.setattr(firstlook, "available", lambda: True)
+    monkeypatch.setattr(firstlook, "cache_dir", lambda s: tmp_path)
+    monkeypatch.setattr(firstlook, "thumb_url", lambda r: "" if r.source == "webimage" else r.url)
+    monkeypatch.setattr(firstlook, "_thumb", lambda url: Image.new("RGB", (32, 18)))
+    monkeypatch.setitem(firstlook._state, "seats", SimpleNamespace(vision_json=vision_json))
+    a, b, web = _raw("a"), _raw("b"), _raw("web", source="webimage")
+    first = firstlook.look(_shot(), [web, a, b], None)
+    assert {i: v["fit"] for i, v in first.items()} == {1: 2, 2: 0}
+    again = firstlook.look(_shot(), [a, web, b], None)
+    assert {i: v["fit"] for i, v in again.items()} == {0: 2, 2: 0} and len(calls) == 1

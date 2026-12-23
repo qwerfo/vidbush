@@ -189,6 +189,14 @@ def test_standard_licence_flag_reaches_shot_and_qa_report(make_ctx) -> None:
     assert clean.standard_youtube_assets == [] and "standard_youtube_licence" not in clean.shots[0].flags
 
 
+def test_unknown_licence_is_listed_in_the_qa_report(make_ctx) -> None:
+    report = qa.make_report(_yt_shotlist(["licence_unknown"]), make_ctx(mode="script"), 70.0, {}, 1.0, 1.0, [])
+    assert report.shots[0].flags == ["licence_unknown"]
+    assert len(report.unknown_licence_assets) == 1 and "Old film" in report.unknown_licence_assets[0]
+    assert any("unknown or restricted licence" in n for n in report.notes)
+    assert "## Unknown licence assets (1)" in qa.render_markdown(report)
+
+
 # ---------------------------------------------------------------- window selection
 
 def json3(cues: list[tuple[float, float, str]]) -> str:
@@ -284,6 +292,7 @@ def test_format_prefers_resolution_then_h264(online) -> None:
     opts = youtube.YoutubeAdapter._download_opts(10.0, 40.0, online)
     assert opts["format"] == fmt and "vcodec:h264" in opts["format_sort"]
     assert opts["format_sort"].index("res") < opts["format_sort"].index("vcodec:h264")
+    assert opts["external_downloader_args"] == {"ffmpeg_i": ["-rw_timeout", "60000000"]}  # a silent host fails
 
 
 def test_browser_cookie_spec_parsing() -> None:

@@ -62,6 +62,7 @@ def use_top10_profile(ctx: StageContext) -> None:
 def stage_research(ctx: StageContext) -> list[str]:
     from ..research.researcher import run_research
     research = run_research(ctx.project.brief, ctx.brand, ctx.seats, ctx.settings, ctx.log)
+    record_fallbacks(ctx, "research")
     return [str(ctx.save("research", research))]
 
 
@@ -183,14 +184,18 @@ def stage_motion(ctx: StageContext) -> list[str]:
 
 
 def stage_mix(ctx: StageContext) -> list[str]:
+    from ..audio import library
     from ..audio.music import build_mix
     from ..render.captions import build_captions
     shotlist = ctx.load("shotlist", ShotList)
     nar = ctx.load("narration", Narration)
     script = ctx.load("script", Script)
     cap_paths = build_captions(nar, ctx.profile, ctx.root, ctx.settings, script.shown)
-    mix_path = build_mix(nar, script, shotlist, ctx.brand, ctx.profile, ctx.settings, ctx.work, ctx.log,
-                         ctx.rng("music"))
+    try:
+        mix_path = build_mix(nar, script, shotlist, ctx.brand, ctx.profile, ctx.settings, ctx.work, ctx.log,
+                             ctx.rng("music"))
+    finally:
+        library.flush_costs(ctx)
     return [str(p) for p in cap_paths] + [str(mix_path)]
 
 

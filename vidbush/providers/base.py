@@ -29,9 +29,16 @@ MODEL_TYPES = {"openai_compat", "anthropic", "fal", "runware", "elevate", "algro
 class ProviderError(Exception):
     """Base provider failure."""
 
+    cost_usd = 0.0  # what replies already billed for this request cost (ProviderClient books it)
+    refused = False  # on "all providers failed": True when a provider answered and refused this one request
+
 
 class TransportError(ProviderError):
     """Network, timeout or 5xx. Retried with backoff."""
+
+
+class DeadlineError(TransportError):
+    """The request ran its whole timeout without finishing. Retried once only: each try costs the full wait."""
 
 
 class RateLimitError(TransportError):
@@ -168,10 +175,24 @@ class CostTracker:
         self._lock = threading.Lock()
         self.report = CostReport(project_id=project_id)
         if path and path.exists():
+            self.report = self._load(path)
+
+    @staticmethod
+    def _load(path: Path) -> CostReport:
+        """The stored report. Never replaced by an empty one: that would forget the spend and reset the cap."""
+        for attempt in range(10):
             try:
-                self.report = CostReport.model_validate_json(path.read_text(encoding="utf-8"))
-            except Exception:  # noqa: BLE001
-                pass
+                return CostReport.model_validate_json(path.read_text(encoding="utf-8"))
+            except OSError:  # another process holds the file for a moment (Windows)
+                if attempt == 9:
+                    raise
+                time.sleep(0.1)
+            except ValueError as e:
+                kept = path.with_name(f"{path.stem}.corrupt-{int(time.time())}{path.suffix}")
+                path.replace(kept)
+                raise RuntimeError(f"{path} was damaged and is now {kept.name}: the spend recorded in it is not "
+                                   "counted; the next run starts a new cost report") from e
+        raise AssertionError("unreachable")
 
     def add(self, entry: CostEntry) -> None:
         with self._lock:
@@ -179,7 +200,12 @@ class CostTracker:
             self.report.total_usd = round(sum(e.cost_usd for e in self.report.entries), 5)
             self.report.mock_calls = sum(1 for e in self.report.entries if e.mock)
             if self.path:
-                write_json(self.path, self.report)
+                try:
+                    write_json(self.path, self.report)
+                except OSError as e:
+                    # the call is paid and its reply must reach the caller; the next add writes this entry too
+                    if self.log is not None:
+                        self.log.warn("cost report not written", error=str(e)[:200])
 
     @property
     def total_usd(self) -> float:
@@ -288,6 +314,7 @@ class ProviderClient:
              fn: Callable[[ProviderSpec], CallResult], note: str = "") -> CallResult:
         """Try providers in order. Only this request falls back; the caller keeps its preference."""
         errors: list[str] = []
+        refusals: list[str] = []
         for spec in providers:
             key = f"{spec.name}:{spec.model}"
             if not spec.configured:
@@ -296,22 +323,25 @@ class ProviderClient:
             if spec.type != "mock" and HEALTH.is_down(key):
                 errors.append(f"{spec.name}: marked down")
                 continue
-            res = self._try(role, stage, spec, fn, key, errors, note)
+            res = self._try(role, stage, spec, fn, key, errors, refusals, note)
             if res is not None:
                 return res
-        raise ProviderError(f"all providers failed for {role}: " + "; ".join(errors))
+        err = ProviderError(f"all providers failed for {role}: " + "; ".join(errors))
+        err.refused = bool(refusals)
+        raise err
 
     def _try(self, role: str, stage: str, spec: ProviderSpec, fn: Callable[[ProviderSpec], CallResult],
-             key: str, errors: list[str], note: str) -> Optional[CallResult]:
+             key: str, errors: list[str], refusals: list[str], note: str) -> Optional[CallResult]:
         """Run fn on one provider with transport retries and rate limit backoff. None means move on."""
-        transport_fails = rate_fails = 0
+        transport_fails = rate_fails = deadline_fails = 0
         while True:
             t0 = time.time()
             try:
                 res = self._run(spec, fn)
             except RateLimitError as e:
                 rate_fails += 1
-                self._record(role, stage, spec, ok=False, latency=time.time() - t0, note=f"rate limit: {e}"[:300])
+                self._record(role, stage, spec, ok=False, latency=time.time() - t0, note=f"rate limit: {e}"[:300],
+                             cost=e.cost_usd)
                 if rate_fails < RATE_LIMIT_RETRIES:
                     self.sleep(self._rate_wait(e, rate_fails))
                     continue
@@ -320,8 +350,10 @@ class ProviderClient:
                 return None
             except TransportError as e:
                 transport_fails += 1
-                self._record(role, stage, spec, ok=False, latency=time.time() - t0, note=f"transport: {e}"[:300])
-                if transport_fails < self.retries:
+                deadline_fails += isinstance(e, DeadlineError)
+                self._record(role, stage, spec, ok=False, latency=time.time() - t0, note=f"transport: {e}"[:300],
+                             cost=e.cost_usd)
+                if transport_fails < self.retries and deadline_fails < 2:
                     self.sleep(self.backoff_s * (2 ** (transport_fails - 1)))
                     continue
                 HEALTH.mark_down(key)
@@ -329,7 +361,8 @@ class ProviderClient:
                 self.log.warn("provider marked down", role=role, provider=spec.name, error=str(e)[:300])
                 return None
             except SeatUnavailable as e:
-                self._record(role, stage, spec, ok=False, latency=time.time() - t0, note=f"seat unavailable: {e}"[:300])
+                self._record(role, stage, spec, ok=False, latency=time.time() - t0, note=f"seat unavailable: {e}"[:300],
+                             cost=e.cost_usd)
                 HEALTH.mark_down(key)
                 errors.append(f"{spec.name}: {e}")
                 self.log.warn("seat unavailable, marked down", role=role, provider=spec.name, model=spec.model,
@@ -337,12 +370,14 @@ class ProviderClient:
                 return None
             except (RefusalError, NotConfigured) as e:
                 self._record(role, stage, spec, ok=False, latency=time.time() - t0, note=f"refusal: {e}"[:300],
-                             cost=float(getattr(e, "cost_usd", 0.0) or 0.0))
+                             cost=e.cost_usd)
                 errors.append(f"{spec.name}: {e}")
+                if isinstance(e, RefusalError):
+                    refusals.append(spec.name)
                 return None
             except ProviderError as e:
                 errors.append(f"{spec.name}: {e}")
-                self._record(role, stage, spec, ok=False, latency=time.time() - t0, note=str(e)[:300])
+                self._record(role, stage, spec, ok=False, latency=time.time() - t0, note=str(e)[:300], cost=e.cost_usd)
                 return None
             HEALTH.mark_up(key)
             self._record(role, stage, spec, ok=True, latency=time.time() - t0, note=note,

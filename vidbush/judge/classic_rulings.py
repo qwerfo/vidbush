@@ -35,7 +35,7 @@ from ..plan import vocab as V
 from ..plan.live import _merge
 from ..visuals.ai_images import needs_readable_text
 from . import ruling_fill as F
-from .judge import AI_PHOTO, is_real, picture_kind
+from .judge import AI_PHOTO, JudgeOutage, is_real, picture_kind
 
 KEPT_FLAG = "ruling_kept"
 # below this the judge saw no relation at all (Dunkirk 2026-12-04: a cartoon Viking 0, a NASA wind tunnel 8; the
@@ -66,6 +66,14 @@ def ai_run(shots: list[Shot], i: int) -> int:
     while i >= 0 and is_ai(_pick(shots[i])):
         n, i = n + 1, i - 1
     return n
+
+
+def _still_makes_run(shots: list[Shot], i: int) -> bool:
+    """An AI still at shots[i] would stand in a run over AI_RUN_MAX, counting the AI stills on both sides."""
+    n, j = ai_run(shots, i - 1) + 1, i + 1
+    while j < len(shots) and is_ai(_pick(shots[j])):
+        n, j = n + 1, j + 1
+    return n > V.AI_RUN_MAX
 
 
 def ai_breaks(shots: list[Shot], i: int) -> list[str]:
@@ -328,7 +336,10 @@ def _overlay_fits(s: Shot, start: float, end: float) -> bool:
 
 
 def _try_take(shots: list[Shot], i: int, c: Candidate, how: str) -> bool:
-    """Select c for shots[i] when it breaks no ruling there; else leave the pick as it was."""
+    """Select c for shots[i] when it breaks no ruling there nor, through a run of AI stills, at a later shot; else
+    leave the pick as it was."""
+    if is_ai(c) and _still_makes_run(shots, i):
+        return False
     s = shots[i]
     was = (s.selected, s.judge_score, list(s.flags), s.type)
     _select(s, c, how)
@@ -354,10 +365,12 @@ def _new_still(shots: list[Shot], i: int, tag: str, ctx: Any) -> str:
     """A new AI still for the shot (judged and checked by add_ai) where the AI rulings allow one."""
     from .director_loop import add_ai, in_opening
     s = shots[i]
-    if in_opening(s) or needs_readable_text(s):
+    if in_opening(s) or needs_readable_text(s) or _still_makes_run(shots, i):
         return ""
     try:
         c = add_ai(s, ctx)
+    except JudgeOutage:
+        raise
     except Exception as e:  # noqa: BLE001  no still: the pick is kept and flagged
         ctx.log.warn("AI still for a repeat ruling failed", shot=s.id, error=str(e)[:200])
         return ""

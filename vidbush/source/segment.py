@@ -105,7 +105,7 @@ def visible_intent(intent: str) -> str:
 
 def _cache_path(settings: Settings, key: str, subject: str) -> Path:
     from .base import cache_dir
-    name = prompt_set.active()  # another prompt set asks another question: its answers are stored apart
+    name = prompt_set.choose("", fable1="fable1")  # another prompt set asks another question: its answers are stored apart
     h = hashlib.sha1(f"{name + '|' if name else ''}{key}|{' '.join(subject.lower().split())}".encode("utf-8")).hexdigest()[:24]
     return cache_dir(settings) / "segments" / f"{h}.json"
 

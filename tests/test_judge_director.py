@@ -267,3 +267,78 @@ def test_a_requery_outage_is_raised_and_writes_no_queries():
     with _pytest.raises(ProviderError):
         dl._requery(s, ctx)
     assert s.queries == before
+
+
+def test_a_refused_requery_gives_heuristic_queries():
+    from types import SimpleNamespace
+    from vidbush.providers.base import ProviderError
+    s = shot(0)
+
+    def refuse(*a, **k):
+        e = ProviderError("all providers failed for director: a: no content in response")
+        e.refused = True
+        raise e
+    log = SimpleNamespace(warn=lambda *a, **k: None, info=lambda *a, **k: None)
+    c = SimpleNamespace(seats=SimpleNamespace(llm_json=refuse), stage="judge", log=log, maybe_load=lambda *a: None)
+    assert dl.requery_queries(s, c, []) == dl.heuristic_queries(s, "")
+
+
+@pytest.mark.parametrize("step", ["resolve", "selection"])
+def test_a_judge_outage_after_the_first_scoring_stops_the_stage(ctx, monkeypatch, registry, step):
+    """Swallowed, the stage ended done with the old rejected picture and its new candidates never judged."""
+    from vidbush.judge.judge import JudgeOutage
+    monkeypatch.setattr("vidbush.plan.vocab.AI_OPENING_S", 0.0)
+    s = shot(0, cands=[cand("shot_000", 1, 1, score=20.0)])
+
+    def down(*a, **k):
+        raise JudgeOutage("all providers failed for judge: 1 candidates unjudged")
+    monkeypatch.setattr(dl, "score_many", down)
+    monkeypatch.setattr(dl, "add_ai", down)
+    registry["result"] = [cand("shot_000", 2, 2)]
+    with pytest.raises(JudgeOutage):
+        if step == "resolve":
+            dl._resolve(s, ctx, 70.0)
+        else:
+            dl._select_all(shotlist([s]), ctx, 70.0, {})
+
+
+def _three_with_a_hole(planned: bool) -> ShotList:
+    """An empty shot between two judged ones; planned: the middle one is a planned AI still."""
+    return shotlist([shot(0, cands=[cand("shot_000", 1, 1)]), shot(1, ShotType.ai_image if planned else ShotType.image),
+                     shot(2, cands=[cand("shot_002", 1, 3)])])
+
+
+@pytest.mark.parametrize("planned", [False, True])
+def test_a_refused_ai_still_leaves_one_shot_empty_not_the_stage_failed(ctx, monkeypatch, registry, planned):
+    from vidbush.providers.base import ProviderError
+
+    def refuse(*a, **k):
+        e = ProviderError("all providers failed for image: elevate: http 400: content policy")
+        e.refused = True
+        raise e
+    monkeypatch.setattr("vidbush.plan.vocab.AI_OPENING_S", 0.0)
+    monkeypatch.setattr("vidbush.visuals.ai_images.generate_ai_candidate", refuse)
+    monkeypatch.setattr(ctx.seats, "vision_json", fake_vision({"sample_image_01.jpg": 90, "sample_image_03.jpg": 90}))
+    out = dl.judge_and_select(_three_with_a_hole(planned), ctx).shots
+    assert [s.selected for s in out] == ["shot_000_local_1", None, "shot_002_local_1"]
+    assert out[1].flags.count(dl.NO_PICTURE_FLAG) == 1
+
+
+def test_an_image_outage_still_stops_the_stage(ctx, monkeypatch, registry):
+    from vidbush.providers.base import ProviderError
+
+    def down(*a, **k):
+        raise ProviderError("all providers failed for image: elevate: marked down")
+    monkeypatch.setattr("vidbush.visuals.ai_images.generate_ai_candidate", down)
+    monkeypatch.setattr(ctx.seats, "vision_json", fake_vision({"sample_image_01.jpg": 90, "sample_image_03.jpg": 90}))
+    for planned in (False, True):
+        with pytest.raises(ProviderError, match="marked down"):
+            dl.judge_and_select(_three_with_a_hole(planned), ctx)
+
+
+def test_an_unknown_licence_reaches_the_shot_and_leaves_with_its_picture():
+    s = shot(0, cands=[cand("shot_000", 1, 1, flags=["licence_unknown"]), cand("shot_000", 2, 2)])
+    dl._apply(s, s.candidates[0], False, [])
+    assert "licence_unknown" in s.flags
+    dl._apply(s, s.candidates[1], False, [])
+    assert "licence_unknown" not in s.flags

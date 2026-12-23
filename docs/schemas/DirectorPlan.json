@@ -63,6 +63,16 @@
           "additionalProperties": true,
           "title": "Payload",
           "type": "object"
+        },
+        "anchor": {
+          "default": "",
+          "title": "Anchor",
+          "type": "string"
+        },
+        "start_at": {
+          "default": 0.0,
+          "title": "Start At",
+          "type": "number"
         }
       },
       "required": [
@@ -160,6 +170,11 @@
           "default": true,
           "title": "Opening Safe",
           "type": "boolean"
+        },
+        "anchor": {
+          "default": "",
+          "title": "Anchor",
+          "type": "string"
         }
       },
       "required": [

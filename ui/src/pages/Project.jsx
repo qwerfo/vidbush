@@ -127,7 +127,11 @@ export default function Project({ id, initialShot }) {
 
   const busy = watcher.watching;
   const failedStage = Object.values(project.stages || {}).find((r) => r.status === "failed");
-  const canResume = !project.active_job && (project.status === "failed" || project.status === "created");
+  // a run stopped by its cost cap or a dead seat ends needs_review with stages left; "running" without a job is a killed
+  // CLI run (a live one holds the project lock, so a second start is refused)
+  const unfinished = Object.values(project.stages || {}).some((r) => r.status === "pending" || r.status === "failed");
+  const canResume = !project.active_job && (["failed", "created", "running"].includes(project.status)
+    || (project.status === "needs_review" && unfinished));
   const lastEdit = project.last_edit;
   return (
     <div className="page project">
@@ -149,8 +153,9 @@ export default function Project({ id, initialShot }) {
         </div>
       </div>
       <StageBar project={project} />
-      {project.status === "needs_review" && (
-        <div className="banner warnbox" role="status">Finished, but some seats fell back to mock output while real providers are configured. Check the QA report before publishing.</div>
+      {project.status === "needs_review" && (project.status_note || project.final_url) && (
+        <div className="banner warnbox" role="status">{project.status_note
+          || "Finished, but some steps used mock output or a simple fallback while real providers are configured. Check the QA report before publishing."}</div>
       )}
       {failedStage && project.status === "failed" && (
         <div className="error">Stage {failedStage.name} failed: {failedStage.error}</div>

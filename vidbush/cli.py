@@ -98,7 +98,10 @@ def _report(settings: Settings, proj) -> int:
 def cmd_serve(settings: Settings, args: argparse.Namespace) -> int:
     import uvicorn
     from .api.app import create_app
-    uvicorn.run(create_app(settings), host=args.host, port=args.port, log_level="info")
+    from .jobs.lock import project_lock
+    # a second server would requeue the jobs this one is running before it notices that the port is taken
+    with project_lock(settings.path(settings.data_folder) / "serve", "serve", owner="vidbush serve"):
+        uvicorn.run(create_app(settings), host=args.host, port=args.port, log_level="info")
     return 0
 
 
@@ -264,7 +267,7 @@ def build_parser() -> argparse.ArgumentParser:
     rs.add_argument("--quiet", action="store_true")
     rs.add_argument("--cost-cap", type=float, default=None, help="stop (needs_review) once the project spent this many USD")
     sv = sub.add_parser("serve", help="start the API and UI")
-    sv.add_argument("--host", default="0.0.0.0")
+    sv.add_argument("--host", default="127.0.0.1", help="0.0.0.0 also serves other computers; there is no login")
     sv.add_argument("--port", type=int, default=8080)
     ls = sub.add_parser("learn-style", help="learn a style profile from a reference video")
     ls.add_argument("source")

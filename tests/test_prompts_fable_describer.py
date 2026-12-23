@@ -263,3 +263,19 @@ def test_classifier_and_thumbnail_parsers_accept_the_fable1_reply_shapes(fable1)
     assert S.classify_shots([["a.jpg", "b.jpg"]], Seats({"type": "image", "score": 80, "reason": "x"})) == ["image"]
     out = T.thumbnail_texts([TITLE], ctx_with(Seats()))
     assert out[:2] == ["CANAL OF DEBT", "THE COSTLY SHORTCUT"] and all(len(t) <= T.MAX_CHARS for t in out)
+
+
+def test_the_judge_only_set_reads_the_original_records(tmp_path, monkeypatch):
+    """Under fit the describer asks the original question, so a stored original record serves: no second paid call."""
+    still, frame = tmp_path / "a.jpg", tmp_path / "f.jpg"
+    for p in (still, frame):
+        p.write_bytes(b"x")
+    monkeypatch.setattr(D, "record_key", lambda c: "k")
+    (tmp_path / "k.json").write_text(json.dumps({"version": D.VERSION, "shows": "a lock",
+                                                 "frames": [{"t": 0.0, "path": str(frame)}]}), encoding="utf-8")
+    prompt_set.use("fit")
+    try:
+        got = D.describe_one(None, Candidate(id="c", source=SourceKind.local, local_path=str(still)), tmp_path)
+    finally:
+        prompt_set.use("")
+    assert got["shows"] == "a lock"

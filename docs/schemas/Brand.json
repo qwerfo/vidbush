@@ -24,6 +24,13 @@
           "title": "Voice Id",
           "type": "string"
         },
+        "voice_ids": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Voice Ids",
+          "type": "object"
+        },
         "model": {
           "default": "auto",
           "title": "Model",
@@ -103,6 +110,11 @@
       "title": "Niche Notes",
       "type": "string"
     },
+    "illustration_style": {
+      "default": "",
+      "title": "Illustration Style",
+      "type": "string"
+    },
     "language": {
       "default": "en",
       "title": "Language",
@@ -110,6 +122,11 @@
     },
     "licence_policy": {
       "$ref": "#/$defs/LicencePolicy"
+    },
+    "house_style": {
+      "additionalProperties": true,
+      "title": "House Style",
+      "type": "object"
     }
   },
   "required": [

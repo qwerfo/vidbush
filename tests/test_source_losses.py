@@ -363,3 +363,42 @@ def test_a_shot_with_only_off_topic_results_gets_a_few_flagged_fillers(make_ctx,
     assert len(yt.calls) == few and len(shot.candidates) == few
     assert all("off_topic" in c.flags for c in shot.candidates)
     assert not registry._has_sourced(shot)  # the next run sources it again with a fresh budget
+
+
+def test_a_failed_frame_grab_drops_the_asset_not_the_stage(tmp_path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from vidbush import util
+    junk = tmp_path / "junk.mp4"
+    junk.write_bytes(b"not a video")
+
+    class Junk(Fake):
+        def fetch(self, raw, out_dir, shot, settings):
+            return [Candidate(id="y", source=SourceKind.youtube, url=raw.url, media="video", local_path=str(junk))]
+
+    def failing_run(cmd, timeout=None):
+        Path(cmd[-1]).write_bytes(b"half a still")
+        raise util.ToolError("ffmpeg failed")
+
+    monkeypatch.setattr(util, "run", failing_run)
+    ctx = Ctx()
+    ctx.settings, ctx.project = None, SimpleNamespace(paths=SimpleNamespace(sources=str(tmp_path)))
+    (tmp_path / "s000").mkdir()
+    assert registry._fetch_raws(_shot(0, ShotType.image), [raw("clip")], {"pexels": Junk()}, ctx, 2, "image") == []
+    assert any(msg == "source fetch failed" for msg, _ in ctx.log.lines)
+    assert not list((tmp_path / "s000").glob("*.jpg"))  # a partial still would be reused by the next run
+
+
+def test_record_usage_books_the_paid_web_image_searches(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from vidbush.models import CostEntry
+    from vidbush.source import webimage
+    entry = CostEntry(role="source", provider="serper", stage="sourcing", units=1, unit_kind="queries", cost_usd=0.001)
+    monkeypatch.setattr(webimage, "_PAID", [entry])
+    booked: list[Any] = []
+    ctx = Ctx()
+    ctx.tracker, ctx.project = SimpleNamespace(add=booked.append), SimpleNamespace(id="books")
+    registry.record_usage(ctx)
+    registry.record_usage(ctx)
+    assert entry in booked and booked.count(entry) == 1

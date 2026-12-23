@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 
 from ..models import Candidate, Shot, ShotList, ShotType, SourceKind
-from ..util import ToolError, media_duration
+from ..util import ToolError, video_duration
 
 NEARBY = 3  # shots apart that still count as the same run
 FRAME_ASPECT = 16 / 9
@@ -255,7 +255,7 @@ def _clip_length(c: Candidate, cache: dict[str, float]) -> float:
         length = 0.0
         if c.local_path and Path(c.local_path).exists():
             try:
-                length = media_duration(c.local_path)
+                length = video_duration(c.local_path)
             except (ToolError, OSError, ValueError):
                 length = 0.0
         cache[key] = length or max(c.out_point, 0.0)

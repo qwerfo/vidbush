@@ -159,3 +159,13 @@ def test_excerpt_budget_is_shared_fairly() -> None:
     assert "short snippet" in block
     assert block.count("x") > 2500 and block.count("y") > 2500
     assert len(block) < 6400
+
+
+@pytest.mark.parametrize("real,noted", [(True, 1), (False, 0)])
+def test_fallback_cards_of_a_real_seat_are_noted(online, monkeypatch, real, noted) -> None:
+    seats = RealSeats({"research": {"none": True}})
+    notes: list = []
+    monkeypatch.setattr(seats, "is_real", lambda role: real and role == "researcher")
+    seats.note_fallback = lambda *a: notes.append(a)
+    assert _run(online, seats).facts
+    assert [n[:3] for n in notes] == [("researcher", "research", "all")] * noted

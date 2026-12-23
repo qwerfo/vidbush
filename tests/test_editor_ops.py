@@ -29,7 +29,8 @@ def fake_ai(monkeypatch):
     """generate_ai_candidate stand-in writing a real PNG (another engineer owns the real one)."""
     calls: list = []
 
-    def gen(shot, ctx, prompt=None, problem=""):
+    def gen(shot, ctx, prompt=None, problem="", reuse=True):
+        assert reuse is False, "an operator reroll asks for a new image"
         n = sum(1 for c in shot.candidates if c.source == SourceKind.ai_image) + 1
         p = ctx.work / "ai" / f"{shot.id}_{n}.png"
         p.parent.mkdir(parents=True, exist_ok=True)

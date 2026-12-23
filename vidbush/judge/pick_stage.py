@@ -115,7 +115,7 @@ def _generate_ai(shot: Shot, ctx: Any) -> Optional[Candidate]:
     last = None
     for take in range(max(0, left)):
         try:
-            cand = generate_ai_candidate(shot, ctx, problem=problem)
+            cand = generate_ai_candidate(shot, ctx, problem=problem, reuse=False)  # _earlier_take reuses
         except Exception as e:  # noqa: BLE001 - a failed take leaves the shot to its fallback text
             ctx.log.warn("AI still failed", shot=shot.id, take=take + 1, error=str(e)[:300])
             break

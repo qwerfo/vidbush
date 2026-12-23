@@ -9,7 +9,10 @@ description with attribution, and three thumbnail options. A shot-level
 editor and a chat revision loop let you fix any shot afterwards, and only
 that shot re-renders.
 
-Start here: [docs/HANDOFF.md](docs/HANDOFF.md) (setup on Windows 11 and on a
+Daily use: [docs/PRODUCTION_RUNBOOK.md](docs/PRODUCTION_RUNBOOK.md) (scripts in a
+folder, finished videos out).
+
+Setup: [docs/HANDOFF.md](docs/HANDOFF.md) (setup on Windows 11 and on a
 Linux VPS with Docker, seats, costs, known gaps).
 
 ```bash

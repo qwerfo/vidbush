@@ -34,10 +34,16 @@ PRICE_USD = {"720": 0.0002, "1080": 0.0002, "vtt": 0.0001}
 POLL_S = 4.0
 JOB_TIMEOUT_S = 900.0
 HTTP_TIMEOUT_S = 60.0
+SAVE_TIMEOUT_S = 1800.0  # whole file transfer; generous, the job is already paid
+MAX_FILE_BYTES = 2_000_000_000  # whole videos only on this route, so above base.MAX_DOWNLOAD_BYTES
 
 
 class VdaError(RuntimeError):
     pass
+
+
+class VdaLimit(VdaError):
+    """The file passed the time or size limit; fetching it again would only pass it again."""
 
 
 def api_key(settings: Any) -> str:
@@ -143,15 +149,23 @@ class VdaClient:
 
     def _save(self, url: str, dest: Path) -> Path:
         part = dest.with_suffix(dest.suffix + ".part")
+        deadline = time.monotonic() + SAVE_TIMEOUT_S
+        got = 0
         try:
             with self.http.get(url, stream=True, timeout=HTTP_TIMEOUT_S) as r:
                 r.raise_for_status()
                 with open(part, "wb") as f:
-                    for chunk in r.iter_content(chunk_size=1 << 16):
+                    for chunk in r.iter_content(chunk_size=1 << 13):  # small, so the deadline is checked often
+                        got += len(chunk)
+                        if got > MAX_FILE_BYTES or time.monotonic() > deadline:
+                            raise VdaLimit(f"file download stopped at {got} bytes (size or time limit)")
                         f.write(chunk)
         except requests.RequestException as e:
             part.unlink(missing_ok=True)
             raise VdaError(f"file download: {self._scrub(e)}") from None
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
         part.replace(dest)
         return dest
 
@@ -165,6 +179,8 @@ class VdaClient:
         link = self._wait(str(got["id"]))
         try:
             path = self._save(link, dest)
+        except VdaLimit:
+            raise
         except VdaError:  # a link cut off mid file is fetched once more (the job is already paid)
             path = self._save(link, dest)
         from .base import count_bytes

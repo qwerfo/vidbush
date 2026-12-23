@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -34,10 +35,29 @@ def write_json(path: Path | str, data: Any) -> Path:
         text = data.model_dump_json(indent=2)
     else:
         text = json.dumps(data, indent=2, ensure_ascii=False, default=_json_default)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}_{threading.get_ident()}.tmp")
+    try:
+        with tmp.open("w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())  # else a power cut can keep the rename and lose the data
+        replace_retry(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return path
+
+
+def replace_retry(tmp: Path, path: Path) -> None:
+    """os.replace, retried for about 2 s: Windows refuses it while another process has the target open."""
+    for attempt in range(20):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.1)
 
 
 def _json_default(o: Any) -> Any:
@@ -194,3 +214,12 @@ def no_em_dash(text: str) -> str:
     """Replace em dashes (and the double hyphen used as one) with a comma pause."""
     text = text.replace(" " + EM_DASH + " ", ", ").replace(EM_DASH, ", ")
     return re.sub(r"\s--\s", ", ", text)
+
+
+def video_duration(path: str | Path) -> float:
+    """Seconds a file has pictures for: the container duration, capped by the video stream's own when it reports
+    one (webm and mkv often do not). An audio track that outlasts the video makes the container longer."""
+    info = ffprobe(path)
+    stream = next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), {})
+    lengths = [float(d.get("duration") or 0) for d in (info.get("format", {}), stream)]
+    return min((x for x in lengths if x > 0), default=0.0)

@@ -90,7 +90,8 @@ output/<id>/
     stems/                  narration, music, ambience, effects wav (the planned mix's layers)
     <stage>.shotlist.json   snapshot written by each shot list stage (shotlist, sourcing, judge, visuals,
                             motion, assembly); the next stage reads it
-    snapshots.json          {"last": stage, "sha": hash of the working copy it wrote, "stages": {...}}
+    snapshots.json          {"last": stage, "sha": hash of the working copy it wrote, "stages": {...},
+                            "edited": true once a stage saved an operator edit, so later runs keep reading it}
     operator_edit_<ts>.shotlist.json   an edited working copy kept when a forced stage started from its snapshot
     narration/              per-scene tts audio + narration.wav
     mg/                     rendered motion graphics (<hash>.mp4, overlays <hash>.mov)

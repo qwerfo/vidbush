@@ -133,3 +133,31 @@ def test_registry_voice_map_and_unknown_type_skip(settings, tmp_path: Path, monk
     assert got["vid"] == "algrow_v" and words is None and not is_mock and engine == "algrow_tts"
     entry = [e for e in s.tracker.report.entries if e.ok][-1]
     assert isinstance(entry, CostEntry) and entry.credits == 1.0 and entry.cost_usd == 0.0
+
+
+def test_failed_poll_download_or_deadline_never_pays_twice(tmp_path: Path, monkeypatch) -> None:
+    done = {"status": "completed", "audio_url": "u"}
+    sent: list = []
+    jobs: list = [TransportError("http 502"), done, done]
+    audio: list = [TransportError("dropped"), MP3]
+
+    def pop(items):
+        r = items.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+    _wire(monkeypatch, [{"success": True, "job_id": "j", "credits_used": 2.0}], [], sent)
+    monkeypatch.setattr(tts_algrow, "get_json", lambda url, headers, timeout: pop(jobs))
+    monkeypatch.setattr(tts_algrow, "get_bytes", lambda url, timeout: pop(audio))
+    with pytest.raises(TransportError, match="dropped"):
+        tts_algrow.synthesize(_spec(), "x" * 300, "v", "auto", tmp_path / "1.mp3")
+    r = tts_algrow.synthesize(_spec(), "x" * 300, "v", "auto", tmp_path / "1.mp3")
+    assert r.value[0].read_bytes() == MP3 and r.credits == 2.0 and len(sent) == 1
+
+    _wire(monkeypatch, [{"success": True, "job_id": "k"}], [], sent)
+    monkeypatch.setattr(tts_algrow, "get_json", lambda *a, **k: {"status": "processing"})
+    with pytest.raises(TransportError, match="did not finish"):
+        tts_algrow.synthesize(_spec(timeout_s=1e-9), "y" * 300, "v", "auto", tmp_path / "2.mp3")
+    _wire(monkeypatch, [], [done], sent)
+    tts_algrow.synthesize(_spec(), "y" * 300, "v", "auto", tmp_path / "2.mp3")
+    assert len(sent) == 2 and not tts_algrow._PENDING

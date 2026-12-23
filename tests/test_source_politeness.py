@@ -228,6 +228,36 @@ def test_download_streams_to_disk_and_caps_size(monkeypatch, tmp_path) -> None:
     assert not (tmp_path / "c.part").exists()
 
 
+def test_a_trickling_download_is_stopped_at_the_transfer_limit(monkeypatch, tmp_path) -> None:
+    import requests
+    clock = [1000.0]
+
+    class Trickle(FakeResponse):
+        def iter_content(self, size: int):
+            for chunk in super().iter_content(size):
+                clock[0] += 100.0
+                yield chunk
+
+    monkeypatch.setattr(base.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(requests, "get", lambda *a, **k: Trickle(b"x" * 300_000))
+    with pytest.raises(base.TransportError, match="not finished after 600 s"):
+        base.http_download("https://example.org/slow.mp4", tmp_path / "s.part", max_bytes=base.SECTION_OVER_BYTES)
+    assert not (tmp_path / "s.part").exists()
+
+
+def test_a_download_waits_out_a_cooldown_a_search_is_refused_for(monkeypatch, tmp_path) -> None:
+    import requests
+    clock = [1000.0]
+    monkeypatch.setattr(throttle.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(throttle.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResponse(b"picture"))
+    throttle.cool_down("files.example.org", 30)
+    with pytest.raises(throttle.Throttled):
+        base.http_get_json("https://files.example.org/search")
+    assert base.http_download("https://files.example.org/a.jpg", tmp_path / "a.part").read_bytes() == b"picture"
+    assert clock[0] >= 1030.0
+
+
 def test_large_video_is_read_as_a_section(monkeypatch, settings) -> None:
     sections: list[tuple[float, float]] = []
 

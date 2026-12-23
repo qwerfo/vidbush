@@ -143,6 +143,8 @@ JUDGE_SYSTEM_FABLE1 = (
     'show and why that fit", "rejects": []}\n'
     "rejects is [] when no hard reject applies, otherwise only labels from the list above."
 )
+# prompt set fit: the highest score a real picture keeps under the fit the judge named (the top of its band above)
+FIT_CAPS = {"loose": 54.0, "noun_only": 39.0, "none": 19.0}
 _NONE_RE = re.compile(r"^\W*(none|n\s*/?\s*a|no|null|nil|nothing|-+|no hard rejects?|no rejects?)\W*$", re.I)
 _LABEL_RULES: tuple[tuple[str, str], ...] = (
     (r"caption|subtitle|burn", "burned_in_captions"), (r"watermark", "watermark"),
@@ -241,6 +243,11 @@ _KIND_WORDS_FABLE1 = {REAL_FOOTAGE: "real footage", REAL_STILL: "real photograph
                       AI_PHOTO: "AI generated picture", DESIGNED: "designed illustration", GRAPHIC: "graphic"}
 
 
+def _fable1_judge() -> bool:
+    """The active prompt set sends the fable1 judge text (fable1 itself, and fit)."""
+    return prompt_set.active() in ("fable1", "fit")
+
+
 def _judge_prompt_fable1(shot: Shot, cand: Candidate, narration: str, spoken: str, topic: str) -> str:
     """fable1 user text: the fields JUDGE_SYSTEM_FABLE1 explains, in its order; unused fields are not sent."""
     role = "a hint" if is_real(cand) else "the brief"
@@ -258,6 +265,10 @@ def _judge_prompt_fable1(shot: Shot, cand: Candidate, narration: str, spoken: st
     lines += [f"Candidate: {_KIND_WORDS_FABLE1[picture_kind(cand)]} from {source_value(cand)}, title: "
               f"{cand.title or 'untitled'}, on screen {shot.duration:.1f} s",
               f"Keyframes attached: {len(cand.keyframes[:MAX_KEYFRAMES])}"]
+    if prompt_set.active() == "fit" and is_real(cand):
+        record = ", ".join(x for x in (cand.date.strip(), " ".join(cand.description.split())[:200]) if x)
+        if record:
+            lines.append(f"Source record (a clue, the date may be an upload date): {record}")
     return "\n".join(lines)
 
 
@@ -275,9 +286,9 @@ def judge_prompt(shot: Shot, cand: Candidate, narration: str = "", spoken: str =
 
     A real candidate is judged first on spoken (the words over its shot window; the beat narration when
     there are no timings), the intent and must show only hints. A generated one keeps the strict brief.
-    topic is sent by the fable1 prompt set only.
+    topic is sent by the fable1 and fit prompt sets only.
     """
-    if prompt_set.active() == "fable1":
+    if _fable1_judge():
         return _judge_prompt_fable1(shot, cand, narration, spoken, topic)
     if is_real(cand) and (spoken or narration):
         lines = [f"Spoken during this shot: {spoken}"] if spoken else []
@@ -413,13 +424,13 @@ def score_candidate(shot: Shot, cand: Candidate, ctx: Any, narration: str = "", 
     verdict = None
     for attempt in range(1 + UNUSABLE_RETRIES):
         extra = {"fresh": True} if attempt and fresh_ok else {}  # a retry must not read the cached bad reply
-        raw = vision("judge", "judge", prompt_set.choose(JUDGE_SYSTEM, fable1=JUDGE_SYSTEM_FABLE1),
+        raw = vision("judge", "judge", JUDGE_SYSTEM_FABLE1 if _fable1_judge() else JUDGE_SYSTEM,
                      judge_prompt(shot, cand, narration, spoken, topic), frames,
                      ctx.stage or "judge", intent=shot.intent,
                      details=keyframe_details(len(frames), getattr(ctx, "settings", None)), **extra)
         if isinstance(raw, dict) and raw.get("_mock") and JUDGE_MOCK_FLAG not in cand.flags:
             cand.flags.append(JUDGE_MOCK_FLAG)
-        verdict = parse_verdict(raw, prompt_set.choose(HARD_REJECTS, fable1=HARD_REJECTS_FABLE1))
+        verdict = parse_verdict(raw, HARD_REJECTS_FABLE1 if _fable1_judge() else HARD_REJECTS)
         if verdict is not None:
             break
         ctx.log.warn("judge reply unusable", shot=shot.id, candidate=cand.id, attempt=attempt + 1)
@@ -427,8 +438,10 @@ def score_candidate(shot: Shot, cand: Candidate, ctx: Any, narration: str = "", 
         return None, UNUSABLE_REASON, None
     score, reason, rejects = verdict
     fit = str(raw.get("fit") or "").strip().lower() if isinstance(raw, dict) else ""
-    if prompt_set.active() == "fable1" and fit in FITS_FABLE1:  # only the fable1 prompt asks for it: kept in the reason so the shot list shows it
+    if _fable1_judge() and fit in FITS_FABLE1:  # only the fable1 prompt asks for it: kept in the reason so the shot list shows it
         reason = f"{fit}: {reason}"
+    if prompt_set.active() == "fit" and is_real(cand):
+        score = min(score, FIT_CAPS.get(fit, score))
     _flag_from_rejects(cand, rejects)
     score, reason = _short_clip_penalty(shot, cand, score, reason)
     reject = "; ".join(rejects) if rejects else None
@@ -499,16 +512,22 @@ def seat_workers(ctx: Any, role: str, default: int = JUDGE_WORKERS) -> int:
     return max(limits, default=0) or default
 
 
-def score_many(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: Optional[int] = None) -> None:
+class JudgeOutage(ProviderError):
+    """No judge provider answered through every wait: the stage must stop, so no fallback may swallow it."""
+
+
+def score_many(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: Optional[int] = None) -> list[str]:
     """Score every pair in parallel and store the results. Concurrent model calls never exceed workers, by default
-    the judge seat's max_concurrency (seat_workers); each provider's own semaphore caps its calls across pools."""
+    the judge seat's max_concurrency (seat_workers); each provider's own semaphore caps its calls across pools.
+    Returns the ids of the candidates the judge refused (left unjudged)."""
     if not pairs:
-        return
+        return []
     workers = workers or seat_workers(ctx, "judge")
     beats = narration_by_beat(ctx)
     words = narration_words(ctx)
-    # only the fable1 set sends the film topic; no keyword otherwise, so the default call is unchanged
-    extra = {"topic": film_topic(ctx)} if prompt_set.active() == "fable1" else {}
+    # only the fable1 judge text takes the film topic; no keyword otherwise, so the default call is unchanged
+    extra = {"topic": film_topic(ctx)} if _fable1_judge() else {}
+    refused: list[str] = []
 
     def one(pair: tuple[Shot, Candidate]) -> Optional[Result]:
         try:
@@ -518,6 +537,10 @@ def score_many(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: Optional[
             if "all providers failed" not in str(e):
                 ctx.log.warn("judge failed for candidate", shot=pair[0].id, candidate=pair[1].id, error=str(e)[:300])
                 return 0.0, f"judge error: {type(e).__name__}", "judge error"
+            if getattr(e, "refused", False):  # a provider answered and would not judge this picture: no wait helps
+                ctx.log.warn("judge refused candidate", shot=pair[0].id, candidate=pair[1].id, error=str(e)[:200])
+                refused.append(pair[1].id)
+                return None, UNUSABLE_REASON, None
             # no provider answered (an outage): not a verdict on the picture
             ctx.log.warn("judge unavailable for candidate", shot=pair[0].id, candidate=pair[1].id, error=str(e)[:200])
             return None
@@ -541,5 +564,6 @@ def score_many(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: Optional[
     for _, cand in todo:  # still unjudged after the waits: left unscored (counts as 0), never a hard reject
         cand.judge_reason = "judge unavailable (no provider answered)"
     if todo:  # no judge left (a balance floor, an empty relay): stop the stage; resume rescores from the reply cache
-        raise ProviderError(f"all providers failed for judge: {len(todo)} candidates unjudged after "
-                            f"{sum(OUTAGE_WAITS_S):.0f} s of waits; resume the project when a judge pair passes")
+        raise JudgeOutage(f"all providers failed for judge: {len(todo)} candidates unjudged after "
+                          f"{sum(OUTAGE_WAITS_S):.0f} s of waits; resume the project when a judge pair passes")
+    return refused

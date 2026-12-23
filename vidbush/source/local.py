@@ -19,7 +19,7 @@ from typing import Any, Optional
 
 from ..config import Settings
 from ..models import Candidate, Shot
-from ..util import media_duration, video_size
+from ..util import video_duration, video_size
 from .base import BaseAdapter, Media, RawResult, link_into, make_candidates
 
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".ogv"}
@@ -80,7 +80,7 @@ class LibraryItem:
             dur = float(self.meta.get("duration") or 0)
             w, h = int(self.meta.get("width") or 0), int(self.meta.get("height") or 0)
             if self.media == "video" and (not dur or not w):
-                dur, (w, h) = media_duration(self.path), video_size(self.path)
+                dur, (w, h) = video_duration(self.path), video_size(self.path)
             elif self.media == "image" and not w:
                 from PIL import Image
                 with Image.open(self.path) as im:

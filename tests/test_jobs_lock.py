@@ -119,3 +119,29 @@ def test_cli_reports_busy_project(settings, tmp_path, live_pid, monkeypatch, cap
     monkeypatch.setattr(cli, "load_settings", lambda: settings)
     assert cli.main(["resume", "busy", "--quiet"]) == 3
     assert "is busy" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the start time check is Windows only")
+def test_a_reused_pid_does_not_keep_a_dead_lock_alive(tmp_path, live_pid):
+    root = tmp_path / "p"
+    path = _foreign_lock(root, live_pid)
+    info = json.loads(path.read_text())
+    path.write_text(json.dumps({**info, "ts": 0}))  # unknown time: counts as live
+    with pytest.raises(ProjectBusy):
+        lock.check_free(root, "p")
+    path.write_text(json.dumps({**info, "ts": time.time() - 86400}))  # written long before that process started
+    with project_lock(root, "p"):
+        assert json.loads(path.read_text())["pid"] == os.getpid()
+
+
+def test_second_serve_stops_before_the_app_starts(settings, live_pid, monkeypatch, capsys):
+    import uvicorn
+    ran: list = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: ran.append(kw["host"]))
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+    root = Path(settings.path(settings.data_folder)) / "serve"
+    path = _foreign_lock(root, live_pid)
+    assert cli.main(["serve"]) == 3 and ran == []
+    assert "vidbush serve" in capsys.readouterr().err
+    path.unlink()
+    assert cli.main(["serve"]) == 0 and ran == ["127.0.0.1"] and not path.exists()

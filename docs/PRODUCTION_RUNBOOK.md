@@ -15,7 +15,7 @@ you are marked clearly. A report lists every video with its numbers.
   videos rendered beside it on the same internet line. Alone it should take less, but that is not measured
   yet; the 3 hour target is not met. Most of the time is spent downloading source footage (2 hours) and
   judging pictures (7 hours). The batch renders one video at a time, so plan on one or two videos a night.
-  The computer must stay on and awake.
+  The batch keeps Windows from going to sleep, but a closed lid or an empty battery still stops it.
 - Cost: about 2 to 3 USD per video on the cost tracker's estimate (Dunkirk 2.90 USD, almost all vision and
   text calls; Wellflow's balance fell by less than that). Narration on Elevate and images on Elevate and Algrow
   are in your subscriptions. Each video is stopped once it has spent 4 USD (the cost cap),
@@ -134,6 +134,7 @@ A video is never marked passed unless it was checked. It goes to `needs_review` 
 - The automatic frame check (the audit) did not run, so nobody checked it.
 - The video stopped at the 4 USD cost cap (`capped`).
 - The video failed with an error (`failed`); the `why` column gives the error.
+- The check judged under 90 percent of the frames it looked at (`tile audit judged only N of M frames`).
 
 What to do:
 
@@ -147,6 +148,13 @@ What to do:
    ```
 
    Add `--cost-cap 6` at the end to allow it 6 USD this time instead of no limit.
+   To retry every failed or capped video of a batch and still get the final check, use the batch name (see
+   below) and a higher cap, because the money already spent counts:
+
+   ```
+   .venv\Scripts\python.exe -m vidbush batch-resume produce_20261203_210000 --retry-failed --cost-cap 6
+   ```
+
 3. Or render it again from the start: move its script from `queue\needs_review` back into `queue` and run
    the produce command again. The new video gets a new name (`hoover_dam_2`); the old one stays.
 

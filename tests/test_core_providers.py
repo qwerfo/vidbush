@@ -181,3 +181,66 @@ def test_cost_report_warns_when_one_provider_charges_over_five_times_another():
     rep = t.finalize(1.0)
     assert len(rep.warnings) == 1 and "dear charged 37.0 times cheap per token for model gemini-x" in rep.warnings[0]
     assert t.log.seen[0][0] == "provider price gap"
+
+
+def test_deadline_is_retried_once_then_marks_down():
+    calls = []
+
+    def fn(spec):
+        calls.append(spec.name)
+        raise base.DeadlineError("stream not finished within 600 s")
+
+    with pytest.raises(ProviderError):
+        ProviderClient(CostTracker("p"), sleep=lambda s: None).call("writer", "s", [_spec("a")], fn)
+    assert calls == ["a", "a"] and base.HEALTH.is_held("a:m")
+
+
+@pytest.mark.parametrize("exc,refused", [
+    (RefusalError("no content in response"), True), (base.SeatUnavailable("http 401"), False),
+    (TransportError("boom"), False), (base.RateLimitError("http 429"), False)])
+def test_exhausted_error_says_whether_a_provider_refused_the_request(exc, refused):
+    def fn(spec):
+        raise exc
+
+    with pytest.raises(ProviderError) as e:
+        ProviderClient(CostTracker("p"), sleep=lambda s: None).call("judge", "judge", [_spec("a")], fn)
+    assert e.value.refused is refused
+
+
+def test_paid_reply_survives_an_unwritable_cost_report(tmp_path, monkeypatch):
+    def locked(path, data):
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(base, "write_json", locked)
+    tracker = CostTracker("p", tmp_path / "cost_report.json")
+    res = ProviderClient(tracker).call("writer", "s", [_spec("a")], lambda spec: CallResult(
+        value="paid", provider=spec, mock=False, cost_usd=1.0))
+    assert res.value == "paid" and tracker.total_usd == 1.0
+    with pytest.raises(PermissionError):
+        tracker.finalize(1.0)
+
+
+@pytest.mark.parametrize("text", ["", '{"project_id": "p", "total_usd": 4.9, "entr'])
+def test_damaged_cost_report_is_kept_and_stops_the_run(tmp_path, text):
+    path = tmp_path / "cost_report.json"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(RuntimeError, match="corrupt-"):
+        CostTracker("p", path)
+    assert [p.read_text(encoding="utf-8") for p in tmp_path.glob("cost_report.corrupt-*.json")] == [text]
+    assert CostTracker("p", path).total_usd == 0.0
+
+
+def test_locked_cost_report_is_read_again(tmp_path, monkeypatch):
+    path = tmp_path / "cost_report.json"
+    path.write_text('{"project_id": "p", "total_usd": 4.9}', encoding="utf-8")
+    real, tries = Path.read_text, []
+
+    def read(self, *a, **k):
+        tries.append(1)
+        if len(tries) == 1:
+            raise PermissionError(13, "in use")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(base.time, "sleep", lambda s: None)
+    assert CostTracker("p", path).total_usd == 4.9

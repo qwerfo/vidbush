@@ -127,6 +127,7 @@ def test_malformed_json_is_asked_again_on_the_same_provider(monkeypatch) -> None
     spec = ProviderSpec("p", "openai_compat", "m", base_url="https://r/v1", api_key="k", options={"stream": False})
     res = llm_mod.chat(spec, "s", "u", want_json=True)
     assert res.value == {"ideas": []} and res.cost_usd == pytest.approx(0.005)
+    spec.options["price_per_mtok"] = {"prompt": 1.0}  # the replies below carry no usage: no /models lookup
     broken = {"choices": [{"message": {"content": "{broken"}, "finish_reason": "stop"}], "usage": {}}
     monkeypatch.setattr(llm_mod, "post_json", lambda *a, **k: broken)
     with pytest.raises(llm_mod.BadJSONError, match="finish stop"):

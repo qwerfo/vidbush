@@ -40,6 +40,7 @@ def add_batch_parsers(sub: Any) -> None:
     pr.add_argument("--queue", default=DEFAULT_QUEUE, help=f"folder of .md/.txt scripts (default {DEFAULT_QUEUE})")
     pr.add_argument("--cost-cap", type=float, default=DEFAULT_COST_CAP, help="USD per video (0 = no cap)")
     pr.add_argument("--resume", metavar="BATCH_ID", help="continue an interrupted produce batch")
+    pr.add_argument("--retry-failed", action="store_true", help="with --resume: queue failed and capped videos again")
     pr.add_argument("--quiet", action="store_true")
     sub.add_parser("balances", help="what is left on Wellflow, CloseRouter, Elevate and Algrow (keys never shown)")
 
@@ -111,8 +112,12 @@ def cmd_batch_pause(settings: Settings, args: argparse.Namespace) -> int:
 
 
 def cmd_batch_resume(settings: Settings, args: argparse.Namespace) -> int:
-    from .jobs.batch import resume_batch
+    from .jobs import produce
+    from .jobs.batch import prepare_resume, resume_batch
     try:
+        if args.batch_id.startswith(produce.BATCH_PREFIX):  # keep its review gate and filing
+            prepare_resume(settings, args.batch_id, args.retry_failed, args.cost_cap)
+            return _finish(settings, produce.run(settings, args.batch_id, echo=not args.quiet))
         state = resume_batch(settings, args.batch_id, echo=not args.quiet, retry_failed=args.retry_failed,
                              cost_cap=args.cost_cap)
     except (FileNotFoundError, ValueError) as e:
@@ -136,7 +141,8 @@ def cmd_produce(settings: Settings, args: argparse.Namespace) -> int:
             bid = state.id
             todo = sum(1 for i in state.items if i.status == "queued")
             print(f"batch {bid}: {todo} scripts queued, brand {state.brand}", file=sys.stderr)
-        state = produce.run(settings, bid, echo=not args.quiet, resume=bool(args.resume))
+        state = produce.run(settings, bid, echo=not args.quiet, resume=bool(args.resume),
+                            retry_failed=args.retry_failed)
     except (FileNotFoundError, FileExistsError, ValueError) as e:
         print(str(e), file=sys.stderr)
         return 2

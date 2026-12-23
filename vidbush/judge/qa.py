@@ -32,9 +32,9 @@ from ..util import ToolError, media_duration, read_json, run, write_json
 from .judge import (FIT_RULE_FABLE1, JUDGE_MOCK_FLAG, JUDGE_WORKERS, REJECT_RULES, narration_by_beat,
                     parse_verdict, seat_workers)
 
-QA_FLAGS = ("mock", "nc_nd", "standard_youtube_licence", "anachronism", "low_res", "no_match_accepted",
+QA_FLAGS = ("mock", "nc_nd", "standard_youtube_licence", "licence_unknown", "anachronism", "low_res", "no_match_accepted",
             "held_frame", "missing_media", "segment_repeat", "needs_motion_graphic", "below_floor", "borrowed_from_beat",
-            "small_archival", "designed_animation", "graphic_dropped", "text_dropped")
+            "small_archival", "designed_animation", "graphic_dropped", "text_dropped", "no_picture")
 SOURCE_NOTES = "source_notes.json"
 SOURCE_LABELS = {"youtube": "YouTube", "pexels": "Pexels", "pixabay": "Pixabay", "wikimedia": "Wikimedia Commons",
                  "archive": "Internet Archive", "loc": "Library of Congress", "nasa": "NASA",
@@ -847,14 +847,15 @@ def heuristic_fallbacks(ctx: Any) -> list[FallbackNote]:
 
 
 def _nc_nd(shotlist: ShotList, flag: str = "nc_nd") -> list[str]:
-    """One line per selected asset carrying flag (title, licence, url, shots using it)."""
+    """One line per asset on screen carrying flag (title, licence, url, shots using it)."""
+    from ..source.attribution import shown_candidates
     seen: dict[str, list[str]] = {}
     label: dict[str, str] = {}
-    for s in shotlist.shots:
-        c = s.selected_candidate()
-        if c is not None and flag in c.flags:
+    for s, c in shown_candidates(shotlist):
+        if flag in c.flags:
             key = c.url or c.local_path or c.id
-            seen.setdefault(key, []).append(s.id)
+            if s.id not in seen.setdefault(key, []):
+                seen[key].append(s.id)
             label[key] = f"{c.title or key} [{c.licence}] {c.url}".strip()
     return [f"{label[k]} (shots {', '.join(v)})" for k, v in seen.items()]
 
@@ -936,6 +937,7 @@ def make_report(shotlist: ShotList, ctx: Any, threshold: float, post: dict[str, 
                       heuristic_fallbacks=heuristic_fallbacks(ctx),
                       nc_nd_assets=_nc_nd(shotlist), notes=list(notes),
                       standard_youtube_assets=_nc_nd(shotlist, "standard_youtube_licence"),
+                      unknown_licence_assets=_nc_nd(shotlist, "licence_unknown"),
                       overlay_text=overlay_text_stats(shotlist, words), screen_time=pct, screen_time_s=secs,
                       pct_fail_rendered=round(100.0 * sum(q.failed for q in rendered) / len(rendered), 1)
                       if rendered else 0.0)
@@ -1071,6 +1073,9 @@ def review_notes(r: QAReport, ctx: Any) -> list[str]:
     if r.standard_youtube_assets:
         out.append(f"{len(r.standard_youtube_assets)} Standard YouTube Licence assets: confirm reuse rights "
                    "(fair use or permission) before upload")
+    if r.unknown_licence_assets:
+        out.append(f"{len(r.unknown_licence_assets)} assets of unknown or restricted licence: confirm reuse rights "
+                   "before upload")
     if r.mock_used:
         out.append(f"mock seats used ({', '.join(r.mock_used)}): this render is a placeholder preview")
     if r.heuristic_fallbacks:
@@ -1101,7 +1106,8 @@ def render_markdown(r: QAReport, offset: float = 0.0) -> str:
           f"- Accepted without a match: **{r.pct_no_match_accepted}%** (target at most {NO_MATCH_TARGET_PCT:g}%)",
           f"- Caption coverage {r.caption_coverage:.1%}, caption word match {r.caption_word_match:.1%}",
           f"- Attributed assets: {r.attribution_count}; NC or ND assets: {len(r.nc_nd_assets)}; "
-          f"Standard YouTube Licence assets: {len(r.standard_youtube_assets)}",
+          f"Standard YouTube Licence assets: {len(r.standard_youtube_assets)}; "
+          f"unknown licence assets: {len(r.unknown_licence_assets)}",
           f"- Mock seats: {', '.join(r.mock_used) or 'none'}",
           f"- Heuristic fallbacks with a real provider: {len(r.heuristic_fallbacks)}",
           f"- On-screen text: {r.overlay_text.get('text_items', 0):g} items, "
@@ -1117,8 +1123,9 @@ def render_markdown(r: QAReport, offset: float = 0.0) -> str:
     if r.heuristic_fallbacks:
         md += ["## Heuristic fallbacks (needs review)", "", "| Scene | Role | Stage | Reason |", "|---|---|---|---|"]
         md += [f"| {n.scene_id} | {n.role} | {n.stage} | {_cell(n.reason)} |" for n in r.heuristic_fallbacks] + [""]
-    for title, items in (("NC or ND assets", r.nc_nd_assets), ("Standard YouTube Licence assets",
-                                                                r.standard_youtube_assets)):
+    for title, items in (("NC or ND assets", r.nc_nd_assets),
+                         ("Standard YouTube Licence assets", r.standard_youtube_assets),
+                         ("Unknown licence assets", r.unknown_licence_assets)):
         if items:
             md += [f"## {title} ({len(items)})", ""] + [f"- {' '.join(a.split())}" for a in items] + [""]
     md += ["## Visual mix (share of shot count)", "",

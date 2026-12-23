@@ -83,3 +83,16 @@ def test_errors(client, tmp_path):
     d = _folder(tmp_path)
     assert client.post("/api/batches", json={"source": str(d), "batch_id": "dup", "start": False}).status_code == 200
     assert client.post("/api/batches", json={"source": str(d), "batch_id": "dup"}).status_code == 409
+
+
+def test_worker_runs_a_produce_batch_through_its_review_gate(client, settings, tmp_path):
+    from vidbush.jobs import produce
+    q = tmp_path / "queue"
+    q.mkdir()
+    (q / "dam.md").write_text("# Dam\n\nA script.")
+    bid = produce.start(settings, q).id
+    assert client.post(f"/api/batches/{bid}/resume").json()["job_id"]
+    _run_queued_job(settings)
+    row = client.get(f"/api/batches/{bid}").json()["rows"][0]
+    assert row["status"] == "needs_review" and "no tile audit" in row["note"]
+    assert (q / "needs_review" / "dam.md").exists() and not (q / "dam.md").exists()

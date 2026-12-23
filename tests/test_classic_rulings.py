@@ -127,7 +127,7 @@ def test_ai_still_named_person_is_refused_at_generation_and_not_retried(ctx, mon
     from vidbush.visuals import ai_images
     takes: list[int] = []
 
-    def gen(shot: Shot, c: Any, prompt: Optional[str] = None, problem: str = "") -> Candidate:
+    def gen(shot: Shot, c: Any, prompt: Optional[str] = None, problem: str = "", reuse: bool = True) -> Candidate:
         takes.append(1)
         return ai(shot.id, len(takes), 1, score=None, brief={"people": ["Leonhard Seppala"]})
 
@@ -164,6 +164,27 @@ def test_an_asset_again_within_a_minute_takes_the_shots_other_picture():
              shot(2, 20.0, 5.0, [real("shot_002", 1, 1, score=90.0), real("shot_002", 2, 3, score=70.0)])]
     out, _, _ = run(shots)
     assert out[2].selected == "shot_002_local_2" and "ruling:repeat_within_60s:real" in out[2].flags
+
+
+def test_a_repeat_is_not_repaired_into_a_run_of_ai_stills(monkeypatch):
+    """AI, repeat, AI, AI: the shot's own AI take or a new still would make four in a row, checked before it is paid."""
+    made: list[str] = []
+    monkeypatch.setattr(dl, "add_ai", lambda s, c: made.append(s.id))
+    shots = [shot(0, 30.0, 3.0, [real("shot_000", 1, 1)]), shot(1, 33.0, 3.0, [ai("shot_001", 1, 2)]),
+             shot(2, 36.0, 3.0, [real("shot_002", 1, 1), ai("shot_002", 9, 5)]),
+             shot(3, 39.0, 3.0, [ai("shot_003", 1, 3)]), shot(4, 42.0, 3.0, [ai("shot_004", 1, 4)])]
+    assert R.repeat_break(shots, 2) and not any(R.ai_breaks(shots, i) for i in range(5))
+    out, _, _ = run(shots)
+    assert not any("ai_run_over_two" in R.ai_breaks(out, i) for i in range(len(out))) and made == []
+
+
+def test_a_judge_outage_is_not_swallowed_by_the_repeat_repair(monkeypatch):
+    def down(*a: Any, **k: Any) -> None:
+        raise J.JudgeOutage("all providers failed for judge")
+
+    monkeypatch.setattr(dl, "add_ai", down)
+    with pytest.raises(J.JudgeOutage):
+        R._new_still([shot(0, 30.0, 3.0, [real("shot_000", 1, 1)])], 0, "repeat_run", _Ctx())
 
 
 def test_selection_never_picks_an_asset_shown_within_a_minute_or_a_third_time_in_a_row():

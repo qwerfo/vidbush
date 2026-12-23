@@ -1062,3 +1062,18 @@ One line each: the decision and why.
 - The fix: a picture borrowed from a neighbouring clause is judged again on its new clause. Borrowed pictures filled 49 seconds and 4 of them fitted, because their score came from other words; classic beats keep the old rule, since their shots share one subject.
 - Known and left alone: a route map is dropped when a plain place name is ambiguous in the gazetteer (Santa Monica fails, Santa Monica, California resolves).
 - Verdict: not the default. Round 2 fitting seconds: Alaska hybrid 83, classic 59; Dunkirk hybrid 75, classic 87. The rule asked for a clear lead on both films. No clip was rendered. Table and reasons: docs/HYBRID.md.
+
+## Whole project review (Opus 5.6, 2026-12-23, branch review/opus56)
+
+- The branch joins trunk-1, ready-p2 (rulings to zero) and ready-p1 (hybrid planner, off by default), then fixes 50 or so verified faults. No provider was called.
+- An edit stays the input of later runs until a forced stage sets it aside (`edited` in snapshots.json). Before, a music change after a picture swap brought the old picture back.
+- A batch never replaces a project made after the batch was planned; it takes the next free id. This replaces "batch keeps replacing its own projects".
+- A produce batch keeps its review gate however it is resumed (command, batch-resume, web queue), recognised by its produce_ id.
+- One picture the judge refuses is left unjudged; only when nothing in the main scoring pass got a score is the seat taken as broken. A judge outage always stops the stage, also during the second search.
+- A resumed judge stage reuses AI stills made with the same prompt; an operator's regenerate never does.
+- Money is booked for replies that were generated and then rejected, for replies without a usage count (estimated), for web image searches and for generated sounds. An unreadable cost report stops the run once instead of restarting at zero.
+- `serve` listens on this computer only by default, and refuses foreign host names and cross-site writes. There is still no login.
+- Segment cache seg-15: the key holds a shot's length, not its place in the film, so a retime re-renders only what changed. Every project re-renders its segments once.
+- Judge pass mark: in the blind marks of the hybrid films, real pictures scored 70 to 79 fitted in 3 to 7 percent of rows, 90 and above in 70 to 78 percent. On classic films the score separates less (20 percent against 33 to 44, few rows). So the number ranks, but 70 is no proof of a fit.
+- Prompt set `fit` (judge only, off): the judge names the fit (exact, situation, loose, noun_only, none) and code caps a real picture's score by it, so a loose picture cannot pass. Not the default until scripts/judge_blind_replay.py --live (about 0.45 USD) shows it separates the marked pictures better.
+- Left open on purpose: old segments are never deleted (undo would have to render again); a writer reply that parses but is too short is still replayed from the cache (brief mode only).

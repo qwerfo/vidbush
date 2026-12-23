@@ -445,7 +445,7 @@ def test_add_ai_returns_no_unjudged_take(monkeypatch):
     from vidbush.judge import director_loop as DL
     from vidbush.models import Candidate, Shot, ShotType
     from vidbush.visuals import ai_images
-    monkeypatch.setattr(ai_images, "generate_ai_candidate", lambda shot, ctx, prompt=None, problem="": Candidate(
+    monkeypatch.setattr(ai_images, "generate_ai_candidate", lambda shot, ctx, prompt=None, problem="", reuse=True: Candidate(
         id=f"{shot.id}_ai_{len(shot.candidates)}", source="ai_image", media="image"))
     monkeypatch.setattr(DL, "_prefilter_and_score", lambda pairs, ctx, workers=1: None)  # judge reply unusable
     monkeypatch.setattr(ai_checks, "check_still", lambda *a, **k: None)
@@ -455,3 +455,52 @@ def test_add_ai_returns_no_unjudged_take(monkeypatch):
                            intent="x"), _sel_ctx()) is False
     with _pytest.raises(EditError):
         ops._ai_candidate(SimpleNamespace(ctx=_sel_ctx), s, None)
+
+
+def _refusing_ctx(tmp_path, refused: set[str]):
+    """The real provider client with two judge providers that answer, and refuse the pictures named."""
+    from types import SimpleNamespace
+    from PIL import Image
+    from vidbush.providers.base import CallResult, CostTracker, ProviderClient, ProviderSpec, RefusalError
+    client = ProviderClient(CostTracker("t"), sleep=lambda s: None)
+    specs = [ProviderSpec(name=f"refusal_test_{n}", type="openai_compat", model="m", base_url="u", api_key="k")
+             for n in "ab"]
+
+    def vision_json(role, task, system, prompt, images, stage, **k):
+        def fn(spec):
+            if Path(images[0]).stem in refused:
+                raise RefusalError("no content in response")
+            return CallResult(value={"score": 80, "reason": "ok", "rejects": []}, provider=spec, mock=False)
+        return client.call(role, stage, specs, fn).value
+
+    pairs = []
+    for name in ("war", "harbour"):
+        Image.new("RGB", (1280, 720), (90, 90, 120)).save(tmp_path / f"{name}.jpg")
+        pairs.append((shot(0), cand("shot_000", len(pairs), 1, id=name, keyframes=[str(tmp_path / f"{name}.jpg")])))
+    log = SimpleNamespace(warn=lambda *a, **k: None, info=lambda *a, **k: None)
+    return pairs, SimpleNamespace(seats=SimpleNamespace(vision_json=vision_json), stage="judge", log=log,
+                                  maybe_load=lambda *a: None)
+
+
+def test_a_refused_picture_is_left_unjudged_without_a_wait(tmp_path, monkeypatch):
+    from vidbush.judge import judge as JM
+    monkeypatch.setattr(JM.time, "sleep", lambda s: pytest.fail("a refusal is not an outage"))
+    pairs, c = _refusing_ctx(tmp_path, {"war"})
+    JM.score_many(pairs, c)
+    assert [x.score for _, x in pairs] == [None, 80.0] and pairs[0][1].judge_reason == JM.UNUSABLE_REASON
+    assert pairs[0][1].reject_reason is None
+
+
+def test_a_seat_that_refuses_every_picture_stops_the_stage(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from vidbush.judge import director_loop as DL, judge as JM, pick_stage
+    from vidbush.providers.base import ProviderError
+    pairs, c = _refusing_ctx(tmp_path, {"war", "harbour"})
+    assert JM.score_many(pairs, c) == ["war", "harbour"]  # a small later batch leaves them unjudged
+    monkeypatch.setattr(pick_stage, "is_clause_project", lambda ctx: False)
+    monkeypatch.setattr(DL, "apply_prefilter", lambda *a: None)
+    c.settings = SimpleNamespace(judge=SimpleNamespace(threshold=70))
+    s = pairs[0][0]
+    s.candidates = [x for _, x in pairs]
+    with pytest.raises(ProviderError, match="refused all 2"):
+        DL.judge_and_select(SimpleNamespace(shots=[s]), c)

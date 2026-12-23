@@ -34,7 +34,7 @@ def test_default_split_is_five_cards_and_thirty_seven_overlays() -> None:
 
 
 def test_shipped_profiles_load_the_split() -> None:
-    settings = load_settings(REPO_ROOT)
+    settings = load_settings(REPO_ROOT, use_dotenv=False)
     doc = load_style_profile(settings, "documentary_default")
     top = load_style_profile(settings, "top10_default")
     assert doc.shot_mix()["motion_graphic"] == 5 and doc.pacing.card_spacing_s == 75

@@ -87,7 +87,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         old = shot.selected_candidate()
         shot.candidates = []
         try:
-            best = add_ai(shot, ctx)
+            best = add_ai(shot, ctx, reuse=False)
         except Exception as e:  # noqa: BLE001  report and go on
             return {"shot": shot.id, "error": str(e)[:300]}
         takes = [c for c in shot.candidates if c.source == SourceKind.ai_image]

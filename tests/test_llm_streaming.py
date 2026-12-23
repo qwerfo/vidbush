@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import json
+import traceback
 from typing import Any
 
 import pytest
 
 from vidbush.providers import http as http_mod
 from vidbush.providers import llm as llm_mod
-from vidbush.providers.base import ProviderSpec, RefusalError, TransportError
+from vidbush.providers.base import DeadlineError, ProviderSpec, RefusalError, TransportError
 
 
 class R:
@@ -78,7 +79,8 @@ def test_list_content_deltas_and_usage_on_every_chunk(monkeypatch) -> None:
 
 
 def _spec(**opts: Any) -> ProviderSpec:
-    return ProviderSpec("p", "openai_compat", "m", base_url="https://r/v1", api_key="k", options=opts)
+    return ProviderSpec("p", "openai_compat", "m", base_url="https://r/v1", api_key="k",
+                        options={"price_per_mtok": {"prompt": 1.0}, **opts})  # priced: no /models lookup
 
 
 def test_stream_is_the_default_and_false_is_honoured(monkeypatch) -> None:
@@ -106,3 +108,30 @@ def test_relay_rejecting_stream_options_is_retried_without_it(monkeypatch) -> No
     assert llm_mod.chat(_spec(), "s", "u", want_json=False).value == "hi"
     assert seen == [True, False]
     llm_mod.reset_quirks()
+
+
+def test_read_timeouts_and_the_stream_deadline_are_deadline_errors(monkeypatch) -> None:
+    monkeypatch.setattr(http_mod.requests, "post", lambda *a, **k: R([": ping"] * 3))
+    with pytest.raises(DeadlineError, match="not finished"):
+        http_mod.post_stream("u", {}, timeout=-1)
+    for exc, kind in ((http_mod.requests.ReadTimeout("slow"), DeadlineError),
+                      (http_mod.requests.ConnectionError("Read timed out."), DeadlineError),
+                      (http_mod.requests.ConnectionError("refused"), TransportError)):
+        def post(*a, _e=exc, **k):
+            raise _e
+        monkeypatch.setattr(http_mod.requests, "post", post)
+        with pytest.raises(TransportError) as e:
+            http_mod.post_json("u", {})
+        assert type(e.value) is kind
+
+
+def test_connection_error_never_shows_the_api_key(monkeypatch) -> None:
+    secret = "s3" + "cret"  # split, so a traceback's source lines do not hold it
+
+    def get(*a, **k):
+        raise http_mod.requests.ConnectionError(f"Max retries exceeded with url: /api/?key={secret}&q=dam&Token={secret}")
+    monkeypatch.setattr(http_mod.requests, "get", get)
+    with pytest.raises(TransportError) as e:
+        http_mod.get_json("https://pixabay.com/api/", params={"key": secret})
+    shown = "".join(traceback.format_exception(e.value))
+    assert secret not in shown and "?key=***&q=dam" in str(e.value)

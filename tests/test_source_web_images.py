@@ -197,3 +197,18 @@ def test_openverse_licence_names() -> None:
                                       {"url": "https://x.org/b.jpg", "license": "by", "license_version": "2.0"},
                                       {"url": "https://x.org/c.jpg", "license": "by", "mature": True}]})
     assert len(pd) == 2 and pd[0].score > pd[1].score  # public domain slightly preferred, nothing dropped but mature
+
+
+def test_paid_searches_reach_the_cost_report_once(net, online) -> None:
+    from types import SimpleNamespace
+    from vidbush.providers.base import CostTracker
+    webimage._PAID.clear()  # left by other tests of this process
+    net[0][webimage.FIRECRAWL] = "firecrawl_images_anchorage.json"
+    online.env["FIRECRAWL_API_KEY"] = "f"
+    webimage.WebImageAdapter().search("harbour crane", "image", 5, online)
+    webimage.flush_costs(SimpleNamespace())  # no cost report: kept
+    ctx = SimpleNamespace(tracker=CostTracker("p"))
+    webimage.flush_costs(ctx)
+    webimage.flush_costs(ctx)
+    [e] = ctx.tracker.report.entries
+    assert (e.provider, e.units, e.unit_kind, e.cost_usd) == ("firecrawl", 1, "queries", 0.005)

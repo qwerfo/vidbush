@@ -32,11 +32,13 @@ class ProjectBusy(RuntimeError):
     """Another process (or thread) is working on this project."""
 
 
-def _pid_alive(pid: int) -> bool:
+def _pid_alive(pid: int, ts: float = 0.0) -> bool:
+    """True while pid runs. ts: when the lock was written; on Windows a process started after it only reuses
+    the pid (0 = unknown)."""
     if pid <= 0:
         return False
     if os.name == "nt":
-        return _pid_alive_windows(pid)
+        return _pid_alive_windows(pid, ts)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -48,7 +50,7 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-def _pid_alive_windows(pid: int) -> bool:
+def _pid_alive_windows(pid: int, ts: float = 0.0) -> bool:
     """os.kill(pid, 0) sends CTRL_C_EVENT on Windows, so query the process handle instead."""
     import ctypes
     kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
@@ -57,8 +59,13 @@ def _pid_alive_windows(pid: int) -> bool:
         return False
     code = ctypes.c_ulong()
     ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+    times = [ctypes.c_ulonglong() for _ in range(4)]  # creation, exit, kernel, user
+    timed = kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times))
     kernel32.CloseHandle(handle)
-    return bool(ok) and code.value == 259  # STILL_ACTIVE
+    if not ok or code.value != 259:  # STILL_ACTIVE
+        return False
+    started = times[0].value / 1e7 - 11644473600  # FILETIME: 100 ns units since 1601
+    return not (ts and timed and started > ts + 5)
 
 
 def read_lock(path: Path) -> Optional[dict[str, Any]]:
@@ -81,7 +88,7 @@ def _is_stale(path: Path, info: Optional[dict[str, Any]]) -> bool:
             return True
     if int(info.get("pid", 0)) == os.getpid():
         return str(path) not in _HELD  # held by a thread of ours, else a leak from an earlier run
-    return not _pid_alive(int(info.get("pid", 0)))
+    return not _pid_alive(int(info.get("pid", 0)), float(info.get("ts") or 0))
 
 
 def _busy_message(project_id: str, path: Path, info: Optional[dict[str, Any]]) -> str:

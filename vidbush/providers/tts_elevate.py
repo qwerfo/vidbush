@@ -26,6 +26,7 @@ Rules carried over from RadioPlay, each for a reason:
 - A task still running at its deadline keeps holding a lane slot server side, so it is remembered by
   (provider, text, voice, model): the next call for the same request (ProviderClient's transport retry)
   polls that task instead of paying for a second one. A resumed task that failed gets one fresh submit.
+  A finished task whose download failed is remembered the same way; a failed poll counts as still running.
 - A task that failed naming the voice is a refusal (the request names a voice Elevate does not carry),
   not an outage.
 - voice_settings are not sent: RadioPlay sends them only for eleven_v3, and eleven_v4 takes none.
@@ -51,7 +52,7 @@ TIMEOUT_PER_CHAR_S = 0.002
 POLL_S = 18.0
 RATE_LIMIT_RETRIES = 4
 _TERMINAL = {"completed", "failed", "cancelled", "canceled", "error"}
-_PENDING: dict[tuple[str, str, str, str], str] = {}  # (provider, text, voice, model) -> task id still running
+_PENDING: dict[tuple[str, str, str, str], str] = {}  # (provider, text, voice, model) -> task id not collected yet
 _LOCK = threading.Lock()
 
 
@@ -172,8 +173,11 @@ def _poll(spec: ProviderSpec, task_id: str, timeout: float, sleep: Any = None,
     deadline = clock() + timeout
     while True:
         sleep(_opt(spec, "poll_s", POLL_S))
-        r = _call(spec, "GET", f"{_base(spec)}/v2/media/{task_id}?type=tts", timeout, sleep=sleep, clock=clock)
-        task = unwrap(_json(r), "get tts task")
+        try:
+            r = _call(spec, "GET", f"{_base(spec)}/v2/media/{task_id}?type=tts", timeout, sleep=sleep, clock=clock)
+            task = unwrap(_json(r), "get tts task")
+        except TransportError:
+            task = {}  # a failed poll never resubmits: keep polling until the deadline
         status = str(task.get("status", "")).lower()
         if status in _TERMINAL:
             return status, task
@@ -218,7 +222,12 @@ def synthesize(spec: ProviderSpec, text: str, voice_id: str, model: str, out_pat
         if "voice" in error.lower() or any(w in error.lower() for w in POLICY_WORDS):
             raise RefusalError(f"Elevate tts task {task_id} {status}: {error}")
         raise TransportError(f"Elevate tts task {task_id} {status}: {error}")
-    audio = _call(spec, "GET", str(task["result_url"]), timeout, auth=False).content
+    try:
+        audio = _call(spec, "GET", str(task["result_url"]), timeout, auth=False).content
+    except TransportError:
+        with _LOCK:
+            _PENDING[key] = task_id  # finished and paid: the retry downloads it again
+        raise
     if len(audio) < 512:
         raise TransportError(f"Elevate audio download is only {len(audio)} bytes")
     out_path.parent.mkdir(parents=True, exist_ok=True)

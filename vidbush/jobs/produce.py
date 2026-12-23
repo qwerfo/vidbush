@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 import shutil
 import time
+import traceback
 from pathlib import Path
 from typing import Any, Optional
 
@@ -23,11 +24,14 @@ import yaml
 
 from ..config import Settings, save_yaml
 from ..util import read_json
-from .batch import TEXT_EXT, BatchItem, BatchState, _set_item, create_batch, load_batch, update_batch
+from . import lock
+from .batch import TEXT_EXT, UNFINISHED, BatchItem, BatchState, _set_item, create_batch, load_batch, update_batch
 
 DEFAULT_QUEUE = "E:/coding projects/Vidbush/inputs/queue"
 DEFAULT_COST_CAP = 4.0
+BATCH_PREFIX = "produce_"  # batch ids of this routine; whoever resumes such a batch must go through run()
 REVIEW_NOTICEABLE_MAX = 30.0  # percent of audited frames; above this a viewer meets a fault too often
+REVIEW_JUDGED_MIN = 0.9  # share of audited frames that must have a verdict
 AUDIT_KEYS = ("real_share", "ai_share", "designed_share", "on_words", "noticeable", "overlay_noticeable")
 COLUMNS = ("video", "verdict", "why", "real %", "AI %", "designed %", "on words %", "noticeable %",
            "overlay noticeable %", "cuts/min", "cost", "wall clock", "length", "final.mp4", "thumbnails",
@@ -104,6 +108,9 @@ def review(settings: Settings, item: BatchItem) -> list[str]:
         why.append("no tile audit")
     elif float(audit["noticeable"]) > REVIEW_NOTICEABLE_MAX:
         why.append(f"{audit['noticeable']:g}% of frames noticeable (limit {REVIEW_NOTICEABLE_MAX:g}%)")
+    judged, unjudged = audit.get("tiles") or 0, audit.get("failed_tiles") or 0  # both absent in old summaries
+    if judged < REVIEW_JUDGED_MIN * (judged + unjudged):
+        why.append(f"tile audit judged only {judged} of {judged + unjudged} frames")
     if _read(root / "work" / "sound_check.json").get("ok") is False:
         why.append("sound gate failed: narration not heard (work/sound_check.json)")
     return why
@@ -161,9 +168,10 @@ def finish_item(settings: Settings, state: BatchState, item: BatchItem) -> str:
     if why and item.status == "done":
         item = _set_item(settings, state.id, item.index, status="needs_review", note="; ".join(why)[:500])
     src = Path(item.input)
-    if src.exists():
+    folder = Path(state.source) / ("done" if verdict == "passed" else "needs_review")
+    if src.exists() and src.parent != folder:  # a retried script may lie there already
         try:
-            moved = _move(src, Path(state.source) / ("done" if verdict == "passed" else "needs_review"))
+            moved = _move(src, folder)
             _set_item(settings, state.id, item.index, input=str(moved))
         except OSError as e:
             why.append(f"script not moved: {e}"[:200])
@@ -176,7 +184,16 @@ def finish_item(settings: Settings, state: BatchState, item: BatchItem) -> str:
                         "| " + " | ".join(COLUMNS) + " |\n|" + "---|" * len(COLUMNS) + "\n", encoding="utf-8")
     with path.open("a", encoding="utf-8") as f:
         f.write(line + "\n")
+    _set_item(settings, state.id, item.index, filed=True)
     return line
+
+
+def _unfiled(state: BatchState) -> list[BatchItem]:
+    """Finished items whose filing failed. An item from before the filed flag counts when it has no report row."""
+    path = report_path(state)
+    rows = path.read_text(encoding="utf-8") if path.exists() else ""
+    return [i for i in state.items if i.status not in (*UNFINISHED, "skipped") and not i.filed
+            and (i.filed is False or f"\n| {i.project_id} |" not in rows)]
 
 
 # ---------------------------------------------------------------- the run
@@ -186,7 +203,7 @@ def start(settings: Settings, queue: Path, cost_cap: float = DEFAULT_COST_CAP,
     """Plan a batch over the scripts of queue (audio and other files are left alone), brand from channel.txt."""
     brand = ensure_brand(settings, channel_file or queue.parent / "channel.txt")
     state = create_batch(settings, queue, brand=brand, cost_cap=cost_cap,
-                         batch_id=f"produce_{time.strftime('%Y%m%d_%H%M%S')}")
+                         batch_id=f"{BATCH_PREFIX}{time.strftime('%Y%m%d_%H%M%S')}")
 
     def scripts_only(s: BatchState) -> None:
         for i in s.items:
@@ -195,16 +212,25 @@ def start(settings: Settings, queue: Path, cost_cap: float = DEFAULT_COST_CAP,
     return update_batch(settings, state.id, scripts_only)
 
 
-def run(settings: Settings, batch_id: str, echo: bool = True, resume: bool = False) -> BatchState:
-    """Run (or resume) the batch; every finished item is gated, moved and reported as it ends."""
-    from .batch import prepare_resume, run_batch
+def run(settings: Settings, batch_id: str, echo: bool = True, resume: bool = False,
+        retry_failed: bool = False) -> BatchState:
+    """Run (or resume) the batch; every finished item is gated, moved and reported as it ends, and one whose
+    filing failed earlier is filed first. retry_failed (with resume) queues failed and capped items again."""
+    from .batch import batch_dir, prepare_resume, run_batch
     if resume:
-        prepare_resume(settings, batch_id)
+        prepare_resume(settings, batch_id, retry_failed)
 
     def on_item(state: BatchState, item: BatchItem) -> None:
         line = finish_item(settings, state, item)
         if echo:
             print(line, flush=True)
-    run_batch(settings, batch_id, echo=echo, on_item=on_item)
+    with lock.project_lock(batch_dir(settings, batch_id), batch_id, owner=f"produce {batch_id}"):
+        state = load_batch(settings, batch_id)
+        for item in _unfiled(state):
+            try:
+                on_item(state, item)
+            except Exception:  # noqa: BLE001 - filing one video never stops the batch
+                traceback.print_exc()
+        run_batch(settings, batch_id, echo=echo, on_item=on_item)
     return load_batch(settings, batch_id)
 

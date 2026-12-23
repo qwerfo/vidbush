@@ -8,7 +8,9 @@ claimed gain is argued from stored replies and still needs the A/B runs in secti
 ## 1. The switch
 
 - Setting: `prompt_set` in `config/vidbush.yaml`, or env `VIDBUSH_PROMPT_SET`. Empty (default) sends the
-  original prompts. `fable1` sends the rewritten set. An unknown name fails at start.
+  original prompts. `fable1` sends the rewritten set. `fit` (off, unproven) sends the original texts
+  except the judge: `JUDGE_SYSTEM_FABLE1` plus the film topic and the source record, and the score is capped by the
+  fit the judge names. An unknown name fails at start.
 - Code: `vidbush/prompt_set.py`. Builders call `prompt_set.choose(OLD, fable1=NEW)` when they build the
   text, or branch on `prompt_set.active() == "fable1"` where the text is built by code.
 - The reply cache key holds the prompt text, so the two sets never share stored replies. A first run with

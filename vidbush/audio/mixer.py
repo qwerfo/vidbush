@@ -19,7 +19,7 @@ import numpy as np
 
 from ..config import Settings
 from ..models import Brand, Narration, Script, ShotList, StyleProfile
-from ..util import JsonLogger, write_json
+from ..util import JsonLogger, ToolError, write_json
 from . import sound_plan as sp
 from .loudness import SR, db_to_amp, measure, normalize, read_audio, rms_db, write_audio
 
@@ -208,15 +208,28 @@ def usable_bed(settings: Settings, place: str, log: JsonLogger) -> Any:
     generated when none is, and used only if it passes the same checks."""
     from . import library
     root = library_root_of(settings)
-    found = library.candidates(root, "bed", place)
+
+    def ok(snd: Any) -> bool:
+        """bed_ok and decoded into memory, so the layer cannot fail on it later; an unreadable file is no bed."""
+        try:
+            return bed_ok(root, snd) and len(decoded(str(root / snd.file))) > 0
+        except (OSError, ToolError) as e:
+            log.warn("bed could not be read, not used", place=place, id=snd.id, error=str(e)[:200])
+            return False
+
+    try:
+        found = library.candidates(root, "bed", place)
+    except OSError as e:
+        log.warn("sound library could not be read", place=place, error=str(e)[:200])
+        return None
     for snd in found:
-        if bed_ok(root, snd):
+        if ok(snd):
             return snd
     if len(found) >= MAX_TAKES:
         log.warn("no steady bed for this place in the library; leaving it without one", place=place, takes=len(found))
         return None
     snd = library.ensure(settings, "bed", place, log, variant=len(found))
-    return snd if bed_ok(root, snd) else None
+    return snd if ok(snd) else None
 
 
 def bed_spread_db(path: Path) -> float:
@@ -375,14 +388,20 @@ def build_sound(narration: Narration, script: Script, shotlist: ShotList, brand:
     variant: dict[str, int] = {}
     for ev in events:
         v = variant.get(ev.kind, 0)
-        snd = library.ensure(settings, "effect", ev.kind, log, variant=v % 2) or \
-            library.ensure(settings, "effect", ev.kind, log)
+        why = "no sound in the library"
+        try:
+            snd = library.ensure(settings, "effect", ev.kind, log, variant=v % 2) or \
+                library.ensure(settings, "effect", ev.kind, log)
+            if snd is not None:
+                path = library.library_root(settings) / snd.file
+                sig = decoded(str(path)) * db_to_amp(rel(cfg.effects_db) - level_lufs(path))
+        except (OSError, ToolError) as e:
+            snd, why = None, f"sound could not be read: {str(e)[:200]}"
+            log.warn("effect could not be read, skipped", kind=ev.kind, error=str(e)[:200])
         if snd is None:
-            fx_skipped.append({"t": ev.t, "kind": ev.kind, "shot_id": ev.shot_id, "why": "no sound in the library"})
+            fx_skipped.append({"t": ev.t, "kind": ev.kind, "shot_id": ev.shot_id, "why": why})
             continue
         variant[ev.kind] = v + 1
-        path = library.library_root(settings) / snd.file
-        sig = decoded(str(path)) * db_to_amp(rel(cfg.effects_db) - level_lufs(path))
         trim = word_margin_trim(sig, nar, narration.words, ev.t)
         _place(fx, sig * db_to_amp(-trim), ev.t)
         fx_rows.append({"t": ev.t, "kind": ev.kind, "shot_id": ev.shot_id, "file": str(path), "id": snd.id,
@@ -395,7 +414,9 @@ def build_sound(narration: Narration, script: Script, shotlist: ShotList, brand:
         write_audio(stems / f"{name}.wav", arr)  # 16 bit: these are for measuring and the levels page
     pre = work_dir / "mix_pre.wav"
     write_audio(pre, nar + music + amb + fx, codec="pcm_f32le")
-    del music, amb, fx
+    del nar, music, amb, fx
+    sig = env = None  # the last layer's buffers can be as long as the film
+    _DECODED.clear()  # a long-lived worker must not keep every track, nor read a changed file from memory
     out = work_dir / "mix.wav"
     loud = normalize(pre, out, settings.render.target_lufs, settings.render.true_peak, SR, 2, exact_samples=n)
     pre_lufs = float(measure(pre)["lufs"])
@@ -431,8 +452,8 @@ def build_sound(narration: Narration, script: Script, shotlist: ShotList, brand:
         "ducking": {}, "sound_plan": "sound_plan.json",
         "sfx": {"enabled": cfg.effects, "events": [{"t": r["t"], "kind": r["kind"]} for r in fx_rows]},
         "loudness": plan["loudness"]})
-    _DECODED.clear()  # a long-lived worker must not keep every track, nor read a changed file from memory
     _SPREAD.clear()
+    library.UNSAVED.clear()  # the next film may try the library again
     log.info("mix ready", duration=duration, sections=len(sections), beds=len(amb_rows), effects=len(fx_rows),
              quiets=len(quiets), lufs=loud["lufs"], true_peak=loud["true_peak"], seconds=render_s)
     return out

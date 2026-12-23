@@ -75,3 +75,52 @@ def test_loop_tile_has_no_seam_step() -> None:
     assert abs(y[body] - y[body - 1]) <= typical * 1.5  # join between copies
     assert abs(y[0] - y[-1]) <= typical * 1.5  # wrap from end to start
     assert len(y) == 2 * (len(x) - int(0.2 * sr))
+
+
+def test_nothing_is_bought_for_a_library_that_cannot_be_written(settings, tmp_path: Path, monkeypatch) -> None:
+    from vidbush.audio import mixer
+    from vidbush.util import NullLogger
+    bought = []
+    monkeypatch.setattr(elevenlabs_sfx, "generate", lambda *a: bought.append(a) or (b"mp3", 300.0))
+    (tmp_path / "file").write_bytes(b"x")
+    settings.sound_library = str(tmp_path / "file" / "lib")  # a folder that cannot be made, like a drive that is gone
+    assert ensure(settings, "effect", "line_draw") is None
+    assert mixer.usable_bed(settings, "coast", NullLogger()) is None
+    assert bought == []
+
+
+def test_a_bought_sound_that_cannot_be_saved_is_not_bought_again(settings, monkeypatch) -> None:
+    from vidbush.audio import library
+    bought = []
+    monkeypatch.setattr(library, "UNSAVED", set())
+    monkeypatch.setattr(elevenlabs_sfx, "generate", lambda *a: bought.append(a) or (b"mp3", 300.0))
+    monkeypatch.setattr(library, "decode", lambda audio, channels: np.ones((48000, channels), dtype=np.float32))
+
+    def full(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(library, "store", full)
+    assert ensure(settings, "effect", "line_draw") is None
+    monkeypatch.setattr(library, "_PAID", [])
+    assert ensure(settings, "bed", "coast") is None
+    assert len(bought) == 1
+
+
+def test_a_generated_sound_is_booked(settings, monkeypatch) -> None:
+    from types import SimpleNamespace
+    from vidbush.audio import library
+    monkeypatch.setattr(library, "UNSAVED", set())
+    monkeypatch.setattr(library, "_PAID", [])
+    monkeypatch.setattr(elevenlabs_sfx, "generate", lambda *a: (b"not audio", 300.0))  # paid, then unusable
+    assert ensure(settings, "effect", "line_draw") is None
+    booked = []
+    library.flush_costs(SimpleNamespace(tracker=SimpleNamespace(add=booked.append)))
+    assert [round(e.cost_usd, 4) for e in booked] == [0.0546] and not library._PAID
+
+
+def test_an_unreadable_bed_is_skipped(settings) -> None:
+    from vidbush.audio import mixer
+    from vidbush.util import NullLogger
+    root = Path(settings.sound_library)
+    bad = _sound(root, "bad", APPROVED).model_copy(update={"loudness_lufs": -30.0, "seconds": 30.0})
+    save_catalogue(root, [bad])
+    assert mixer.usable_bed(settings, "road", NullLogger()) is None

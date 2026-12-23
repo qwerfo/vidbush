@@ -235,6 +235,13 @@
       "title": "Standard Youtube Assets",
       "type": "array"
     },
+    "unknown_licence_assets": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Unknown Licence Assets",
+      "type": "array"
+    },
     "overlay_text": {
       "additionalProperties": {
         "type": "number"
@@ -274,6 +281,13 @@
       },
       "title": "Summary",
       "type": "array"
+    },
+    "audit": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "title": "Audit",
+      "type": "object"
     }
   },
   "required": [

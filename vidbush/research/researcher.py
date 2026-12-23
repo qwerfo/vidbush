@@ -17,7 +17,8 @@ Contract with a real researcher seat (seats.is_real("researcher")):
 - a seat that fails on every real provider raises ProviderError, so the
   stage fails and resume can retry it.
 With no usable answer, minimal unverified cards are built from the fetched
-text, else from the brief itself. The fact check pass then drops
+text, else from the brief itself, and seats.note_fallback records it when the
+seat is real. The fact check pass then drops
 contradicted cards. A count still under the minimum is logged as a warning.
 """
 from __future__ import annotations
@@ -60,6 +61,10 @@ def run_research(brief: Brief, brand: Brand, seats: Any, settings: Settings, log
         _top_up(research, brief, brand, seats, excerpts, log)
     if research is None or not research.facts:
         log.warn("research seat gave no usable facts, using fallback cards", pages=len(excerpts))
+        note = getattr(seats, "note_fallback", None)
+        if real and callable(note):
+            note("researcher", "research", "all", "researcher gave no usable facts; cards come from "
+                 + ("the fetched pages" if excerpts else "the brief alone"))
         research = fallback_research(brief, excerpts)
     research.sources = _merge_sources(research, excerpts)
     if real and len(research.anchors) < MIN_ANCHORS:

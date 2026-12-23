@@ -369,7 +369,7 @@ def describe_one(seats, c: Candidate, root: Path) -> Optional[dict[str, Any]]:
         return None
     key = record_key(c)
     # a prompt set keeps its records in its own subfolder (frames are shared); the original set stays in root
-    path = root / prompt_set.active() / f"{key}.json"
+    path = root / prompt_set.choose("", fable1="fable1") / f"{key}.json"
     vis: Optional[dict] = None
     if path.exists():
         try:

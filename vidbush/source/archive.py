@@ -18,6 +18,7 @@ from ..config import Settings
 from ..models import Candidate, Shot
 from . import base
 from .base import BaseAdapter, Media, RawResult, cached_download, link_into, make_candidates
+from .licence import NOT_PUBLIC_DOMAIN
 
 SEARCH = "https://archive.org/advancedsearch.php"
 METADATA = "https://archive.org/metadata/"
@@ -52,6 +53,8 @@ def detect_licence(meta: dict[str, Any], licenseurl: str) -> str:
     if licenseurl:
         return licenseurl
     rights = " ".join(_first(meta.get(k)) for k in ("rights", "possible-copyright-status", "licenseurl")).lower()
+    if NOT_PUBLIC_DOMAIN.search(rights):  # before the collection check too: the item's own text decides
+        return "unknown (Internet Archive)"
     if "public domain" in rights or "not_in_copyright" in rights or "not in copyright" in rights:
         return "Public domain"
     colls = meta.get("collection") or []

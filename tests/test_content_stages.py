@@ -27,3 +27,16 @@ def test_script_stage_parses_demo_script(make_ctx):
     script = ctx.load("script", Script)
     assert script.format == VideoFormat.documentary and len(script.scenes) == 7
     assert ctx.project.title.startswith("Hoover Dam")
+
+
+def test_research_stage_writes_its_fallback_notes(make_ctx, monkeypatch):
+    from vidbush.research import researcher
+    from vidbush.util import read_json
+    ctx = make_ctx(mode="brief", topic="The Panama Canal", minutes=4)
+
+    def fell_back(brief, brand, seats, settings, log):
+        seats.heuristic_notes.append({"role": "researcher", "stage": "research", "scene_id": "all", "reason": "none"})
+        return Research(topic=brief.topic)
+    monkeypatch.setattr(researcher, "run_research", fell_back)
+    stage_research(ctx)
+    assert read_json(ctx.work / "fallbacks.json")["research"][0]["role"] == "researcher"

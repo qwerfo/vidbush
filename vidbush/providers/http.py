@@ -2,17 +2,30 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any, Optional
 
 import requests
 
-from .base import TransportError, http_error_to_exc
+from .base import DeadlineError, TransportError, http_error_to_exc
 
 DEFAULT_TIMEOUT = 120.0
 # Some relays sit behind Cloudflare, which rejects the python-requests default agent (error 1010).
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
               "Chrome/130.0 Safari/537.36 vidbush/0.1")
+
+
+_SECRET_PARAM_RE = re.compile(r"([?&](?:key|api_key|apikey|token)=)[^&\s]+", re.I)
+
+
+def request_error(e: requests.RequestException) -> TransportError:
+    """A failed request as TransportError (DeadlineError for a read timeout), without the secrets of its URL:
+    the text names the full path and query, and it reaches the project log."""
+    text = _SECRET_PARAM_RE.sub(r"\1***", str(e))[:300]
+    # a read timeout inside a stream arrives as a ConnectionError that only its text tells apart
+    late = isinstance(e, requests.ReadTimeout) or "Read timed out" in text
+    return (DeadlineError if late else TransportError)(text)
 
 
 def _h(headers: Optional[dict[str, str]]) -> dict[str, str]:
@@ -24,7 +37,7 @@ def post_json(url: str, payload: dict[str, Any], headers: Optional[dict[str, str
     try:
         r = requests.post(url, json=payload, headers=_h(headers), timeout=timeout)
     except requests.RequestException as e:
-        raise TransportError(str(e)[:300]) from e
+        raise request_error(e) from e
     if r.status_code >= 400:
         raise http_error_to_exc(r.status_code, r.text, r.headers.get("Retry-After"))
     try:
@@ -38,7 +51,7 @@ def get_json(url: str, params: Optional[dict[str, Any]] = None, headers: Optiona
     try:
         r = requests.get(url, params=params, headers=_h(headers), timeout=timeout)
     except requests.RequestException as e:
-        raise TransportError(str(e)[:300]) from e
+        raise request_error(e) from None  # the cause would print the unmasked URL in a logged traceback
     if r.status_code >= 400:
         raise http_error_to_exc(r.status_code, r.text, r.headers.get("Retry-After"))
     try:
@@ -60,7 +73,7 @@ def get_bytes(url: str, headers: Optional[dict[str, str]] = None, timeout: float
                     raise TransportError("download too large")
             return bytes(buf)
     except requests.RequestException as e:
-        raise TransportError(str(e)[:300]) from e
+        raise request_error(e) from e
 
 
 def post_bytes(url: str, payload: dict[str, Any], headers: Optional[dict[str, str]] = None,
@@ -68,7 +81,7 @@ def post_bytes(url: str, payload: dict[str, Any], headers: Optional[dict[str, st
     try:
         r = requests.post(url, json=payload, headers=_h(headers), timeout=timeout)
     except requests.RequestException as e:
-        raise TransportError(str(e)[:300]) from e
+        raise request_error(e) from e
     if r.status_code >= 400:
         raise http_error_to_exc(r.status_code, r.text, r.headers.get("Retry-After"))
     return r.content
@@ -112,7 +125,7 @@ def post_stream(url: str, payload: dict[str, Any], headers: Optional[dict[str, s
                 return data
             for raw in r.iter_lines(decode_unicode=True):
                 if time.monotonic() > deadline:
-                    raise TransportError(f"stream not finished within {timeout:.0f} s")
+                    raise DeadlineError(f"stream not finished within {timeout:.0f} s")
                 if not raw or not raw.startswith("data:"):
                     continue  # blank lines, event: lines and ": ping" keepalives
                 chunk = raw[5:].strip()
@@ -134,7 +147,7 @@ def post_stream(url: str, payload: dict[str, Any], headers: Optional[dict[str, s
                     text.append(_delta_text((ch.get("delta") or {}).get("content")))
                     finish = ch.get("finish_reason") or finish
     except requests.RequestException as e:
-        raise TransportError(str(e)[:300]) from e
+        raise request_error(e) from e
     if not done and finish is None:
         raise TransportError("stream ended before [DONE] or a finish reason (partial reply dropped)")
     return {"choices": [{"message": {"content": "".join(text)}, "finish_reason": finish}], "usage": usage,

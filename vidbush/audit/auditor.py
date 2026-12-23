@@ -377,10 +377,10 @@ def write_reports(rows: list[dict[str, Any]], out: Path, video: Path, model: str
     s = core.summarize(rows)
     if not s["tiles"]:
         return None
-    summary = {**{k: s[k] for k in core.SUMMARY_KEYS}, "tiles": s["tiles"], "overlay_tiles": s["overlay_tiles"],
-               "video": str(video), "model": model, "cost_usd": round(cost_usd, 4)}
-    write_json(out / "audit_summary.json", summary)
     errors = [r for r in rows if r.get("error")]
+    summary = {**{k: s[k] for k in core.SUMMARY_KEYS}, "tiles": s["tiles"], "failed_tiles": len(errors),
+               "overlay_tiles": s["overlay_tiles"], "video": str(video), "model": model, "cost_usd": round(cost_usd, 4)}
+    write_json(out / "audit_summary.json", summary)
     prompts = {r.get("prompt") for r in rows if not r.get("error")}
     lines = [f"# Tile audit: {video.name}", "",
              f"{s['tiles']} tiles every {every:g} s, {s['overlay_tiles']} with an overlay. Model {model}, "

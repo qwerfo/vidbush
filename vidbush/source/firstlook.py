@@ -292,7 +292,7 @@ def prompt(n: int, subj: str) -> str:
 
 
 def _cache_path(settings: Any, urls: list[str], subj: str) -> Path:
-    h = hashlib.sha1(("|".join(urls) + "|" + " ".join(subj.lower().split())).encode("utf-8")).hexdigest()[:24]
+    h = hashlib.sha1(("v2|" + "|".join(urls) + "|" + " ".join(subj.lower().split())).encode("utf-8")).hexdigest()[:24]
     return cache_dir(settings) / "first_look" / f"{h}.json"
 
 
@@ -309,7 +309,7 @@ def look(shot: Shot, raws: list[RawResult], settings: Any, words: str = "") -> d
     path = _cache_path(settings, urls, subj)
     try:
         hit = json.loads(path.read_text(encoding="utf-8"))
-        return {int(k): v for k, v in hit["tiles"].items()}
+        return {idx[int(k)]: v for k, v in hit["tiles"].items() if int(k) < len(idx)}
     except (OSError, ValueError, TypeError, KeyError):
         pass
     with ThreadPoolExecutor(THUMB_WORKERS) as pool:
@@ -335,7 +335,8 @@ def look(shot: Shot, raws: list[RawResult], settings: Any, words: str = "") -> d
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"shot": shot.id, "subject": subj, "urls": urls,
-                                    "tiles": {str(k): v for k, v in out.items()}}), encoding="utf-8")
+                                    # by place in urls: raws can hold other results without a preview next time
+                                    "tiles": {str(idx.index(k)): v for k, v in out.items()}}), encoding="utf-8")
     except OSError:
         pass
     return out

@@ -9,6 +9,7 @@ as a separate negative prompt.
 from __future__ import annotations
 
 import inspect
+import json
 import re
 from pathlib import Path
 from typing import Any, Optional
@@ -17,7 +18,7 @@ from PIL import Image
 
 from .. import prompt_set
 from ..models import Candidate, Shot, SourceKind
-from ..util import no_em_dash
+from ..util import no_em_dash, stable_hash, write_json
 
 _STYLE = ("Photographic documentary still, natural light, realistic detail, era-correct clothing, vehicles "
           "and architecture, 35mm lens. One single continuous photograph of one moment, one unbroken frame from "
@@ -128,6 +129,24 @@ def next_ai_index(shot: Shot, work: Path) -> int:
     while f"{shot.id}_ai_image_{n}" in used or (work / "ai" / f"{shot.id}_{n}.png").exists():
         n += 1
     return n
+
+
+def _earlier_still(shot: Shot, work: Path, asked: str) -> Optional[tuple[int, Path]]:
+    """(n, file) of a still an earlier run made for this shot from the same prompt, not yet a candidate here. A
+    stopped judge stage resumes from the shot list of sourcing, which holds none of its stills."""
+    used = {c.id for c in shot.candidates}
+    found = []
+    for note in (work / "ai").glob(f"{shot.id}_*.json"):
+        n = note.stem[len(shot.id) + 1:]
+        if not n.isdigit() or f"{shot.id}_ai_image_{n}" in used:
+            continue
+        try:
+            same = json.loads(note.read_text(encoding="utf-8")).get("asked") == asked
+        except (OSError, ValueError, AttributeError):
+            continue
+        if same and _size(note.with_suffix(".png"))[0]:
+            found.append((int(n), note.with_suffix(".png")))
+    return min(found, default=None)
 
 
 SAFE_SYSTEM = ("You rewrite prompts for a photographic image model used in documentaries. Change wording, never "
@@ -732,7 +751,8 @@ def _prompt_fable1(shot: Shot, ctx: Any, prompt: Optional[str], problem: str) ->
     return no_em_dash(" ".join(p for p in parts + [_lock(brief)] if p)), brief
 
 
-def generate_ai_candidate(shot: Shot, ctx: Any, prompt: Optional[str] = None, problem: str = "") -> Candidate:
+def generate_ai_candidate(shot: Shot, ctx: Any, prompt: Optional[str] = None, problem: str = "",
+                          reuse: bool = True) -> Candidate:
     """Generate one still for the shot and return it as an ai_image candidate (not appended). The prompt comes
     from the scene brief (one moment, must_show, place, period, house style); an explicit prompt (operator
     regenerate) wins over the brief and still keeps one moment and the house style. The rewrite is grounded in
@@ -740,7 +760,8 @@ def generate_ai_candidate(shot: Shot, ctx: Any, prompt: Optional[str] = None, pr
     A retry's problem (the judge's reason) adds a positive "Must clearly show" line and goes to the rewrite as
     context only. The negative prompt comes from the base prompt alone, so a reason such as 'no sled' never
     turns the sled into a negative. People the brief names never reach the image model; the shot is flagged
-    so a real photo of them can be preferred."""
+    so a real photo of them can be preferred.
+    A still an earlier run made from the same prompt is taken instead of a new one, unless reuse is False."""
     from ..judge.judge import narration_by_beat
     if prompt_set.active() == "fable1":
         text, brief = _prompt_fable1(shot, ctx, prompt, problem)
@@ -766,11 +787,20 @@ def generate_ai_candidate(shot: Shot, ctx: Any, prompt: Optional[str] = None, pr
         lock = _lock(brief)
         if lock and lock not in text:
             text = f"{text.rstrip()} {lock}"
-    n = next_ai_index(shot, ctx.work)
-    out = ctx.work / "ai" / f"{shot.id}_{n}.png"
-    path, is_mock = _call_image(ctx, text, negative_prompt(shot, prompt), out, "image" if n == 1 else "image retry")
+    negative = negative_prompt(shot, prompt)
+    asked = stable_hash(text, negative)
+    earlier = _earlier_still(shot, ctx.work, asked) if reuse else None
+    if earlier:
+        (n, path), is_mock = earlier, False
+        ctx.log.info("ai image kept from an earlier run", shot=shot.id, path=str(path))
+    else:
+        n = next_ai_index(shot, ctx.work)
+        out = ctx.work / "ai" / f"{shot.id}_{n}.png"
+        path, is_mock = _call_image(ctx, text, negative, out, "image" if n == 1 else "image retry")
+        if not is_mock:
+            write_json(out.with_suffix(".json"), {"asked": asked})  # after the image: a half made one has no note
+        ctx.log.info("ai image generated", shot=shot.id, mock=is_mock, path=str(path), prompt=text[:300])
     width, height = _size(path)
-    ctx.log.info("ai image generated", shot=shot.id, mock=is_mock, path=str(path), prompt=text[:300])
     return Candidate(id=f"{shot.id}_ai_image_{n}", source=SourceKind.ai_image, local_path=str(path), media="image",
                      width=width, height=height, licence="AI generated", attribution="AI generated image",
                      title="AI generated still", keyframes=[str(path)], flags=["mock"] if is_mock else [],

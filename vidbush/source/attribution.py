@@ -1,13 +1,13 @@
 """Credits for the description: one line per unique sourced asset that is on screen.
 
-attribution_lines(shotlist) lists selected candidates except motion graphics
-and AI images, formatted "<title> by <author>, <licence>, <url>".
+attribution_lines(shotlist) lists shown candidates (selected, or pictures inside a layout) except motion
+graphics and AI images, formatted "<title> by <author>, <licence>, <url>".
 attribution_block(shotlist) wraps them in a markdown section with summary
 lines for AI generated images and motion graphics.
 """
 from __future__ import annotations
 
-from ..models import DESIGNED_SOURCES, GENERATED_SOURCES as GENERATED, PHOTO_AI_SOURCES, Candidate, ShotList, SourceKind
+from ..models import DESIGNED_SOURCES, GENERATED_SOURCES as GENERATED, PHOTO_AI_SOURCES, Candidate, Shot, ShotList, SourceKind
 
 
 def format_line(c: Candidate) -> str:
@@ -32,11 +32,29 @@ def _selected(shotlist: ShotList) -> list[Candidate]:
     return out
 
 
+def shown_candidates(shotlist: ShotList) -> list[tuple[Shot, Candidate]]:
+    """(shot, candidate) for every asset on screen: each shot's selected candidate, then the pictures its
+    layout shows (a rendered full frame layout is itself the selection, so its picture is not)."""
+    pool: dict[str, Candidate] = {}  # film wide, as the layout renderer looks pictures up: by id, else by path
+    for s in shotlist.shots:
+        for c in s.candidates:
+            pool[c.id] = c
+            if c.local_path:
+                pool.setdefault(c.local_path, c)
+    out: list[tuple[Shot, Candidate]] = []
+    for shot in shotlist.shots:
+        found = [shot.selected_candidate()]
+        if shot.layout is not None and "graphic_dropped" not in shot.flags:
+            found += [pool.get(e.picture) for e in shot.layout.elements if e.picture]
+        out += [(shot, c) for c in {c.id: c for c in found if c is not None}.values()]
+    return out
+
+
 def attribution_lines(shotlist: ShotList) -> list[str]:
     """Unique credit lines in order of first appearance."""
     seen: set[str] = set()
     lines: list[str] = []
-    for c in _selected(shotlist):
+    for _, c in shown_candidates(shotlist):
         if c.source in GENERATED:
             continue
         key = c.url if c.url.startswith("http") else (c.local_path or c.title)

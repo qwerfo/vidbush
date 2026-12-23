@@ -18,13 +18,19 @@ BATCH_JOB_PREFIX = "batch:"  # Job.project_id of a batch job is "batch:<batch_id
 def handle_job(settings: Settings, job: Job) -> None:
     """Run one job. Raises on failure so the pool marks the job failed with the traceback."""
     payload: dict[str, Any] = json.loads(job.payload or "{}")
+    if job.kind == "run":  # a new project from the web UI; resume stays uncapped, so it can finish a capped one
+        cap = settings.batch.cost_cap_usd
+        payload.setdefault("cost_cap_usd", cap if cap and cap > 0 else None)
     if job.kind in ("run", "resume"):
         _run(settings, job.project_id, payload)
     elif job.kind == "apply_ops":
         _apply_ops(settings, job, payload)
     elif job.kind == "batch":
+        from ..jobs import produce
         from ..jobs.batch import run_batch
-        run_batch(settings, job.project_id.removeprefix(BATCH_JOB_PREFIX), echo=False)
+        bid = job.project_id.removeprefix(BATCH_JOB_PREFIX)
+        run = produce.run if bid.startswith(produce.BATCH_PREFIX) else run_batch  # produce adds its review gate
+        run(settings, bid, echo=False)
     else:
         raise ValueError(f"unknown job kind: {job.kind}")
 

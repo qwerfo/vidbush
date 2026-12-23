@@ -213,3 +213,35 @@ def test_worker_pool_processes_jobs_on_startup(settings, monkeypatch):
             time.sleep(0.2)
         assert job["status"] == "done", job["error"]
         assert c.get("/api/projects/live").json()["status"] == "done"
+
+
+def test_only_a_new_run_gets_the_default_cost_cap(client, settings, monkeypatch):
+    calls: list = []
+    _stub_pipeline(monkeypatch, calls)
+    _create_script(client)
+    runner.enqueue(settings, "p1", "resume")
+    runner.enqueue(settings, "p1", "run", {"cost_cap_usd": 2.0})
+    for job in reversed(runner.list_jobs(settings, "p1")):
+        handle_job(settings, job)
+    settings.batch.cost_cap_usd = 0  # 0 = no cap
+    handle_job(settings, runner.list_jobs(settings, "p1")[-1])
+    assert [c["cost_cap"] for c in calls] == [5.0, None, 2.0, None]
+
+
+def test_foreign_host_names_and_origins_are_refused(settings):
+    settings.env["VIDBUSH_ALLOWED_HOSTS"] = "studio.example, other.example"
+    client = TestClient(create_app(settings, start_workers=False))
+
+    def status(method: str, host: str, origin: str = "") -> int:
+        headers = {"host": host, **({"origin": origin} if origin else {})}
+        return client.request(method, "/api/projects", headers=headers).status_code
+    for host in ("localhost:8080", "127.0.0.1:8080", "[::1]:8080", "203.0.113.7:8080", "Studio.example"):
+        assert status("GET", host) == 200, host
+    assert status("GET", "evil.example") == 403 and status("GET", "[bad") == 403
+    # 422 = past the check, refused by the form validation
+    assert status("POST", "127.0.0.1:8080") == 422
+    assert status("POST", "127.0.0.1:8080", "http://127.0.0.1:8080") == 422
+    assert status("POST", "127.0.0.1:8080", "http://localhost:5173") == 422  # the Vite dev proxy
+    assert status("POST", "127.0.0.1:8080", "https://studio.example") == 422  # a reverse proxy that rewrites Host
+    for origin in ("http://evil.example", "null", "http://localhost:3000", "http://127.0.0.1:9999"):
+        assert status("POST", "127.0.0.1:8080", origin) == 403, origin

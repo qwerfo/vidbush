@@ -333,6 +333,13 @@ def render_all_motion(shotlist: ShotList, ctx: Any) -> tuple[ShotList, list[Path
         shot.candidates = [c for c in shot.candidates if c.source != SourceKind.motion] + [cand]
         shot.selected = cand.id
     fill_dropped(shotlist, ctx)
+    for shot in shotlist.shots:  # layout clips are outputs of this stage too: a resume must notice one is gone
+        if shot.layout is None:
+            continue
+        c = shot.selected_candidate()
+        for path in (shot.overlay_path, c.local_path if c is not None and c.source == SourceKind.motion else ""):
+            if path and Path(path) not in outs:
+                outs.append(Path(path))
     return shotlist, outs
 
 

@@ -29,7 +29,7 @@ import numpy as np
 
 from ..config import Settings
 from ..models import Candidate, Shot, SourceKind, StyleProfile
-from ..util import JsonLogger, NullLogger, ToolError, ffprobe, stable_hash
+from ..util import JsonLogger, NullLogger, ToolError, ffprobe, stable_hash, video_duration
 from . import ffmpeg_cmds as fc
 from .cache import (caption_dict, content_fingerprint, is_still, kenburns_for, lines_in_window, resolve_media,
                     segment_file, segment_hash)
@@ -67,7 +67,10 @@ def render_segment(shot: Shot, profile: StyleProfile, caption_lines: list[Any], 
         stdin_flag = ["-nostdin"] if frames is None else []
         cmd = ["ffmpeg", "-y", "-v", "error", *stdin_flag, *inputs, *extra, "-filter_complex", graph, "-map", "[vout]", "-frames:v", str(n),
                *fc.encoder_args(settings), str(part)]
-        _run(cmd, frames)
+        _run(cmd, frames, max(900.0, 60.0 * n / r.fps))
+        got = next((s.get("nb_frames") for s in ffprobe(part).get("streams", []) if s.get("codec_type") == "video"), 0)
+        if int(got or 0) != n:  # ffmpeg exits 0 when a clip gives no frame: never cache that
+            raise ToolError(f"segment of shot {shot.id} has {got or 0} frames, expected {n}")
         os.replace(part, out)
     return out
 
@@ -194,6 +197,12 @@ def probe_cached(path: Path) -> dict[str, Any]:
     return _probe(str(path), st.st_size, st.st_mtime_ns)
 
 
+@functools.lru_cache(maxsize=512)
+def _picture_s(path: str, size: int, mtime_ns: int) -> float:
+    """video_duration memoized by (path, size, mtime_ns)."""
+    return video_duration(path)
+
+
 def _sar(vs: dict[str, Any]) -> float:
     try:
         a, b = str(vs.get("sample_aspect_ratio", "1:1")).split(":")
@@ -209,7 +218,8 @@ def footage_plan(cand: Candidate, path: Path, dur: float, fps: int) -> FootagePl
     """
     info = probe_cached(path)
     vs = next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), {})
-    total = float(info.get("format", {}).get("duration") or vs.get("duration") or 0.0)
+    st = Path(path).stat()
+    total = _picture_s(str(path), st.st_size, st.st_mtime_ns)
     start = max(0.0, cand.in_point)
     if total and start >= total - 0.05:
         start = max(0.0, total - dur)
@@ -473,23 +483,28 @@ def still_frames(img: np.ndarray, kb: dict[str, float], n: int, width: int, heig
         yield frame.tobytes()
 
 
-def _run(cmd: list[str], frames: Optional[Iterator[bytes]]) -> None:
-    """Run ffmpeg, feeding raw frames to stdin when given; raise ToolError on failure."""
+def _run(cmd: list[str], frames: Optional[Iterator[bytes]], limit_s: float) -> None:
+    """Run ffmpeg, feeding raw frames to stdin when given; raise ToolError on failure or after limit_s."""
     with tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE if frames is not None else subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=err)
-        if frames is not None and proc.stdin is not None:
-            try:
-                for f in frames:
-                    proc.stdin.write(f)
-            except BrokenPipeError:
-                pass
-            finally:
+        timer = threading.Timer(limit_s, proc.kill)  # also frees a stdin write ffmpeg stopped reading
+        timer.start()
+        try:
+            if frames is not None and proc.stdin is not None:
                 try:
-                    proc.stdin.close()
-                except BrokenPipeError:
+                    for f in frames:
+                        proc.stdin.write(f)
+                except OSError:  # a dead ffmpeg: BrokenPipeError, or EINVAL on Windows; the exit code tells
                     pass
-        code = proc.wait()
+                finally:
+                    try:
+                        proc.stdin.close()
+                    except OSError:
+                        pass
+            code = proc.wait()
+        finally:
+            timer.cancel()
         if code != 0:
             err.seek(0)
             raise ToolError(f"ffmpeg segment render failed ({code}): {err.read().decode(errors='replace')[-1500:]}")

@@ -522,8 +522,9 @@ _usage_lock = threading.Lock()
 
 def record_usage(ctx: "StageContext") -> None:
     """Persist this run's searches per adapter ({used, budget, refused}) in work/source_notes.json."""
-    from . import youtube_api
+    from . import webimage, youtube_api
     youtube_api.flush_costs(ctx)  # paid YouTube downloads into the cost report
+    webimage.flush_costs(ctx)  # and paid web image searches
     usage = throttle.usage(run_id(ctx))
     try:
         path = Path(ctx.work) / SOURCE_NOTES
@@ -684,6 +685,8 @@ def _fetch_raws(shot: Shot, plan: list[RawResult], adapters: dict[str, SourceAda
             got = adapters[raw.source].fetch(raw, out_dir, shot, ctx.settings)
             if not got:
                 raise base.Rejected("no usable file")
+            if media == "image":
+                got = [_still_from_video(c, out_dir) if c.media == "video" else c for c in got]
         except base.Rejected as e:  # every dropped result is in the run log, with its reason
             ctx.log.info("source result dropped", source=raw.source, shot=shot.id, url=raw.page_url or raw.url,
                          reason=str(e)[:200])
@@ -692,8 +695,6 @@ def _fetch_raws(shot: Shot, plan: list[RawResult], adapters: dict[str, SourceAda
             ctx.log.warn("source fetch failed", source=raw.source, shot=shot.id, url=raw.page_url or raw.url,
                          error=str(e)[:200])
             return None
-        if media == "image":
-            got = [_still_from_video(c, out_dir) if c.media == "video" else c for c in got]
         ctx.log.info("source asset fetched", source=raw.source, shot=shot.id, clips=len(got),
                      seconds=round(time.monotonic() - t0, 1))
         return got
@@ -722,13 +723,17 @@ def spread_clips(per_asset: list[list[Candidate]], cap: int) -> list[Candidate]:
 
 def _still_from_video(c: Candidate, out_dir: Path) -> Candidate:
     """Turn a video candidate into a still (frame at the clip middle) for a still shot."""
-    from ..util import run
+    from ..util import ToolError, run
     src = Path(c.local_path)
     t = (c.in_point + c.out_point) / 2 if c.out_point > c.in_point else 1.0
     out = out_dir / f"{src.stem}_still_{int(t * 10)}.jpg"
     if not out.exists():
-        run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t:.2f}", "-i", str(src),
-             "-frames:v", "1", "-q:v", "2", str(out)], timeout=60)
+        try:
+            run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t:.2f}", "-i", str(src),
+                 "-frames:v", "1", "-q:v", "2", str(out)], timeout=60)
+        except ToolError:
+            out.unlink(missing_ok=True)  # a partial still would be reused by the next run
+            raise
     side = src.with_name(src.name + ".json")
     if side.exists():
         out.with_name(out.name + ".json").write_text(side.read_text(encoding="utf-8"), encoding="utf-8")

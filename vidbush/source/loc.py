@@ -17,10 +17,12 @@ from ..config import Settings
 from ..models import Candidate, Shot
 from . import base
 from .base import BaseAdapter, Media, RawResult, cached_download, link_into, make_candidates
+from .licence import NOT_PUBLIC_DOMAIN
 
 PHOTOS = "https://www.loc.gov/photos/"
 FILMS = "https://www.loc.gov/film-and-videos/"
 ACCEPT = {"Accept": "application/json"}
+RESTRICTED = "Rights restricted (Library of Congress, see item page)"
 
 
 def rights_to_licence(rights: str) -> str:
@@ -28,11 +30,13 @@ def rights_to_licence(rights: str) -> str:
     low = (rights or "").lower()
     if not low:
         return "unknown (Library of Congress)"
+    if NOT_PUBLIC_DOMAIN.search(low):
+        return RESTRICTED
     if "no known restrictions" in low or "public domain" in low or "no known copyright" in low:
         return "Public domain (Library of Congress, no known restrictions)"
     if "creativecommons.org" in low or re.search(r"\bcc[\s-]*by", low):
         return rights
-    return "Rights restricted (Library of Congress, see item page)"
+    return RESTRICTED
 
 
 def _text(v: Any) -> str:

@@ -50,11 +50,16 @@ def masked_lufs(x: np.ndarray, mask: np.ndarray, tmp: Path) -> float:
 
 def window_db(x: np.ndarray, win: int) -> np.ndarray:
     """Level in dB of consecutive windows of win samples (stereo: the mean power of both channels)."""
-    p = np.mean(x.astype(np.float64) ** 2, axis=1) if x.ndim == 2 else x.astype(np.float64) ** 2
-    k = len(p) // win
+    k = len(x) // win
     if k == 0:
         return np.array([-120.0])
-    return 10 * np.log10(np.mean(p[: k * win].reshape(k, win), axis=1) + 1e-12)
+    out = np.empty(k)
+    step = max(1, (1 << 20) // win)  # about a million samples at a time: a film as float64 is over 1 GB
+    for i in range(0, k, step):
+        j = min(k, i + step)
+        p = x[i * win: j * win].astype(np.float64) ** 2
+        out[i:j] = np.mean((np.mean(p, axis=1) if x.ndim == 2 else p).reshape(j - i, win), axis=1)
+    return 10 * np.log10(out + 1e-12)
 
 
 def gaps(x: np.ndarray, sr: int = QA_SR) -> list[tuple[float, float]]:
@@ -107,8 +112,11 @@ def measure_mix(work_dir: Path, plan: dict[str, Any], speech: list[tuple[float, 
     """Every number in the sound section of qa_report.md, from the stems and the delivered mix."""
     work_dir = Path(work_dir)
     st = work_dir / "stems"
-    nar, mus, amb, fx = (read_audio(st / f"{k}.wav", QA_SR, 2)  # stereo: a mono downmix loses 3 dB of wide music
-                         for k in ("narration", "music", "ambience", "effects"))
+
+    def stem(name: str) -> np.ndarray:  # one at a time, released after use: each is about 23 MB a minute
+        return read_audio(st / f"{name}.wav", QA_SR, 2)  # stereo: a mono downmix loses 3 dB of wide music
+
+    nar = stem("narration")
     n = len(nar)
     g = float(plan["loudness"].get("final_gain_db", 0.0))
     tmp = work_dir / "_qa_tmp.wav"
@@ -116,17 +124,7 @@ def measure_mix(work_dir: Path, plan: dict[str, Any], speech: list[tuple[float, 
     quiet_mask = _mask([(q.start - 1.5, q.end + 3.0) for q in quiets], n, QA_SR)
     lv = plan["levels_db_rel_narration"]
     speech_lufs = masked_lufs(nar, words_mask, tmp)
-    music_under = masked_lufs(mus, words_mask & ~quiet_mask, tmp)
-    music_open = masked_lufs(mus, ~words_mask & ~quiet_mask, tmp)
-    amb_mask = _mask([(r["start"], r["end"]) for r in plan["ambience"] if r["place"] != "room_tone"], n, QA_SR)
-    tone_mask = _mask([(r["start"], r["end"]) for r in plan["ambience"] if r["place"] == "room_tone"], n, QA_SR)
-    amb_under = masked_lufs(amb, words_mask & amb_mask, tmp)
-    beds = []
-    for r in plan["ambience"]:
-        m = _mask([(r["start"], r["end"])], n, QA_SR)
-        got = masked_lufs(amb, m & words_mask, tmp) if r["place"] != "room_tone" else masked_lufs(amb, m, tmp)
-        beds.append({"place": r["place"], "start": r["start"], "end": r["end"], "rel_db": round(got - speech_lufs, 1),
-                     "set_db": r["level_db"]})
+    fx = stem("effects")
     effects = []
     for r in plan["effects"]:
         a, b = int(r["t"] * QA_SR), int((r["t"] + 0.8) * QA_SR)
@@ -138,9 +136,27 @@ def measure_mix(work_dir: Path, plan: dict[str, Any], speech: list[tuple[float, 
         effects.append({"t": r["t"], "kind": r["kind"], "effect_rms_db": round(e_db + g, 1),
                         "word_rms_db": round(s_db + g, 1) if sel.size else None,
                         "margin_db": round(s_db - e_db, 1) if sel.size else None, "over_speech": bool(sel.size)})
+    del nar, fx
+    mus = stem("music")
+    music_under = masked_lufs(mus, words_mask & ~quiet_mask, tmp)
+    music_open = masked_lufs(mus, ~words_mask & ~quiet_mask, tmp)
+    bed_cuts = cuts(mus)
+    del mus
+    amb = stem("ambience")
+    amb_mask = _mask([(r["start"], r["end"]) for r in plan["ambience"] if r["place"] != "room_tone"], n, QA_SR)
+    tone_mask = _mask([(r["start"], r["end"]) for r in plan["ambience"] if r["place"] == "room_tone"], n, QA_SR)
+    amb_under = masked_lufs(amb, words_mask & amb_mask, tmp)
+    beds = []
+    for r in plan["ambience"]:
+        m = _mask([(r["start"], r["end"])], n, QA_SR)
+        got = masked_lufs(amb, m & words_mask, tmp) if r["place"] != "room_tone" else masked_lufs(amb, m, tmp)
+        beds.append({"place": r["place"], "start": r["start"], "end": r["end"], "rel_db": round(got - speech_lufs, 1),
+                     "set_db": r["level_db"]})
+    room_tone_lufs = round(masked_lufs(amb, tone_mask, tmp) + g, 2) if tone_mask.any() else None
+    bed_cuts += [{**c, "bus": "ambience"} for c in cuts(amb)]
+    del amb
     mix = read_audio(work_dir / "mix.wav", QA_SR, 1)[:, 0]
     gap_list = gaps(mix)
-    bed_cuts = cuts(mus) + [{**c, "bus": "ambience"} for c in cuts(amb)]
     ramps = {"music_level": shortest_ramp(plan["music_level_points"]),
              "quiet": shortest_ramp(plan["music_quiet_points"]),
              "music_crossfade": min([c["xfade_s"] for c in plan["changes"] if c["kind"] == "crossfade"] or [None]),
@@ -176,7 +192,7 @@ def measure_mix(work_dir: Path, plan: dict[str, Any], speech: list[tuple[float, 
         "music_open_rel_db": round(music_open - speech_lufs, 1) if music_open > -69 else None,
         "ambience_under_speech_lufs": round(amb_under + g, 2),
         "ambience_under_speech_rel_db": round(amb_under - speech_lufs, 1),
-        "room_tone_lufs": round(masked_lufs(amb, tone_mask, tmp) + g, 2) if tone_mask.any() else None,
+        "room_tone_lufs": room_tone_lufs,
         "beds": beds, "effects": effects,
         "longest_gap_s": max([x[1] for x in gap_list] or [0.0]), "gaps": gap_list,
         "longest_dead_air_any_s": _longest_quiet(mix),

@@ -405,3 +405,27 @@ def test_without_names_ignores_the_casing_the_editor_used():
     from vidbush.visuals.ai_images import without_names
     out = without_names("Seppala drives the dog team across sea ice at dusk.", ["SEPPALA"])
     assert "seppala" not in out.lower() and "dog team" in out
+
+
+def test_a_resumed_stage_takes_the_still_it_already_made(make_ctx, monkeypatch):
+    """A stopped judge stage resumes from a shot list without its stills: the same prompt is not ordered again."""
+    from PIL import Image
+    ctx = make_ctx()
+    ordered: list[str] = []
+
+    def image(prompt, out_path, stage, negative_prompt="", note="image"):
+        ordered.append(prompt)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (1920, 1080), (40, 60, 90)).save(out_path)
+        return out_path, False
+
+    monkeypatch.setattr(ctx.seats, "image", image)
+    s = shot()
+    first = ai_images.generate_ai_candidate(s, ctx, prompt="A dog team on a frozen river")
+    again = ai_images.generate_ai_candidate(shot(), ctx, prompt="A dog team on a frozen river")
+    assert len(ordered) == 1 and (again.id, again.local_path) == (first.id, first.local_path)
+    ai_images.generate_ai_candidate(shot(), ctx, prompt="A dog team on a frozen river", reuse=False)  # a reroll
+    ai_images.generate_ai_candidate(shot(), ctx, prompt="A harbour at dawn")
+    assert len(ordered) == 3
+    s.candidates.append(first)  # a take the shot already has is not handed out twice
+    assert ai_images.generate_ai_candidate(s, ctx, prompt="A dog team on a frozen river").id != first.id

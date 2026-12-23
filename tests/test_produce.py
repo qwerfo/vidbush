@@ -170,3 +170,67 @@ def test_balances_never_print_keys(settings, monkeypatch):
     assert out["closerouter"]["ok"] is False and out["closerouter"]["balance"].startswith("EMPTY")
     assert out["elevate"]["ok"] is None
     assert out["algrow"]["ok"] is False and "sk-secret" not in str(out)
+
+
+def _report_ids(state) -> list[str]:
+    return [ln.split(" | ")[0][2:] for ln in produce.report_path(state).read_text().splitlines()[6:]]
+
+
+def test_a_video_whose_filing_failed_is_filed_on_resume(settings, tmp_path, stub, monkeypatch):
+    q = _queue(tmp_path, ["a.md", "b.md"])
+    bid = produce.start(settings, q).id
+    real = produce.report_line
+
+    def locked(item, *a):
+        if item.project_id == "a":
+            raise PermissionError("report is locked")
+        return real(item, *a)
+    monkeypatch.setattr(produce, "report_line", locked)
+    state = produce.run(settings, bid, echo=False)
+    assert [i.status for i in state.items] == ["done", "done"] and _report_ids(state) == ["b"]
+    monkeypatch.setattr(produce, "report_line", real)
+    for _ in range(2):  # the second resume files nothing twice
+        state = produce.run(settings, bid, echo=False, resume=True)
+        assert _report_ids(state) == ["b", "a"]
+    assert sorted(p.name for p in (q / "done").iterdir()) == ["a.md", "b.md"]
+
+
+def test_batches_from_before_the_filed_flag_get_no_second_row(settings, tmp_path, stub):
+    q = _queue(tmp_path, ["a.md"])
+    bid = produce.start(settings, q).id
+    produce.run(settings, bid, echo=False)
+    batch._set_item(settings, bid, 0, filed=None)
+    assert _report_ids(produce.run(settings, bid, echo=False, resume=True)) == ["a"]
+
+
+def test_cli_retry_failed_refiles_the_script(settings, tmp_path, stub, monkeypatch):
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+    q = _queue(tmp_path, ["a.md"])
+    stub["a"] = {"fail": True}
+    bid = produce.start(settings, q).id
+    produce.run(settings, bid, echo=False)
+    assert cli.main(["produce", "--resume", bid, "--retry-failed", "--quiet"]) == 1  # fails again: stays put
+    assert [p.name for p in (q / "needs_review").iterdir()] == ["a.md"]
+    stub.clear()
+    assert cli.main(["produce", "--resume", bid, "--retry-failed", "--quiet"]) == 0
+    assert [p.name for p in (q / "done").iterdir()] == ["a.md"] and not list((q / "needs_review").iterdir())
+
+
+def test_batch_resume_keeps_the_review_gate(settings, tmp_path, stub, monkeypatch):
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+    q = _queue(tmp_path, ["noisy.md"])
+    stub["noisy"] = {"audit": {**AUDIT, "noticeable": 80.0}}
+    bid = produce.start(settings, q).id
+    cli.main(["batch-resume", bid, "--quiet"])
+    state = batch.load_batch(settings, bid)
+    assert state.items[0].status == "needs_review" and (q / "needs_review" / "noisy.md").exists()
+    assert _report_ids(state) == ["noisy"]
+
+
+def test_review_needs_verdicts_for_most_frames(settings):
+    item = batch.BatchItem(index=0, input="x.md", project_id="p", status="done")
+    path = project_dir(settings, "p") / "audit" / "audit_summary.json"
+    write_json(path, {**AUDIT, "tiles": 1, "failed_tiles": 99})
+    assert produce.review(settings, item) == ["tile audit judged only 1 of 100 frames"]
+    write_json(path, {**AUDIT, "tiles": 90, "failed_tiles": 10})
+    assert produce.review(settings, item) == []

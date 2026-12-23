@@ -8,7 +8,7 @@ import pytest
 
 from vidbush.providers import llm_anthropic as an
 from vidbush.providers import seats as seats_mod
-from vidbush.providers.base import ProviderSpec, RateLimitError, RefusalError, TransportError
+from vidbush.providers.base import DeadlineError, ProviderSpec, RateLimitError, RefusalError, TransportError
 from vidbush.providers.llm import BadJSONError, image_part
 
 
@@ -200,3 +200,23 @@ def test_seats_dispatch_anthropic_type(monkeypatch) -> None:
     seats_mod.chat_fn(_spec())(_spec(), "s", "u", want_json=True)
     assert called == ["anthropic"]
     assert _spec().configured and not ProviderSpec("a", "anthropic", "", api_key="k").configured
+
+
+@pytest.mark.parametrize("replies", [
+    [_msg("", stop="refusal")], [_msg("I'm sorry, no.")],
+    [_msg("{", stop="max_tokens"), _msg("1", stop="max_tokens")],
+    [_msg("{", stop="max_tokens"), _msg("oops")],
+    [_msg("{bad"), _msg("", stop="refusal")]])
+def test_refusals_carry_what_their_replies_cost(monkeypatch, replies) -> None:
+    one = an.usage_cost(_spec(), _msg("")["usage"])[1]
+    left = list(replies)
+    monkeypatch.setattr(an.requests, "post", lambda *a, **k: FakeResp(body=left.pop(0), ctype="application/json"))
+    with pytest.raises(RefusalError) as e:
+        an.chat(_spec(stream=False), "s", "u", want_json=True)
+    assert one > 0 and not left and e.value.cost_usd == pytest.approx(one * len(replies))
+
+
+def test_stream_deadline_is_a_deadline_error(monkeypatch) -> None:
+    monkeypatch.setattr(an.requests, "post", lambda *a, **k: FakeResp(lines=_stream_events("x")))
+    with pytest.raises(DeadlineError):
+        an.post_message_stream("u", {}, {}, timeout=-1)

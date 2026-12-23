@@ -1,0 +1,24 @@
+name: tests
+on:
+  push:
+    branches: [main, prod/main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  fast:
+    runs-on: windows-latest  # production is Windows
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: choco install ffmpeg -y --no-progress
+      - run: pip install -e ".[dev,whisper]"
+      - run: python -m pytest -q -m "not slow" --durations=50

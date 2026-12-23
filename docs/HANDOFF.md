@@ -5,6 +5,9 @@ long-form documentary or Top 10 video, plus captions, chapters, a description
 with credits, three thumbnails, a QA report and a cost report. This file is
 self-contained: you do not need any earlier conversation to use it.
 
+For the daily routine (scripts in a folder, finished videos out) read
+[PRODUCTION_RUNBOOK.md](PRODUCTION_RUNBOOK.md) first.
+
 ## 1. What works, what is mock, what is stubbed
 
 ### Verified working in this build (mock mode, no API keys)
@@ -140,7 +143,7 @@ notepad .env
 ```
 
 For a mock test, leave it as is. For real videos fill the keys of the seat
-policy (section 10a): `WELLFLOW_CHEAP` and `WELLFLOW_API_KEY` (Wellflow),
+policy (section 10a): `WELLFLOW_API_KEY` (Wellflow),
 `CLOSEROUTER_API_KEY`, `OPENLUX_API_KEY`, `ANTHROPIC_KEY`, the narration
 keys `ELEVATE_API_KEY`, `ALGROW_API_KEY` and/or `ELEVENLABS_API_KEY`, the
 image keys `IMAGE_API_KEY` and `IMAGE_FALLBACK_API_KEY` with `IMAGE_MODEL`
@@ -224,7 +227,10 @@ docker compose logs -f vidbush
 ```
 
 Open `http://<vps-ip>:8080` (put it behind your reverse proxy or an SSH
-tunnel: there is no login, it is a single-operator tool). Output, data, your
+tunnel: there is no login, it is a single-operator tool). Behind a proxy with
+a domain name, set `VIDBUSH_ALLOWED_HOSTS=<domain>`, else every request gets
+403. Outside Docker `serve` listens on this computer only; `--host 0.0.0.0`
+opens it to the network. A second `serve` on the same data folder exits. Output, data, your
 music and your brands and style profiles are bind mounted, so they survive
 rebuilds. Run CLI commands inside the container, for example:
 
@@ -389,11 +395,14 @@ on the host, which is `/app/data/briefs` inside.)
   `run`), `--cost-cap <usd>`, `--id-prefix <text>`, `--batch-id <id>`,
   `--plan` (queue and print the plan, do not run), `--quiet`. Project ids
   come from the file names like `run` (a second file with the same name gets
-  `_2`). An existing project with the same id is replaced (a batch always
-  replaces its own projects; `run` refuses unless `--fresh` is given).
+  `_2`). An existing project is never replaced: the new one gets `_2`, and is
+  paid for again. To continue an unfinished batch use `batch-resume` (`run`
+  refuses an existing id unless `--fresh` is given).
 - **Cost cap:** each project run stops once its cost (from
   `cost_report.json`) reaches the cap, default `batch.cost_cap_usd: 5.0` in
   `config/vidbush.yaml` (`--cost-cap 0` or `null` in the config means no cap).
+  A new project started in the web UI gets the same cap; its resume and edits
+  have none.
   The cap is checked before every live paid call, so it holds inside a stage.
   With several calls in flight a run can pass the cap by at most the calls
   already sent. A stage stopped inside stays pending, and the resume reruns
@@ -468,7 +477,7 @@ pick whatever is best and cheapest this month.
 | cheap_classifier | learn-style shot classification | the cheapest vision model | one call per shot |
 | image | AI fill-in shots and thumbnail backgrounds | one consistent photographic model under $0.05 | never mixes styles within a video unless the primary is down |
 | video | optional image-to-video | fal-style model | off by default |
-| tts | narration | ElevenLabs, then Elevate, then Algrow (section 10a) | Elevate and Algrow audio is aligned to the script by faster-whisper; ElevenLabs returns word timestamps |
+| tts | narration | order in `config/seats.yaml` | Elevate and Algrow audio is aligned to the script by faster-whisper; ElevenLabs returns word timestamps |
 | search | research web search | Tavily, Serper or Brave | any one is enough |
 | auditor | tile audit of a finished video (section 12) | Sonnet 5.5 (CloseRouter, then openlux, then Anthropic direct) | agreed best with the reference tiles; Gemini 3.8 Flash under-flagged, Opus cost 2.7 times more |
 
@@ -677,20 +686,10 @@ in 10f before the first real run.
 
 ### 10a. Seat policy (Adam, 2026-11-11)
 
-`config/seats.yaml` holds this policy, in this exact order:
+The order per role is in `config/seats.yaml` and nowhere else; `python -m vidbush
+seats` prints the live order, after the probe gate and the measured prices.
 
-| Role | Primary | Then | Then |
-|---|---|---|---|
-| writer (Opus 5.5) | `wellflow_cheap` `claude-opus-5-5` | `closerouter` `anthropic/claude-opus-5.5` | `anthropic_direct` `claude-opus-5-5` |
-| director, researcher (Sonnet 5.5) | `closerouter` (model_match sonnet 5.5) | `openlux` `claude-sonnet-5-5` | `anthropic_direct` `claude-sonnet-5-5` |
-| editor (Grok 4.7, text only) | `closerouter` `x-ai/grok-4.7` | `openlux` (model_match grok 4.7) | `wellflow` (model_match grok 4.7) |
-| judge, vision, cheap_classifier (Gemini 3.8 Flash) | `closerouter` `google/gemini-3.8-flash` | `openlux` (model_match gemini 3.8-flash) | `wellflow` `gemini-3.8-flash` |
-| tts | `elevenlabs` (eleven_v4) | `elevate_tts` (eleven_v4) | `algrow_tts` |
-| image | Elevate | Algrow | |
-
-- Keys: `WELLFLOW_CHEAP` (the Wellflow key that serves Anthropic models
-  only; it answers 403 `model_not_in_channel` for Sonnet, so it sits only
-  on the writer), `WELLFLOW_API_KEY`, `CLOSEROUTER_API_KEY`,
+- Keys: `WELLFLOW_API_KEY`, `CLOSEROUTER_API_KEY`,
   `OPENLUX_API_KEY` (base `OPENLUX_BASE_URL`, default
   `https://api.openlux.ai/v1`), `ANTHROPIC_KEY` (Adam's own key, native
   Messages API). Vidbush reads `.env` and then `.env.local` (`.env.local`
@@ -842,8 +841,7 @@ python -m vidbush.live_probe elevate --credits
 python -m vidbush.live_probe elevate
 ```
 
-What to look for: `seats` lists `wellflow_cheap:claude-opus-5-5` first for
-the writer, CloseRouter's resolved Sonnet 5.5 id first for director and
+What to look for: `seats` lists CloseRouter's resolved Sonnet 5.5 id first for director and
 researcher (this is how its exact id gets verified), `closerouter:x-ai/grok-4.7`
 for the editor, and the ids openlux and Wellflow resolved for grok and
 gemini (a seat shown "not configured" means its relay lists no such id);

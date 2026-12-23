@@ -1021,6 +1021,7 @@ class QAReport(Model):
     nc_nd_assets: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
     standard_youtube_assets: list[str] = Field(default_factory=list)  # selected Standard YouTube Licence clips
+    unknown_licence_assets: list[str] = Field(default_factory=list)  # licence unknown or rights restricted
     # On-screen text against the narration: text_items, timing_error_s (median gap between a text overlay and its
     # anchor word), unanchored (text overlays whose anchor is not spoken near them), verbatim_pct.
     overlay_text: dict[str, float] = Field(default_factory=dict)

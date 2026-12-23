@@ -253,7 +253,7 @@ def _ai_candidate(sess: EditSession, shot: Shot, prompt: Optional[str]) -> Candi
     """Best judged take of the director loop's AI still helper (regenerated with the judge's reason).
     EditError when no take could be judged: the edit is dropped and the shot keeps its pick."""
     from ..judge.director_loop import add_ai
-    cand = add_ai(shot, sess.ctx(), prompt=prompt)
+    cand = add_ai(shot, sess.ctx(), prompt=prompt, reuse=False)
     if cand is None:
         raise EditError(f"{shot.id}: the new AI image could not be judged, the shot keeps its picture")
     return cand

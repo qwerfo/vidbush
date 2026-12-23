@@ -34,7 +34,9 @@ WORK_FILES = {
 # the working copy and never another stage's; a stage reads the snapshot of the stage before it, so a rerun
 # (resume, --force) starts from that stage's output, not from what later stages made of it.
 SHOTLIST_STAGES = ("shotlist", "sourcing", "judge", "visuals", "motion", "assembly")
-SNAPSHOT_INDEX = "snapshots.json"  # {"last": stage, "sha": sha of the working copy it wrote, "stages": {...}}
+# {"last": stage, "sha": sha of the working copy it wrote, "edited": that copy holds an edit the older snapshots
+# lack, "stages": {...}}
+SNAPSHOT_INDEX = "snapshots.json"
 
 
 def snapshot_path(work: Path, stage: str) -> Path:
@@ -99,8 +101,9 @@ class StageContext:
         """Which shot list file this stage reads.
 
         - The input stage's snapshot, when it exists.
-        - The working copy when the working copy was changed after the last stage wrote it (an edit op or an
-          operator) and this stage was not explicitly forced: the edit wins over the older snapshot.
+        - The working copy when it holds an edit made after a stage wrote it (an edit op or an operator; still
+          true once a later stage saved that edit) and this stage was not explicitly forced: the edit wins over the older
+          snapshot.
         - The working copy for projects made before snapshots existed, and for stages outside the chain."""
         work_copy = self.work_path("shotlist")
         prev = input_stage(self.stage)
@@ -117,6 +120,7 @@ class StageContext:
 
     def _keep_edit(self, work_copy: Path) -> None:
         """A forced stage starts from its input snapshot; keep the edited working copy beside it first."""
+        import json
         import shutil
         import time
         if self.extra.get("edit_kept"):
@@ -124,21 +128,31 @@ class StageContext:
         keep = self.work / f"operator_edit_{int(time.time())}.shotlist.json"
         shutil.copy2(work_copy, keep)
         self.extra["edit_kept"] = str(keep)
+        # the edit is set aside from now on: a resume after a stop inside this stage reads the snapshot too
+        idx = self.work / SNAPSHOT_INDEX
+        try:
+            data = json.loads(idx.read_text(encoding="utf-8")) if idx.exists() else {}
+        except (OSError, ValueError):
+            data = {}
+        data["sha"], data["edited"] = _sha(work_copy), False
+        write_json(idx, data)
         self.log.warn("forced stage starts from its input snapshot; the edited shot list was kept",
                       stage=self.stage, kept=keep.name)
 
     def edited_outside_stages(self) -> bool:
-        """True when work/shotlist.json differs from what the last shot list stage wrote."""
+        """True when work/shotlist.json differs from what the last shot list stage wrote, or that stage itself
+        read an edited copy, so the snapshots before it do not hold the edit."""
         import json
         idx = self.work / SNAPSHOT_INDEX
         work_copy = self.work_path("shotlist")
         if not idx.exists() or not work_copy.exists():
             return False
         try:
-            last = json.loads(idx.read_text(encoding="utf-8")).get("sha", "")
+            data = json.loads(idx.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return True  # an unreadable index: do not risk ignoring an edit
-        return bool(last) and _sha(work_copy) != last
+        last = data.get("sha", "")
+        return bool(data.get("edited")) or (bool(last) and _sha(work_copy) != last)
 
     def snapshot_used(self) -> bool:
         """True when this stage's shot list came from a stage snapshot (not the working copy)."""
@@ -154,12 +168,6 @@ class StageContext:
             # output look like an operator edit
             snap = write_json(snapshot_path(self.work, self.stage), obj)
             self._index(snap)
-            import shutil
-            work_copy = self.work_path(key)
-            tmp = work_copy.with_suffix(".json.tmp")
-            shutil.copy2(snap, tmp)
-            tmp.replace(work_copy)
-            return work_copy
         return write_json(self.work_path(key), obj)
 
     def _index(self, snap: Path) -> None:
@@ -167,13 +175,14 @@ class StageContext:
         import json
         import time
         idx = self.work / SNAPSHOT_INDEX
+        edited = self.stage != SHOTLIST_STAGES[0] and not self.extra.get("edit_kept") and self.edited_outside_stages()
         try:
             data = json.loads(idx.read_text(encoding="utf-8")) if idx.exists() else {}
         except (OSError, ValueError):
             data = {}
         sha = _sha(snap)
         data.setdefault("stages", {})[self.stage] = {"sha": sha, "at": time.time(), "file": snap.name}
-        data["last"], data["sha"] = self.stage, sha
+        data["last"], data["sha"], data["edited"] = self.stage, sha, edited
         write_json(idx, data)
 
     def save_project(self) -> None:

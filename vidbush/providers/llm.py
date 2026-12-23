@@ -13,7 +13,8 @@ default true; false per provider): Adam measured that Wellflow and CloseRouter
 answer faster and stop timing out when streamed, because the relays send
 keepalive pings while generating and drop silent connections. When a reply carries no usage.cost the
 call is priced from the provider's own GET /models price list (or
-options.price_per_mtok), cached per base URL.
+options.price_per_mtok), cached per base URL. A text reply without any usage is priced
+from its character count.
 """
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ from typing import Any, Optional
 
 from PIL import Image
 
-from .base import POLICY_WORDS, CallResult, ProviderSpec, RefusalError, SeatUnavailable
+from .base import POLICY_WORDS, CallResult, ProviderError, ProviderSpec, RefusalError, SeatUnavailable
 from .http import get_json, post_json, post_stream
 
 _LOG = logging.getLogger(__name__)
@@ -165,6 +166,9 @@ def chat(spec: ProviderSpec, system: str, user: Any, want_json: bool, temperatur
             if attempt >= JSON_RETRIES:
                 raise BadJSONError(str(e), spent) from e
             continue
+        except ProviderError as e:
+            e.cost_usd += spent
+            raise
         res.cost_usd += spent
         return res
     raise AssertionError("unreachable")
@@ -173,20 +177,37 @@ def chat(spec: ProviderSpec, system: str, user: Any, want_json: bool, temperatur
 def _chat_once(spec: ProviderSpec, system: str, user: Any, want_json: bool, temperature: float,
                timeout: float) -> CallResult:
     data = _post(spec, system, user, want_json, temperature, timeout, [])
-    if not _truncated(data):
-        return _result(spec, data, want_json)
-    partial = _content(data)
-    more = [{"role": "assistant", "content": partial}, {"role": "user", "content": CONTINUE_PROMPT}]
-    data2 = _post(spec, system, user, False, temperature, timeout, more)
-    if _truncated(data2):
-        raise RefusalError(f"reply truncated twice by the length limit on {spec.model}")
-    t1, c1 = _usage(spec, data)
-    t2, c2 = _usage(spec, data2)
+    _estimate_usage(data, system, user, [])
+    tokens, cost = _usage(spec, data)
     try:
-        return _build(spec, partial + _content(data2), want_json, t1 + t2, c1 + c2)
-    except BadJSONError as e:
-        # a continued reply that still does not parse goes to the next provider, not another retry here
-        raise RefusalError(f"continued reply still not JSON on {spec.model}: {e}") from e
+        if not _truncated(data):
+            return _build(spec, _content(data), want_json, tokens, cost, _finish(data))
+        partial = _content(data)
+        more = [{"role": "assistant", "content": partial}, {"role": "user", "content": CONTINUE_PROMPT}]
+        data2 = _post(spec, system, user, False, temperature, timeout, more)
+        _estimate_usage(data2, system, user, more)
+        t2, c2 = _usage(spec, data2)
+        tokens, cost = tokens + t2, cost + c2
+        if _truncated(data2):
+            raise RefusalError(f"reply truncated twice by the length limit on {spec.model}")
+        try:
+            return _build(spec, partial + _content(data2), want_json, tokens, cost)
+        except BadJSONError as e:
+            # a continued reply that still does not parse goes to the next provider, not another retry here
+            raise RefusalError(f"continued reply still not JSON on {spec.model}: {e}") from e
+    except ProviderError as e:
+        e.cost_usd = cost  # the replies received are billed although none is kept
+        raise
+
+
+def _estimate_usage(data: dict[str, Any], system: str, user: Any, extra: list[dict[str, Any]]) -> None:
+    """Fill in a missing usage of a text reply (4 characters a token), else the call is booked as free. A vision
+    request is left alone: Seats prices it per image, which a token estimate would replace."""
+    if data.get("usage") or not isinstance(user, str) or not data.get("choices"):
+        return
+    prompt = (len(system) + len(user) + sum(len(m["content"]) for m in extra)) / 4
+    reply = len(_content(data)) / 4
+    data["usage"] = {"prompt_tokens": prompt, "completion_tokens": reply, "total_tokens": prompt + reply}
 
 
 def _post(spec: ProviderSpec, system: str, user: Any, want_json: bool, temperature: float, timeout: float,
@@ -262,13 +283,11 @@ def _usage(spec: ProviderSpec, data: dict[str, Any]) -> tuple[float, float]:
     return float(usage.get("total_tokens") or 0), reported or price_usage(spec, usage)
 
 
-def _result(spec: ProviderSpec, data: dict[str, Any], want_json: bool) -> CallResult:
-    tokens, cost = _usage(spec, data)
+def _finish(data: dict[str, Any]) -> str:
     try:
-        finish = str((data.get("choices") or [{}])[0].get("finish_reason") or "")
+        return str((data.get("choices") or [{}])[0].get("finish_reason") or "")
     except (AttributeError, IndexError, TypeError):
-        finish = ""
-    return _build(spec, _content(data), want_json, tokens, cost, finish)
+        return ""
 
 
 def _build(spec: ProviderSpec, text: str, want_json: bool, tokens: float, cost: float,

@@ -127,6 +127,8 @@ def test_archive_licence_detection() -> None:
     assert detect_licence(meta["metadata"], "") == "Public domain"
     assert detect_licence({"collection": ["prelinger"]}, "") == "Public domain"
     assert detect_licence({}, "") == "unknown (Internet Archive)"
+    assert detect_licence({"rights": "This film is not in the public domain", "collection": ["prelinger"]},
+                          "") == "unknown (Internet Archive)"
     assert detect_licence({}, "https://creativecommons.org/licenses/by/4.0/").endswith("/by/4.0/")
     assert pick_file(meta["files"], "image")["name"] == "gatun_locks_photo.jpg"
 
@@ -273,3 +275,17 @@ def test_ffmpeg_section_reads_a_local_file(tiny_mp4, tmp_path) -> None:
     src.write_bytes(tiny_mp4)
     out = base.ffmpeg_section(str(src), 0.0, 1.0, tmp_path / "cut.mp4")
     assert out.stat().st_size > 0
+
+
+def test_scene_and_clip_length_stop_at_the_last_picture_not_the_longer_sound(tmp_path) -> None:
+    from vidbush.models import Candidate
+    from vidbush.util import media_duration, video_duration
+    from vidbush.visuals.derive import _clip_length
+    clip = tmp_path / "long_sound.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=gray:s=320x180:r=30:d=2",
+                    "-f", "lavfi", "-i", "sine=d=6", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
+                    str(clip)], check=True)
+    assert media_duration(clip) > 5.5 and video_duration(clip) == pytest.approx(2.0, abs=0.1)
+    assert base.detect_scenes(clip) == [(0.0, pytest.approx(2.0, abs=0.1))]
+    cand = Candidate(id="c", source="local", local_path=str(clip), media="video")
+    assert _clip_length(cand, {}) == pytest.approx(2.0, abs=0.1)

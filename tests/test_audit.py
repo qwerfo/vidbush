@@ -103,6 +103,7 @@ def test_run_audit_with_fake_seat(tmp_path: Path) -> None:
     assert len(calls) == 2
     summary = auditor.write_reports(rows, tmp_path, Path("v.mp4"), "fake/model", 0.01)
     assert set(core.SUMMARY_KEYS) <= set(summary) and summary["tiles"] == 2 and summary["ai_share"] == 100.0
+    assert summary["failed_tiles"] == 1
     assert "Ten worst stretches" in (tmp_path / "audit.md").read_text(encoding="utf-8")
 
 

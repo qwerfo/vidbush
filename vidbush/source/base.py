@@ -49,6 +49,10 @@ MAX_DOWNLOAD_BYTES = 400_000_000  # hard cap for any streamed download
 # averaged 42 MB and NASA 57 MB of the 20 GB a film fetched, while a shot plays a few seconds of one
 SECTION_OVER_BYTES = 40_000_000
 MAX_IMAGE_BYTES = 60_000_000
+# whole transfer limit, scaled by the size cap up to MAX_TRANSFER_S at MAX_DOWNLOAD_BYTES: the request timeout
+# covers one read, so a host trickling bytes would hold its slot for hours
+MIN_TRANSFER_S = 600.0
+MAX_TRANSFER_S = 1800.0
 RATE_LIMIT_RETRIES = 2
 RATE_LIMIT_MAX_WAIT_S = 60.0
 SOURCE_LABELS: dict[str, str] = {
@@ -348,12 +352,13 @@ def configure(settings: Settings) -> None:
     throttle.configure(settings.sources)
 
 
-def _rate_limited(call: Any, url: str) -> Any:
-    """Run call() in a throttle slot for url's host; 429 waits Retry-After, retries, then cools the host."""
+def _rate_limited(call: Any, url: str, max_wait: float = throttle.MAX_WAIT_S) -> Any:
+    """Run call() in a throttle slot for url's host (waited for at most max_wait); 429 waits Retry-After,
+    retries, then cools the host."""
     host = throttle.host_of(url)
     for n in range(RATE_LIMIT_RETRIES + 1):
         try:
-            with throttle.slot(host):
+            with throttle.slot(host, max_wait=max_wait):
                 return call()
         except throttle.Throttled as e:
             e.sent = n  # the n attempts before this one reached the host (each answered 429)
@@ -434,11 +439,14 @@ def http_download(url: str, dest: Path, headers: Optional[dict[str, str]] = None
                   max_bytes: int = MAX_DOWNLOAD_BYTES) -> Path:
     """Stream url into dest. Raises DownloadTooLarge (dest removed) when over max_bytes."""
     hdrs = {"User-Agent": user_agent_to(url), **(headers or {})}
-    return _rate_limited(lambda: _stream(url, dest, hdrs, max(timeout, 60.0), max_bytes), url)
+    return _rate_limited(lambda: _stream(url, dest, hdrs, max(timeout, 60.0), max_bytes), url,
+                         max_wait=RATE_LIMIT_MAX_WAIT_S)
 
 
 def _stream(url: str, dest: Path, headers: dict[str, str], timeout: float, max_bytes: int) -> Path:
     import requests
+    limit = max(MIN_TRANSFER_S, MAX_TRANSFER_S * max_bytes / MAX_DOWNLOAD_BYTES)
+    deadline = time.monotonic() + limit
     try:
         with requests.get(url, headers=headers, timeout=timeout, stream=True) as r:
             if r.status_code >= 400:
@@ -449,8 +457,10 @@ def _stream(url: str, dest: Path, headers: dict[str, str], timeout: float, max_b
             got = 0
             try:
                 with open(dest, "wb") as fh:
-                    for chunk in r.iter_content(1 << 16):
+                    for chunk in r.iter_content(1 << 13):  # small: a chunk arrives only when full, and so does the check
                         got += len(chunk)
+                        if time.monotonic() > deadline:
+                            raise TransportError(f"download not finished after {limit:.0f} s ({got} bytes)")
                         if got > max_bytes:
                             raise DownloadTooLarge(got)
                         fh.write(chunk)
@@ -693,8 +703,8 @@ def make_candidates(raw: RawResult, path: Path, shot: Shot, settings: Settings,
 
 def detect_scenes(path: Path) -> list[tuple[float, float]]:
     """Scene spans in seconds via PySceneDetect ContentDetector; whole file on failure."""
-    from ..util import media_duration
-    total = media_duration(path)
+    from ..util import video_duration
+    total = video_duration(path)
     try:
         from scenedetect import ContentDetector, detect
         scenes = detect(str(path), ContentDetector(threshold=27.0))

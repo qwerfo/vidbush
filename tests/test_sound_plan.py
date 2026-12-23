@@ -273,3 +273,35 @@ def test_planned_mix_end_to_end_with_crossfade_bed_effect_and_quiet(tmp_path: Pa
     assert [e["kind"] for e in plan["effects"]] == ["card_settle"]
     assert plan["qa"]["faults"] == [], plan["qa"]["faults"]
     assert abs(plan["qa"]["music_under_speech_rel_db"] - (-18.0)) < 2.0
+
+
+def test_window_levels_in_blocks_match_the_whole_array() -> None:
+    x = np.random.default_rng(1).standard_normal((3_000_000, 2)).astype(np.float32)
+    for y, win in ((x, 2400), (x[:, 0], 2400), (x, 2_500_000)):
+        p = y.astype(np.float64) ** 2
+        p = np.mean(p, axis=1) if y.ndim == 2 else p
+        k = len(p) // win
+        whole = 10 * np.log10(np.mean(p[: k * win].reshape(k, win), axis=1) + 1e-12)
+        assert np.array_equal(sound_qa.window_db(y, win), whole)
+
+
+def test_measuring_holds_two_stems_at_most(tmp_path: Path, monkeypatch) -> None:
+    import weakref
+    x = (np.random.default_rng(1).standard_normal((3 * SR, 2)) * 0.05).astype(np.float32)
+    for k in ("narration", "music", "ambience", "effects"):
+        write_audio(tmp_path / "stems" / f"{k}.wav", x)
+    write_audio(tmp_path / "mix.wav", x)
+    held, most = [], []
+
+    def reading(*a: Any) -> np.ndarray:
+        got = read_audio(*a)
+        held.append(weakref.ref(got))
+        most.append(sum(r() is not None for r in held))
+        return got
+    monkeypatch.setattr(sound_qa, "read_audio", reading)
+    plan = {"loudness": {"lufs": -14.0, "target_lufs": -14.0, "true_peak": -2.0, "target_tp": -1.0},
+            "levels_db_rel_narration": {"music_under_speech_db": -18.0}, "ambience": [], "changes": [],
+            "effects": [{"t": 1.0, "kind": "card_settle"}], "music_level_points": [], "music_quiet_points": []}
+    qa = sound_qa.measure_mix(tmp_path, plan, [(0.0, 2.0)], [], [(0.5, 1.5)])
+    assert qa["effects"][0]["margin_db"] is not None and qa["music_under_speech_rel_db"] == 0.0
+    assert len(held) == 5 and max(most) <= 2

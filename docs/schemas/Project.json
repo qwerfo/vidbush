@@ -74,6 +74,148 @@
       "title": "ProjectPaths",
       "type": "object"
     },
+    "RunRecord": {
+      "description": "One run_project call: the code and settings it ran with (jobs/provenance.py).",
+      "properties": {
+        "started_at": {
+          "title": "Started At",
+          "type": "number"
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Finished At"
+        },
+        "commit": {
+          "default": "",
+          "title": "Commit",
+          "type": "string"
+        },
+        "branch": {
+          "default": "",
+          "title": "Branch",
+          "type": "string"
+        },
+        "dirty": {
+          "default": false,
+          "title": "Dirty",
+          "type": "boolean"
+        },
+        "argv": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Argv",
+          "type": "array"
+        },
+        "force": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Force",
+          "type": "array"
+        },
+        "cost_cap": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cost Cap"
+        },
+        "settings": {
+          "additionalProperties": true,
+          "title": "Settings",
+          "type": "object"
+        },
+        "status": {
+          "default": "",
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "started_at"
+      ],
+      "title": "RunRecord",
+      "type": "object"
+    },
+    "StageAttempt": {
+      "description": "One attempt of one stage: kept for every attempt, so a resumed run still shows the first one.",
+      "properties": {
+        "attempt": {
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "started_at": {
+          "title": "Started At",
+          "type": "number"
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Finished At"
+        },
+        "seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seconds"
+        },
+        "status": {
+          "default": "running",
+          "title": "Status",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "commit": {
+          "default": "",
+          "title": "Commit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "attempt",
+        "started_at"
+      ],
+      "title": "StageAttempt",
+      "type": "object"
+    },
     "StageRecord": {
       "properties": {
         "name": {
@@ -130,6 +272,13 @@
             "type": "string"
           },
           "title": "Outputs",
+          "type": "array"
+        },
+        "history": {
+          "items": {
+            "$ref": "#/$defs/StageAttempt"
+          },
+          "title": "History",
           "type": "array"
         }
       },
@@ -285,6 +434,13 @@
       "default": "",
       "title": "Status Note",
       "type": "string"
+    },
+    "runs": {
+      "items": {
+        "$ref": "#/$defs/RunRecord"
+      },
+      "title": "Runs",
+      "type": "array"
     }
   },
   "required": [

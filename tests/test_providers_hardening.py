@@ -61,6 +61,7 @@ def _install(monkeypatch, replies: list[Any]) -> _Fake:
     fake = _Fake(replies)
     monkeypatch.setattr(llm, "post_json", fake)
     monkeypatch.setattr(llm, "post_stream", fake)  # providers with options.stream (the fallback) post here
+    monkeypatch.setattr(llm, "get_json", _Fake([]))  # an unpriced reply finds no price list, without the network
     return fake
 
 
@@ -233,3 +234,32 @@ def test_finished_reply_is_not_continued(monkeypatch):
     fake = _install(monkeypatch, [_reply("done", "stop")])
     assert llm.chat(_spec(), "s", "u", want_json=False).value == "done"
     assert len(fake.calls) == 1
+
+
+PRICE = {"price_per_mtok": {"prompt": 4.0, "completion": 20.0}}
+
+
+@pytest.mark.parametrize("replies,cost", [
+    ([_reply("{", "length", cost=1.0), _reply("1", "length", cost=2.0)], 3.0),
+    ([_reply("{", "length", cost=1.0), _reply("oops", cost=2.0)], 3.0),
+    ([_reply("{", "length", cost=1.0), base.TransportError("dropped")], 1.0),
+    ([_reply("I'm sorry, no.", cost=1.0)], 1.0),
+    ([_reply("{bad", cost=1.0), _reply("I'm sorry, no.", cost=2.0)], 3.0),
+    ([_reply("{bad", cost=1.0), base.TransportError("dropped")], 1.0),
+    ([_reply("{bad", cost=1.0), base.SeatUnavailable("http 402")], 1.0)])
+def test_billed_replies_of_a_failed_request_are_booked(monkeypatch, replies, cost):
+    _install(monkeypatch, replies)
+    tracker = CostTracker("p")
+    with pytest.raises(ProviderError):
+        base.ProviderClient(tracker, retries=1).call(
+            "writer", "script", [_spec()], lambda spec: llm.chat(spec, "s", "u", want_json=True))
+    assert tracker.total_usd == pytest.approx(cost)
+
+
+def test_text_reply_without_usage_is_priced_from_its_characters(monkeypatch):
+    bare = {"choices": [{"message": {"content": "x" * 400}, "finish_reason": "stop"}], "usage": {}}
+    _install(monkeypatch, [copy.deepcopy(bare), copy.deepcopy(bare)])
+    r = llm.chat(_spec(**PRICE), "s" * 100, "u" * 300, want_json=False)
+    assert r.units == 200 and r.cost_usd == pytest.approx((100 * 4 + 100 * 20) / 1e6)
+    r = llm.chat(_spec(**PRICE), "s", [{"type": "text", "text": "u"}], want_json=False)
+    assert r.units == 0 and r.cost_usd == 0  # a vision request keeps its per image estimate

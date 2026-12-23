@@ -7,6 +7,8 @@ wording can be compared with the old one on the same inputs and switched back wi
 - load_settings() calls use(); prompt builders call choose(OLD, fable1=NEW) when they build the text,
   never at import time, so the setting is read on every call.
 - A set that has no version of a prompt gets the original, so a set can cover some prompts only.
+- "fit" covers the picture judge only (judge/judge.py): the fable1 judge text with the source record of a real
+  picture, and code holds the score of a real picture inside the band of the fit the judge named.
 - The reply cache key holds the prompt text, so the two sets never share stored replies.
 - shortcut: one active set per process, pass the name through ctx if two sets must run in one process.
 """
@@ -16,7 +18,7 @@ from typing import TypeVar
 
 T = TypeVar("T")
 
-KNOWN = ("", "fable1")
+KNOWN = ("", "fable1", "fit")
 
 _active = ""
 

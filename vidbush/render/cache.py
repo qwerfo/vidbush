@@ -22,7 +22,7 @@ from ..config import Settings
 from ..models import Shot, SourceKind, StyleProfile
 from ..util import stable_hash
 
-RENDER_VERSION = "seg-14"  # seg-14: false faces no longer narrow stills and clips; seg-13: clip faces searched on the gate's five frames; seg-12: render/fix crops (faces whole between the bars, video too) and framed small stills, merged with prod seg-10
+RENDER_VERSION = "seg-15"  # seg-15: frame count checked, clip length from the video stream, key free of film position; seg-14: false faces no longer narrow stills and clips; seg-13: clip faces searched on the gate's five frames; seg-12: render/fix crops (faces whole between the bars, video too) and framed small stills, merged with prod seg-10
 KB_KEYS = ("zoom0", "zoom1", "x0", "y0", "x1", "y1")
 FP_BLOCK = 1 << 20  # bytes hashed at each end of a file
 _FP_MEMO: dict[tuple[str, int, int], str] = {}
@@ -173,6 +173,7 @@ def segment_hash(shot: Shot, profile: StyleProfile, caption_lines_in_window: lis
     """Stable render hash of everything that affects this shot's segment pixels."""
     r = settings.render
     frames = frames or frame_range(shot, r.fps)
+    t0 = frames[0] / r.fps
     overlay = None
     if shot.overlay_path:
         overlay = {"spec": shot.overlay.model_dump(mode="json") if shot.overlay else None,
@@ -184,10 +185,11 @@ def segment_hash(shot: Shot, profile: StyleProfile, caption_lines_in_window: lis
         "candidate": _candidate_part(shot, settings),
         "type": shot.type.value,
         "duration": round(shot.duration, 3),
-        "frames": list(frames),
+        "frames": frames[1] - frames[0],  # not the range: a segment moved along the film keeps its pixels
         "overlay": overlay,
         "kenburns": kenburns_for(shot, profile) if is_still(shot) else None,
-        "captions": [caption_dict(ln) for ln in caption_lines_in_window] if profile.captions.enabled else [],
+        "captions": [{"text": d["text"], "start": round(d["start"] - t0, 3), "end": round(d["end"] - t0, 3)}
+                     for d in map(caption_dict, caption_lines_in_window)] if profile.captions.enabled else [],
         "caption_style": profile.captions.model_dump(mode="json"),
         "letterbox": profile.letterbox.model_dump(mode="json"),
         "colour": {"lut": lut, "fp": content_fingerprint(resolve_media(lut, settings)) if lut else None,

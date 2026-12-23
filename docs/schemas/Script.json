@@ -119,6 +119,13 @@
       },
       "title": "Scenes",
       "type": "array"
+    },
+    "shown": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Shown",
+      "type": "object"
     }
   },
   "required": [

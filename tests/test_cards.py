@@ -76,6 +76,16 @@ def test_full_screen_map_holds_at_most_seven_seconds() -> None:
     assert shots[1].type == ShotType.footage
 
 
+def test_a_card_is_never_cut_under_the_time_it_must_be_shown() -> None:
+    """4.2 s is a little over the cap; cutting MIN_SHOT off leaves 2.7 s, which the picture gate refuses."""
+    prof = profile()
+    prof.pacing.card_hold_max = 4.0
+    shots = _shots([(ShotType.motion_graphic, 4.2, b.number_card_spec("87", "years")),
+                    (ShotType.motion_graphic, 3.5, b.number_card_spec("12", "ships"))])
+    rules.cap_card_holds(shots, prof, IDEAS, _rebind, lambda s: 0, lambda s: None)
+    assert [s.duration for s in shots] == [4.2, 3.5]
+
+
 def test_locked_cards_keep_their_length() -> None:
     shots = _shots([(ShotType.motion_graphic, 9.0, b.number_card_spec("#3")), (ShotType.footage, 4.0, None)])
     rules.cap_card_holds(shots, profile(), IDEAS, _rebind, lambda s: 0, lambda s: None, frozenset({"s0"}))
