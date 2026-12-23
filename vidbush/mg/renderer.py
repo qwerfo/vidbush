@@ -30,7 +30,7 @@ from ..util import ToolError, run, stable_hash, write_json
 
 OVERLAY_SHOT_TYPES = {ShotType.footage_overlay, ShotType.image_overlay, ShotType.ai_image, ShotType.ai_video}
 REMOTION_DIR = "renderer"
-MG_RENDER_VERSION = "mg-9"  # mg-9: a strap or callout box opens and closes with its text (never empty)
+MG_RENDER_VERSION = "mg-10"  # mg-10: no text under the phone floor, source note on its own line; mg-9: a strap or callout box opens and closes with its text (never empty)
 # Bare full-frame text cards (title card, text card, callout) are not rendered (V2 layouts): run 1's beige text
 # cards restating the caption were the most noticed fault. A shot planned as one shows its best real picture.
 BARE_TEXT_KINDS = {MotionKind.title_card, MotionKind.text_overlay, MotionKind.callout}
