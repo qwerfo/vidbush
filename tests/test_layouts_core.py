@@ -188,3 +188,17 @@ def test_a_plain_panel_shows_every_element_in_a_whole_frame():
     assert min(int(m.min()) for m in mid) > 150
     # expanding fills the whole frame when there are no bars: no strip of picture under the captions
     assert large_rect(job, True) == (0, 0, 960, 540)
+
+
+def test_a_panel_never_touches_burned_in_text_and_prefers_the_place_beside_the_subject():
+    flat = np.zeros((270, 480), np.float32)
+    text = P.Analysis([], [(0.05, 0.08, 0.45, 0.16)], flat, None)
+    vis = (0.0, 0.0, 1920.0, 1080.0)
+    got = P.choose([text], (1100, 400), vis, 1920, 1080, allowed=("upper_right",))  # over its last letter only
+    assert got.position is None and "covers text" in got.reason
+    # a subject whose edge reaches into the left third: the calmer left side loses to the clear right side
+    sal, detail = flat.copy(), flat.copy()
+    sal[60:210, 120:290] = 1.0
+    detail[:, 300:] = 0.3
+    got = P.choose([P.Analysis([], [], detail, sal)], (620, 600), vis, 1920, 1080, allowed=("left_centre", "right_centre"))
+    assert got.position == "right_centre"

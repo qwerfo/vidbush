@@ -156,7 +156,7 @@ def _shift(job: LayoutJob, by: float) -> None:
 # ---------------------------------------------------------------- underlying picture
 
 def underlying_frames(shot: Shot, profile: StyleProfile, settings: Any, times: list[float],
-                      width: int = 480) -> list[np.ndarray]:
+                      width: int = 960) -> list[np.ndarray]:
     """RGB frames of the shot's own picture at times (seconds into the shot), as it moves on screen."""
     from ...render.cache import is_still, kenburns_for, resolve_media
     cand = shot.selected_candidate()

@@ -28,6 +28,8 @@ REPEAT_PENALTY = 0.12
 SUBJECT_CORE = 0.6  # saliency share of the peak that counts as the subject's core
 SUBJECT_MAX = 0.2  # a subject core wider than this share of the picture is not one subject
 SUBJECT_OVERLAP = 0.05  # share of the subject's heart a panel may cover
+TEXT_OVERLAP = 0.02  # share of a line of burned-in text a panel may touch: one covered letter already shows
+EDGE_COST = 1.5  # weight of the share of the subject a panel covers, so a place beside it wins over its edge
 HEART = 0.6  # a panel may cover at most this share of the subject core
 MARGIN = 0.035  # gap between the panel and the picture edge, share of frame width
 FACE_MIN = 0.02  # a face smaller than this share of the picture height is ignored by crops
@@ -260,12 +262,12 @@ def _saliency(img: np.ndarray) -> np.ndarray:
 
 def analyse(frame_rgb: np.ndarray, ocr: bool = True) -> Analysis:
     h, w = frame_rgb.shape[:2]
+    text = [(a / w, b / h, c / w, d / h) for a, b, c, d in (_text(frame_rgb) if ocr else [])]  # read before it is made small
     if w != WORK_W:
         frame_rgb = cv2.resize(frame_rgb, (WORK_W, max(1, round(h * WORK_W / w))), interpolation=cv2.INTER_AREA)
         h, w = frame_rgb.shape[:2]
     grey = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2GRAY)
     faces = [(x / w, y / h, (x + fw) / w, (y + fh) / h) for x, y, fw, fh in _faces(grey)]
-    text = [(a / w, b / h, c / w, d / h) for a, b, c, d in (_text(frame_rgb) if ocr else [])]
     gx, gy = cv2.Sobel(grey, cv2.CV_32F, 1, 0), cv2.Sobel(grey, cv2.CV_32F, 0, 1)
     mag = cv2.GaussianBlur(np.sqrt(gx * gx + gy * gy), (0, 0), 6)
     detail = np.clip(mag / (np.percentile(mag, 98) + 1e-6), 0, 1)
@@ -324,6 +326,7 @@ def subject_heart(sal: Optional[np.ndarray]) -> Optional[tuple[float, float, flo
 def choose(samples: Sequence[Analysis], size: tuple[float, float], visible: tuple[float, float, float, float],
            W: int, H: int, previous: str = "", allowed: Sequence[str] = POSITIONS) -> Placement:
     """The calmest clear position for a panel of size (w, h) px, or position None with the reason."""
+    seen = [(a, subject_core(a.saliency), subject_heart(a.saliency)) for a in samples]
     blocked: dict[str, str] = {}
     scores: dict[str, float] = {}
     for pos in allowed:
@@ -331,23 +334,24 @@ def choose(samples: Sequence[Analysis], size: tuple[float, float], visible: tupl
         box = (x / W, y / H, (x + w) / W, (y + h) / H)
         why = ""
         cost = 0.0
-        for a in samples:
+        for a, core, heart in seen:
             if any(_overlap(box, f, 0.02) > 0.0 for f in a.faces):
                 why = "covers a face"
                 break
-            if any(_overlap(box, tb, 0.01) > 0.15 for tb in a.text):
+            if any(_overlap(box, tb, 0.01) > TEXT_OVERLAP for tb in a.text):
                 why = "covers text"
                 break
             if any(_overlap(box, pb) > 0.0 for pb in a.protect):
                 why = "covers the framed picture"
                 break
             sal = a.saliency
-            heart = subject_heart(sal)
             sh, sw = a.detail.shape
             ys, xs = slice(int(box[1] * sh), int(box[3] * sh)), slice(int(box[0] * sw), int(box[2] * sw))
             if heart is not None and _overlap(box, heart) > SUBJECT_OVERLAP:
                 why = "covers the main subject"
                 break
+            if core is not None:
+                cost += EDGE_COST * float(core[ys, xs].sum()) / max(1, int(core.sum()))
             cost += float(a.detail[ys, xs].mean()) + 0.5 * float(sal[ys, xs].mean() if sal is not None else 0)
         if why:
             blocked[pos] = why

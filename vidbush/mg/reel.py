@@ -430,7 +430,7 @@ def run_case(case: str, pres: str, length: str, ground: str, pics: dict[str, str
         return sample(job, plan, clip, lambda: PanelComp(job, lambda j, w, h, p: cls(j, w, h, p), plan),
                       lambda c, i: c.render(i))
 
-    small = cv2.resize(under, (480, 270), interpolation=cv2.INTER_AREA)
+    small = cv2.resize(under, (960, 540), interpolation=cv2.INTER_AREA)
     real = placement.analyse
     read = _READ.setdefault(pics[ground], real(small))  # the picture does not move: read once, not per case
     work = out / "work" / name
