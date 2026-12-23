@@ -8,7 +8,9 @@ wording can be compared with the old one on the same inputs and switched back wi
   never at import time, so the setting is read on every call.
 - A set that has no version of a prompt gets the original, so a set can cover some prompts only.
 - "fit" covers the picture judge only (judge/judge.py): the fable1 judge text with the source record of a real
-  picture, and code holds the score of a real picture inside the band of the fit the judge named.
+  picture; the judge names the moment and answers four checks (subject, action, place, time), and code holds the
+  score of a real picture by those answers and the fit it named. Off by default: docs/DECISIONS.md, "Judge that
+  means it", has the test.
 - The reply cache key holds the prompt text, so the two sets never share stored replies.
 - shortcut: one active set per process, pass the name through ctx if two sets must run in one process.
 """

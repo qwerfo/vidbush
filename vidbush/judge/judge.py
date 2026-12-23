@@ -175,6 +175,10 @@ JUDGE_SYSTEM_FIT = JUDGE_SYSTEM_FABLE1.replace(_AVOID_ANY, _AVOID_AI).replace(
     '"place": "yes|no|none", "time": "yes|no|none"}, "fit": "exact')
 # the highest score a real picture keeps under the fit the judge named (the top of its band above)
 FIT_CAPS = {"loose": 54.0, "noun_only": 39.0, "none": 19.0}
+# a real picture that fits with no check failed but was marked down as a picture (55 to 69: soft, cluttered) passes,
+# last among those that pass: held under 70 it lost its place to an AI still
+WEAK_BUT_FITS = (55.0, 70.0)
+_FACE_CUT_RE = re.compile(r"\bface (?:is )?cut\b", re.I)
 _NONE_RE = re.compile(r"^\W*(none|n\s*/?\s*a|no|null|nil|nothing|-+|no hard rejects?|no rejects?)\W*$", re.I)
 _LABEL_RULES: tuple[tuple[str, str], ...] = (
     (r"caption|subtitle|burn", "burned_in_captions"), (r"watermark", "watermark"),
@@ -487,6 +491,8 @@ def score_candidate(shot: Shot, cand: Candidate, ctx: Any, narration: str = "", 
         if failed:  # the judge's own answers hold the score, whatever fit it then named
             score = min(score, FIT_CAPS["noun_only" if "subject" in failed else "loose"])
             reason = f"{reason} (no: {', '.join(failed)})"
+        elif fit in ("exact", "situation") and score >= WEAK_BUT_FITS[0] and not _FACE_CUT_RE.search(reason):
+            score = max(score, WEAK_BUT_FITS[1])
     _flag_from_rejects(cand, rejects)
     score, reason = _short_clip_penalty(shot, cand, score, reason)
     reject = "; ".join(rejects) if rejects else None

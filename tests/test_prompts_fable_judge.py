@@ -477,6 +477,18 @@ def test_a_failed_check_holds_the_score_whatever_fit_was_named(tmp_path, checks,
     assert judge.score_candidate(_shot(), _real(tmp_path), ctx) == (score, "exact: r" + note, None)
 
 
+@pytest.mark.parametrize("fit, score, reason, action, want", [
+    ("exact", 60, "soft frame", "yes", 70.0), ("situation", 55, "cluttered", "none", 70.0),
+    ("exact", 60, "face cut by the crop", "yes", 60.0), ("exact", 54, "weak", "yes", 54.0),
+    ("exact", 60, "soft frame", "no", 54.0), ("loose", 60, "soft frame", "yes", 54.0), ("exact", 88, "r", "yes", 88.0)])
+def test_a_fitting_picture_marked_down_as_a_picture_passes_last(tmp_path, fit, score, reason, action, want):
+    prompt_set.use("fit")
+    reply = {"checks": {"subject": "yes", "action": action}, "fit": fit, "score": score, "reason": reason, "rejects": []}
+    ctx = SimpleNamespace(seats=SimpleNamespace(vision_json=lambda *a, **k: reply), stage="judge", settings=None,
+                          log=NullLogger())
+    assert judge.score_candidate(_shot(), _real(tmp_path), ctx)[0] == want
+
+
 def test_the_fit_text_adds_the_moment_step_and_its_reply_fields_to_the_fable1_text():
     f = judge.JUDGE_SYSTEM_FIT
     assert f.index("name the moment") < f.index("2. Decide the fit.") and '"checks": {"subject"' in f
