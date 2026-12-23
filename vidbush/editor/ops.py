@@ -179,7 +179,7 @@ def select(shot: Shot, cand: Candidate, flag: str) -> None:
     if shot.type != ShotType.motion_graphic:
         shot.motion = None
     shot.selected, shot.judge_score = cand.id, cand.score
-    shot.flags = sorted((set(shot.flags) - {"no_match_accepted"}) | {flag})
+    shot.flags = sorted((set(shot.flags) - {"no_match_accepted", "no_picture"}) | {flag})
 
 
 def beat_text(sess: EditSession, beat_id: str) -> str:

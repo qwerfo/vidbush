@@ -115,10 +115,10 @@ class StageContext:
         if self.edited_outside_stages():
             if self.stage not in self.extra.get("forced", ()) or self.extra.get("edit_render"):
                 return work_copy  # an editor's render forces stages because of this very edit: it is the input
-            self._keep_edit(work_copy)
+            self._keep_edit(work_copy, snap)
         return snap
 
-    def _keep_edit(self, work_copy: Path) -> None:
+    def _keep_edit(self, work_copy: Path, snap: Path) -> None:
         """A forced stage starts from its input snapshot; keep the edited working copy beside it first."""
         import json
         import shutil
@@ -128,7 +128,11 @@ class StageContext:
         keep = self.work / f"operator_edit_{int(time.time())}.shotlist.json"
         shutil.copy2(work_copy, keep)
         self.extra["edit_kept"] = str(keep)
-        # the edit is set aside from now on: a resume after a stop inside this stage reads the snapshot too
+        # the edit is set aside from now on: a resume after a stop inside this stage reads the snapshot too, and an
+        # operator who puts the kept file back makes a new edit
+        tmp = work_copy.with_suffix(".json.tmp")
+        shutil.copy2(snap, tmp)
+        tmp.replace(work_copy)
         idx = self.work / SNAPSHOT_INDEX
         try:
             data = json.loads(idx.read_text(encoding="utf-8")) if idx.exists() else {}

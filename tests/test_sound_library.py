@@ -100,7 +100,7 @@ def test_a_bought_sound_that_cannot_be_saved_is_not_bought_again(settings, monke
         raise OSError("disk full")
     monkeypatch.setattr(library, "store", full)
     assert ensure(settings, "effect", "line_draw") is None
-    monkeypatch.setattr(library, "_PAID", [])
+    monkeypatch.setattr(library, "_PAID", {})
     assert ensure(settings, "bed", "coast") is None
     assert len(bought) == 1
 
@@ -109,10 +109,15 @@ def test_a_generated_sound_is_booked(settings, monkeypatch) -> None:
     from types import SimpleNamespace
     from vidbush.audio import library
     monkeypatch.setattr(library, "UNSAVED", set())
-    monkeypatch.setattr(library, "_PAID", [])
+    monkeypatch.setattr(library, "_PAID", {})
     monkeypatch.setattr(elevenlabs_sfx, "generate", lambda *a: (b"not audio", 300.0))  # paid, then unusable
     assert ensure(settings, "effect", "line_draw") is None
     booked = []
+    from threading import Thread
+    other = Thread(target=library.flush_costs, args=(SimpleNamespace(tracker=SimpleNamespace(add=booked.append)),))
+    other.start()
+    other.join()
+    assert booked == []  # another project's mix does not book it
     library.flush_costs(SimpleNamespace(tracker=SimpleNamespace(add=booked.append)))
     assert [round(e.cost_usd, 4) for e in booked] == [0.0546] and not library._PAID
 

@@ -3,6 +3,8 @@ from pathlib import Path
 
 from test_editor_helpers import PID, build_edit_project
 from test_v2_replay import _script_project, _shot_stages
+import pytest
+
 from vidbush.editor.ops import apply_and_render
 from vidbush.jobs.pipeline import load_project, mark_pending, run_project
 from vidbush.models import EditOp, EditOpName, ShotList
@@ -66,14 +68,17 @@ def test_force_after_a_rendered_edit_keeps_a_copy_of_it(settings, tmp_path):
     assert len(kept) == 1 and read_json(kept[0])["shots"][0]["judge_notes"] == "editor swap"
 
 
-def test_a_force_stopped_by_the_cap_still_starts_from_the_snapshot_on_resume(settings, tmp_path):
+@pytest.mark.parametrize("restored, want", [(False, "judged"), (True, "editor swap")])
+def test_a_force_stopped_by_the_cap_reads_the_snapshot_or_the_restored_edit(settings, tmp_path, restored, want):
     seen: dict = {}
-    _edited_and_rendered(settings, tmp_path, seen)
+    work = _edited_and_rendered(settings, tmp_path, seen)
     stages = _shot_stages(seen)
 
     def capped(ctx):
         ctx.load("shotlist", ShotList)
         raise CostCapReached(5.0, 5.0)
     run_project(settings, "p1", stages={**stages, "motion": capped}, force=["motion"], echo=False)
+    if restored:  # the operator puts the kept edit back
+        (work / "shotlist.json").write_bytes(next(work.glob("operator_edit_*.shotlist.json")).read_bytes())
     run_project(settings, "p1", stages=stages, echo=False)
-    assert seen["motion"][1] == "judged" and seen["assembly"][1] == "judged"
+    assert seen["motion"][1] == want and seen["assembly"][1] == want

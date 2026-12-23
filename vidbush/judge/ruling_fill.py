@@ -470,7 +470,7 @@ def fill_empty(shots: Sequence[Shot], words: Sequence[Any] = ()) -> list[str]:
         if all(c.id != found.id for c in s.candidates):
             s.candidates.append(found)
         s.selected = found.id
-        s.flags.append("ruling:no_picture:filled")
+        s.flags = [f for f in s.flags if f != "no_picture"] + ["ruling:no_picture:filled"]
         notes.append(f"{s.id}: {how} {found.id}")
     return notes
 

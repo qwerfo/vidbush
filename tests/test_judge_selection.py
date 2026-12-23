@@ -504,3 +504,9 @@ def test_a_seat_that_refuses_every_picture_stops_the_stage(tmp_path, monkeypatch
     s.candidates = [x for _, x in pairs]
     with pytest.raises(ProviderError, match="refused all 2"):
         DL.judge_and_select(SimpleNamespace(shots=[s]), c)
+    old = pairs[0][1].model_copy(update={"id": "old", "score": 80.0, "judge_reason": "ok", "keyframes": []})
+    s.candidates.append(old)  # the seat worked before: a re-sourced shot keeps its judged picture
+    monkeypatch.setattr(DL, "_select_all", lambda *a: None)
+    monkeypatch.setattr(DL, "_resolve", lambda *a: "")
+    DL.judge_and_select(SimpleNamespace(shots=[s]), c)
+    assert [x.score for x in s.candidates] == [None, None, 80.0]

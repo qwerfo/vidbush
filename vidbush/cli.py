@@ -101,7 +101,8 @@ def cmd_serve(settings: Settings, args: argparse.Namespace) -> int:
     from .jobs.lock import project_lock
     # a second server would requeue the jobs this one is running before it notices that the port is taken
     with project_lock(settings.path(settings.data_folder) / "serve", "serve", owner="vidbush serve"):
-        uvicorn.run(create_app(settings), host=args.host, port=args.port, log_level="info")
+        # an open video response must not hold the stop past Docker's 10 s kill, which would leave the lock behind
+        uvicorn.run(create_app(settings), host=args.host, port=args.port, log_level="info", timeout_graceful_shutdown=5)
     return 0
 
 

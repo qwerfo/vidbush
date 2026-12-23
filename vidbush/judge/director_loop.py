@@ -139,9 +139,10 @@ def judge_and_select(shotlist: ShotList, ctx: Any) -> ShotList:
     _seed_ai(active, ctx)
     todo = [(s, c) for s in active for c in s.candidates if c.score is None]
     refused = _prefilter_and_score(todo, ctx) or []
-    # a generic http 400 or 404 is a refusal too: when nothing in the main pass got a score, the seat is broken, not the
-    # pictures (a local reject, the same text as reason and reject, never reached the judge)
-    if len(refused) > 1 and not any(c.score is not None and c.judge_reason != c.reject_reason for _, c in todo):
+    # a generic http 400 or 404 is a refusal too: when no picture of these shots has a score, the seat is broken, not
+    # the pictures (a local reject, the same text as reason and reject, never reached the judge)
+    if len(refused) > 1 and not any(c.score is not None and c.judge_reason != c.reject_reason
+                                    for s in active for c in s.candidates):
         raise ProviderError(f"the judge refused all {len(refused)} candidates it was asked about: check the judge seat")
     for s in active:
         s.attempts = max(s.attempts, 1)

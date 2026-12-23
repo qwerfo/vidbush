@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import tempfile
+import threading
 from datetime import date
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -236,13 +238,13 @@ def trim_effect(x: np.ndarray, floor_db: float = -45.0) -> np.ndarray:
 
 # ---------------------------------------------------------------- ensure
 
-_PAID: list[CostEntry] = []  # generated sounds not in a cost report yet: ensure() has no tracker
+_PAID: dict[int, list[CostEntry]] = {}  # by thread (one mix each): generated sounds not in a cost report yet
 
 
 def flush_costs(ctx: Any) -> None:
-    """Write the sounds this process generated into the project's cost report."""
-    while _PAID:
-        ctx.tracker.add(_PAID.pop(0))
+    """Write the sounds this thread's mix generated into the project's cost report."""
+    for entry in _PAID.pop(threading.get_ident(), []):
+        ctx.tracker.add(entry)
 
 
 def ensure(settings: Any, category: str, key: str, log: Any = None, variant: int = 0) -> Optional[Sound]:
@@ -259,9 +261,8 @@ def ensure(settings: Any, category: str, key: str, log: Any = None, variant: int
         return None
     try:  # before paying: a library that cannot be written would lose the sound and buy it again on every retry
         root.mkdir(parents=True, exist_ok=True)
-        probe = root / ".write_test"
-        probe.write_bytes(b"x")
-        probe.unlink()
+        with tempfile.TemporaryFile(dir=root) as probe:
+            probe.write(b"x")
     except OSError as e:
         if log is not None:
             log.warn(f"sound library: cannot write to {root}, no {category} generated for {key}: {e}")
@@ -277,8 +278,9 @@ def ensure(settings: Any, category: str, key: str, log: Any = None, variant: int
         if log is not None:
             log.warn(f"sound library: no {category} for {key}: {e}")
         return None
-    _PAID.append(CostEntry(role="sound", provider="elevenlabs", stage="mix", units=1, unit_kind="sounds", credits=credits,
-                           cost_usd=credits * elevenlabs_sfx.USD_PER_CREDIT, note=f"{category} {key}"))
+    _PAID.setdefault(threading.get_ident(), []).append(CostEntry(
+        role="sound", provider="elevenlabs", stage="mix", units=1, unit_kind="sounds", credits=credits,
+        cost_usd=credits * elevenlabs_sfx.USD_PER_CREDIT, note=f"{category} {key}"))
     if category == "bed":
         p = PLACES[key]
         sound = Sound(id="", file="", category="bed", place=key, name=p["name"], depicts=p["depicts"],

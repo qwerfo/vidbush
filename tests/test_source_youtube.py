@@ -350,7 +350,8 @@ class Gauge:
                 self.active[k] -= 1
 
 
-def fake_ydl(gauge: Gauge, infos: dict[str, dict], tiny: bytes) -> type:
+def fake_ydl(gauge: Gauge, infos: dict[str, dict], tiny: bytes, overlap: int = 1) -> type:
+    """overlap: a download waits (10 s at most) until this many ran at once, so a busy computer cannot fail a test."""
     class FakeYDL:
         def __init__(self, params: dict) -> None:
             self.params = params
@@ -374,6 +375,9 @@ def fake_ydl(gauge: Gauge, infos: dict[str, dict], tiny: bytes) -> type:
 
         def download(self, urls: list[str]) -> None:
             gauge.enter("download", urls[0])
+            end = time.monotonic() + 10
+            while gauge.peak["download"] < overlap and time.monotonic() < end:
+                time.sleep(0.01)
             time.sleep(0.15)
             Path(self.params["outtmpl"].replace("%(ext)s", "mp4")).write_bytes(tiny)
             gauge.leave("download", urls[0])
@@ -384,7 +388,8 @@ def test_parallel_downloads_capped_while_extraction_stays_serial(monkeypatch, on
     import yt_dlp
     vids = [f"vid{i:08d}" for i in range(6)]
     gauge = Gauge()
-    monkeypatch.setattr(yt_dlp, "YoutubeDL", fake_ydl(gauge, {WATCH + v: info(v, 50.0) for v in vids}, tiny_mp4))
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", fake_ydl(gauge, {WATCH + v: info(v, 50.0) for v in vids}, tiny_mp4,
+                                                       overlap=3))
     monkeypatch.setattr(base, "detect_scenes", lambda p: [(0.0, 4.0)])
     online.sources.youtube_download_workers = 3
     adapter = youtube.YoutubeAdapter()

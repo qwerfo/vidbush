@@ -488,3 +488,11 @@ def test_missing_shotlist_is_a_clear_error(settings):
 
 def test_total_matches_narration_tail(settings, work):
     assert ops_mod.open_session(settings, PID).total == TOTAL
+
+
+def test_a_picked_picture_clears_the_no_picture_flag():
+    from vidbush.models import Candidate, Shot
+    s = Shot(id="s1", beat_id="b1", start=0.0, end=4.0,
+             duration=4.0, intent="x", type="image", flags=["no_picture"])
+    ops_mod.select(s, Candidate(id="c1", shot_id="s1", source="upload", kind="image"), "operator_pick")
+    assert s.flags == ["operator_pick"]
