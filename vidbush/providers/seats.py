@@ -204,6 +204,8 @@ class Seats:
             path = pair_probe.gate_path(self.settings)
             entry = pair_probe.probe_pair(spec, vision, path.parent / "red_circle.png", self._balance_reader(spec))
             pair_probe.save_entry(path, key, entry)
+            # two writes within one tick of the file clock leave the same mtime, so read again whatever it says
+            self._gate_cache = (-1.0, self._gate_cache[1])
             self.client._record("probe", "probe", spec, ok=bool(entry.get("passed")), latency=0.0,
                                 note="live probe of a pair", cost=float(entry.get("booked_usd") or 0))
             self.log.info("pair probed again", pair=key, passed=entry.get("passed"), error=entry.get("error", ""))
