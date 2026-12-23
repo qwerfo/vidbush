@@ -36,6 +36,7 @@ W_LENGTH = 1.1  # cost of a shot as far from its target length as the target its
 W_OUTSIDE = 2.5  # cost per second outside the pacing bounds
 W_AGAIN = 1.3  # the same idea in the next shot (a closer view of it)
 W_BACK = 2.0  # the same idea two shots later
+W_ORDER = 1.0  # a picture whose own words were spoken before those of the picture it follows
 W_MID_CLAUSE = 0.6  # a cut inside a clause (only offered in clauses too long for one shot)
 W_PRIORITY = 0.4
 W_HOOK = 3.5  # the opening keeps its own, faster length more strictly
@@ -90,6 +91,7 @@ class Claims:
         self.common = {w for w, n in spoken.items() if n > max(3, 0.05 * len(self.clauses))}
         self.fit: dict[int, dict[int, float]] = {}
         self.home: dict[int, int] = {}
+        self.when: dict[int, float] = {}  # seconds each placed idea's anchor words are spoken
         written = {i.beat_id for i in ideas[:seat] if i.family in PICTURE_FAMILIES}
         for i, idea in enumerate(ideas):
             if i < seat or (idea.beat_id not in written and not is_template(idea.intent)):
@@ -115,7 +117,7 @@ class Claims:
         k = next((k for k in self.by_beat[idea.beat_id] if t is not None
                   and self.clauses[k].start - EPS <= t < self.clauses[k].end), None)
         if k is not None:
-            self.home[i] = k
+            self.home[i], self.when[i] = k, t
 
     def best(self, k: int) -> float:
         """How well the best idea suits clause k."""
@@ -342,6 +344,8 @@ def place_pictures(claims: Claims, a: float, b: float, profile: StyleProfile, rn
                         i = key[-1]
                     c = cost0 + cost + size + points[t1]
                     c += W_AGAIN if key and key[-1] == i else W_BACK if len(key) > 1 and key[0] == i else 0.0
+                    if key and claims.when.get(i, t0) < claims.when.get(key[-1], 0.0) - EPS:
+                        c += W_ORDER
                     if len(key) > 1 and key[0] == key[1] == i:
                         c += 4 * W_AGAIN  # never a third view in a row
                     new = (*key, i)[-2:]

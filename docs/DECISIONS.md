@@ -1100,3 +1100,4 @@ One line each: the decision and why.
 - A name the voice script respells (Leel for Lille) is not shown, because the panel would show the respelling.
 - A distance goes on a map only when it fits the route drawn; otherwise the map stands without it.
 - Shots under a graphic run up to 10 s; the others are a little shorter so the film keeps its cuts per minute.
+- Two pictures follow each other in the order their words are spoken, also when both belong to one long clause.

@@ -108,3 +108,12 @@ def test_words_that_name_their_place_get_no_second_place() -> None:
     bc = I.beat_contexts(script.scenes, None, "Alaska")[0]
     idea, _fit = P.own_subject("But Nome's port was iced in until summer.", bc, set())
     assert "Nome" in idea.intent and "Anchorage" not in idea.intent
+
+
+def test_two_pictures_of_one_long_clause_keep_the_order_of_their_words() -> None:
+    long = ["The keeper reckoned the new lamp bought enough time to save at least a hundred more boats off the rocks."]
+    ideas = [VisualIdea(beat_id="b001", family="still", intent="Boats close to the rocks", anchor="off the rocks", priority=1.2),
+             VisualIdea(beat_id="b001", family="footage", intent="The lamp turning at night", anchor="the new lamp")]
+    c, nar = claims(ideas, long)
+    shown = [p.idea for p in P.place_pictures(c, 0.0, nar.duration + 1.0, profile(), random.Random(1))]
+    assert shown.index(1) < shown.index(0)
