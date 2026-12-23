@@ -5,7 +5,9 @@ classic path's final check, with the same constants (plan/vocab.py):
 - an AI still is never in the first AI_OPENING_S seconds, never about a named real person (its brief lists
   people), never a document or other readable text subject, never a third in a row, never over AI_HOLD_MAX_S;
 - one asset serves at most REPEAT_RUN_MAX consecutive shots and is never shown again within REPEAT_GAP_S.
-A shot that breaks one takes, in Adam's fill order (ruling_fill.py holds the new steps):
+The same order holds for a shot that breaks nothing but has no fitting real picture (fill_order, run first): its AI
+still or loosely related picture gives way to a layout or a hold, and stays only when neither serves.
+A shot that breaks a ruling takes, in Adam's fill order (ruling_fill.py holds the new steps):
 1. a fitting real picture: its own real candidate that meets the floor, else a real candidate of its beat;
 2. a layout, only when its words hold a counted number, a date or two places;
 3. a neighbour's real picture held over it, at most HOLD_FILL_MAX_S on screen: the previous one, the next one started
@@ -14,8 +16,9 @@ A shot that breaks one takes, in Adam's fill order (ruling_fill.py holds the new
    another real picture takes the rest;
 5. a loosely related real picture: its own whose only fault is wrong_subject, scored at least LOOSE_MIN (no captions,
    logo, low resolution or anachronism), else one of the film's own that shares its subject or its setting and period.
-A picture the judge scored as junk is never used. With none of these
-the pick is kept, flagged ruling_kept:<rule> and logged as a warning: a shot is never left blank. The repeat
+A picture the judge scored as junk is never used. When none of these serves, a still that is only too long shares its
+time with another AI take of the shot (_two_stills), and any other break takes a real picture that only shows the
+film's setting in the right period and season. With none of these the pick is kept, flagged ruling_kept:<rule> and logged as a warning: a shot is never left blank. The repeat
 ruling is hard (Adam, 2026-12-10): before a repeat is kept, another judged take of the shot that breaks no
 ruling serves, else a new AI still where an AI still is allowed.
 Ruling A on on-screen text (text_ruling) runs first, so a dropped overlay never blocks a picture repair, and again
@@ -28,7 +31,7 @@ from __future__ import annotations
 import re
 from typing import Any, Optional
 
-from ..models import Candidate, MotionKind, Shot, ShotList, ShotType
+from ..models import Candidate, MotionKind, Shot, ShotList, ShotType, SourceKind
 from ..shots import ideas as I
 from ..shots.rules import PLAIN
 from ..plan import vocab as V
@@ -111,12 +114,12 @@ def repeat_break(shots: list[Shot], i: int, key: Optional[str] = None) -> str:
     return ""
 
 
-def _holder(t: Optional[Shot], s: Shot) -> Optional[Candidate]:
-    """t's real picture when it may hold over s: same scene, a plain picture shot, a real file."""
+def _holder(t: Optional[Shot], s: Shot, least: float = 0.0) -> Optional[Candidate]:
+    """t's real picture when it may hold over s: same scene, a plain picture shot, a real file, scored least or more."""
     if t is None or t.scene_id != s.scene_id or t.type == ShotType.motion_graphic or t.layout is not None:
         return None
     c = t.selected_candidate()
-    return c if c is not None and is_real(c) and c.local_path and not c.reject_reason else None
+    return c if c is not None and is_real(c) and c.local_path and not c.reject_reason and (c.score or 0.0) >= least else None
 
 
 def _retime(*shots: Shot) -> None:
@@ -220,6 +223,41 @@ def _loose(shots: list[Shot], i: int) -> Optional[Candidate]:
     return max(pool, key=lambda c: c.score or 0.0, default=None)
 
 
+def _held(shots: list[Shot], i: int, tag: str, least: float = 0.0) -> str:
+    """A neighbour's real picture (scored least or more) covers shots[i], at most HOLD_FILL_MAX_S on screen: the
+    previous one, the next one started early, or both meeting inside it. shots[i] is then removed; "" when none can."""
+    s = shots[i]
+    if s.overlay is not None or s.layout is not None:
+        return ""
+    prev, nxt = shots[i - 1] if i > 0 else None, shots[i + 1] if i + 1 < len(shots) else None
+    pc, nc = _holder(prev, s, least), _holder(nxt, s, least)
+    if pc is not None and F.holds(pc, prev.start, s.end):
+        _merge(prev, s)
+        how = f"{prev.id} holds over it"
+    elif nc is not None and F.holds(nc, s.start, nxt.end, earlier=_earlier(nc, nxt.start - s.start)):
+        _start_at(nxt, nc, s.start)
+        nxt.flags.append(f"started_early_over:{s.id}")
+        how = f"{nxt.id} starts early over it"
+    elif _meet(prev, pc, s, nxt, nc):
+        how = f"{prev.id} and {nxt.id} meet inside it"
+    else:
+        return ""
+    del shots[i]
+    return f"{s.id}: {tag}; {how}"
+
+
+def fill_order(shots: list[Shot], i: int, film: F.Film) -> str:
+    """Adam's fill order for a shot with no fitting real picture (its pick is an AI still, or a real picture under
+    REAL_BAR): a complete layout, else a fitting neighbour held over it. "" keeps the pick."""
+    from .director_loop import REAL_BAR
+    c = _pick(shots[i])
+    if c is None or shots[i].layout is not None or not (is_ai(c) or (is_real(c) and (c.score or 0.0) < REAL_BAR)) \
+            or c.source == SourceKind.upload:
+        return ""
+    made = F.layout(film, shots, shots[i])
+    return _lay_out(shots[i], *made, "fill_order") if made is not None else _held(shots, i, "fill_order", REAL_BAR)
+
+
 def fix(shots: list[Shot], i: int, rules: list[str], ctx: Any, film: F.Film) -> str:
     """Repair shots[i] for rules by the fallbacks in the module docstring. Returns what was done; shots[i] is
     removed from the list when a neighbour now covers it, and split in two when a real picture takes part of it."""
@@ -236,19 +274,9 @@ def fix(shots: list[Shot], i: int, rules: list[str], ctx: Any, film: F.Film) -> 
     prev = shots[i - 1] if i > 0 else None
     nxt = shots[i + 1] if i + 1 < len(shots) else None
     pc, nc = _holder(prev, s), _holder(nxt, s)
-    plain = s.overlay is None and s.layout is None
-    if plain and pc is not None and F.holds(pc, prev.start, s.end):
-        _merge(prev, s)
-        del shots[i]
-        return f"{s.id}: {tag}; {prev.id} holds over it"
-    if plain and nc is not None and F.holds(nc, s.start, nxt.end, earlier=_earlier(nc, nxt.start - s.start)):
-        _start_at(nxt, nc, s.start)
-        nxt.flags.append(f"started_early_over:{s.id}")
-        del shots[i]
-        return f"{s.id}: {tag}; {nxt.id} starts early over it"
-    if plain and _meet(prev, pc, s, nxt, nc):
-        del shots[i]
-        return f"{s.id}: {tag}; {prev.id} and {nxt.id} meet inside it"
+    held = _held(shots, i, tag)
+    if held:
+        return held
     if rules == ["ai_over_4s"]:  # only too long: the still keeps AI_HOLD_MAX_S, its text overlay with it
         cut = round(s.end - V.AI_HOLD_MAX_S, 3)
         if pc is not None and _overlay_fits(s, cut, s.end) and F.holds(pc, prev.start, cut):
@@ -267,12 +295,10 @@ def fix(shots: list[Shot], i: int, rules: list[str], ctx: Any, film: F.Film) -> 
             _retime(s)
             s.flags.append("ruling:ai_over_4s:trimmed")
             return f"{s.id}: {tag}; {nxt.id} starts at {cut}"
-    if "ai_over_4s" in rules and set(rules) <= {"ai_over_4s", "ai_run_over_two"}:
-        got = F.split(film, shots, i, ahead="ai_run_over_two" in rules)
-        if got is not None:
-            real, first = got
-            _split_off(shots, i, real, first, tag)
-            return f"{s.id}: {tag}; {real.selected} takes {real.start} to {real.end}"
+    long = "ai_over_4s" in rules and set(rules) <= {"ai_over_4s", "ai_run_over_two"}
+    done = _split_real(shots, i, rules, film) if long else ""
+    if done:
+        return done
     c = _loose(shots, i)
     got = F.cover(film, shots, s) if c is not None and (c.score or 0.0) < F.FILM_MIN else []
     if c is not None and not got:  # its own weak picture gives way to a usable one of the film
@@ -283,6 +309,12 @@ def fix(shots: list[Shot], i: int, rules: list[str], ctx: Any, film: F.Film) -> 
         if done:
             return done
     got = got or F.cover(film, shots, s)
+    if not got:
+        done = _two_stills(shots, i, tag, film, ctx) if rules == ["ai_over_4s"] else ""
+        done = done or (_split_real(shots, i, rules, film, setting=True) if long else "")
+        if done:
+            return done
+        got = F.cover(film, shots, s, setting=True)
     if got:
         s.candidates.append(got[0].candidates[0])
         _select(s, got[0].candidates[0], f"ruling:{tag}:film_real")
@@ -294,6 +326,46 @@ def fix(shots: list[Shot], i: int, rules: list[str], ctx: Any, film: F.Film) -> 
     s.flags.append(f"{KEPT_FLAG}:{tag}")
     ctx.log.warn("ruling broken, no real picture or neighbour can cover the shot, pick kept", shot=s.id, rules=rules)
     return f"{s.id}: {tag}; nothing else can cover it, kept"
+
+
+def _split_real(shots: list[Shot], i: int, rules: list[str], film: F.Film, setting: bool = False) -> str:
+    """A too long still keeps AI_HOLD_MAX_S at most and a real picture takes the rest; "" when none serves."""
+    got = F.split(film, shots, i, ahead="ai_run_over_two" in rules, setting=setting)
+    if got is None:
+        return ""
+    s, (real, first) = shots[i], got
+    _split_off(shots, i, real, first, ",".join(rules))
+    return f"{s.id}: {','.join(rules)}; {real.selected} takes {real.start} to {real.end}"
+
+
+def _two_stills(shots: list[Shot], i: int, tag: str, film: F.Film, ctx: Any) -> str:
+    """A still over AI_HOLD_MAX_S shares its time with another take of the shot (judged earlier, else made now), each
+    inside the limit and no AI still beside them; "" when that cannot be."""
+    from .director_loop import _shippable, add_ai
+    s = shots[i]
+    if (s.overlay is not None or s.layout is not None or s.duration > 2 * V.AI_HOLD_MAX_S - 1e-6
+            or any(is_ai(_pick(t)) for t in shots[max(0, i - 1):i] + shots[i + 1:i + 2])):
+        return ""
+    takes = [c for c in s.candidates if is_ai(c) and c.id != s.selected and c.local_path and _shippable(c, s)]
+    try:
+        c = max(takes, key=lambda c: c.score or 0.0) if takes else add_ai(s, ctx)
+    except JudgeOutage:
+        raise
+    except Exception as e:  # noqa: BLE001  no second still: the next fill is tried
+        ctx.log.warn("second AI still for a long shot failed", shot=s.id, error=str(e)[:200])
+        return ""
+    if c is None or not _shippable(c, s):
+        return ""
+    cut = F.cut_near(film, s.end - V.AI_HOLD_MAX_S, s.start + V.AI_HOLD_MAX_S, (s.start + s.end) / 2)
+    second = F.part(s, cut, s.end, c)
+    second.flags.append(f"ruling:{tag}:second_still")
+    from .director_loop import sync_type
+    sync_type(second)
+    s.end = cut
+    _retime(s)
+    s.flags.append(f"ruling:{tag}:split")
+    shots.insert(i + 1, second)
+    return f"{s.id}: {tag}; {c.id} takes {cut} to {second.end}"
 
 
 def _lay_out(s: Shot, spec: Any, c: Optional[Candidate], tag: str) -> str:
@@ -469,6 +541,11 @@ def enforce_rulings(sl: ShotList, ctx: Any) -> list[str]:
     words = narration_words(ctx)
     notes: list[str] = text_ruling(sl, words) + whole_overlays(sl)
     film = F.film_of(sl.shots, words)
+    i = 0
+    while i < len(sl.shots):  # before the checks: a hold can bring two showings of one asset within a minute
+        n, note = len(sl.shots), fill_order(sl.shots, i, film)
+        notes += [note] if note else []
+        i += len(sl.shots) == n
     for check in (ai_breaks, lambda shots, i: [r] if (r := repeat_break(shots, i)) else []):
         i = 0
         while i < len(sl.shots):

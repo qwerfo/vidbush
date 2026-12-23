@@ -89,7 +89,26 @@ def test_an_ai_still_of_a_named_real_person_is_replaced_by_the_previous_picture_
     person = shot(1, 43.0, 3.0, [ai("shot_001", 1, 2, brief={"people": ["Leonhard Seppala"]})])
     out, _, notes = run([prev, person])
     assert len(out) == 1 and out[0].end == 46.0 and "held_over:shot_001" in out[0].flags
-    assert "ai_named_person" in notes[0]
+    assert "shot_001: fill_order; shot_000 holds over it" in notes
+
+
+def test_an_ai_still_or_a_weak_real_picture_gives_way_to_a_fitting_neighbour_inside_the_hold_limit():
+    def film(second: Candidate, dur: float = 3.0, first: float = 80.0) -> list[Shot]:
+        return run([shot(0, 40.0, 3.0, [real("shot_000", 1, 1, score=first)]), shot(1, 43.0, dur, [second])])[0]
+    assert [s.id for s in film(ai("shot_001", 1, 2))] == ["shot_000"]
+    assert [s.id for s in film(real("shot_001", 1, 2, score=54.0))] == ["shot_000"]
+    assert len(film(real("shot_001", 1, 2, score=70.0))) == 2, "a fitting picture stays"
+    assert len(film(ai("shot_001", 1, 2), dur=4.0, first=54.0)) == 2, "a loose neighbour is no better than the still"
+    assert len(film(real("shot_001", 1, 2, score=54.0), dur=4.5)) == 2, "over 7 s in all: the loose picture stays"
+
+
+def test_a_long_still_with_no_real_picture_shares_its_time_with_another_take():
+    takes = [ai("shot_000", 1, 1), ai("shot_000", 2, 2, score=75.0)]
+    out, _, notes = run([shot(0, 40.0, 6.0, takes)])
+    assert [(s.selected, s.duration) for s in out] == [("shot_000_ai_image_1", 3.0), ("shot_000_ai_image_2", 3.0)]
+    assert not any(R.ai_breaks(out, i) for i in range(2)) and "ruling:ai_over_4s:second_still" in out[1].flags
+    out, _, _ = run([shot(0, 30.0, 3.0, [ai("shot_000", 1, 3)]), shot(1, 33.0, 6.0, takes)])
+    assert len(out) == 2 and "ruling_kept:ai_over_4s" in out[1].flags, "never a third still in a row"
 
 
 def test_a_document_subject_never_keeps_an_ai_still():

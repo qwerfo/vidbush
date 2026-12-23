@@ -1093,3 +1093,37 @@ One line each: the decision and why.
 - Shot plan of alaska_prod4 done in 489 s: 136 shots, 0.76 USD spent so far. The film is parked at sourcing, and the guard starts it at 16 GB free.
 - C: fell to 111 MB at 03:48 while the planner lane rendered proof clips there (planner_scratch/reel, 2.4 GB). Its session was asked to pause and clean up; nothing of another session was deleted.
 - The copied sound library (221 MB, own copy, hashes kept in logs/sound_src.sha256) was removed from C: for the moment; it must be copied back from E: before the mix stage.
+- Branch judge/fit (READY parallel1) is merged for the film's judge stage: 293 judge tests pass. The original judge prompt stays, as the lane advises, because fit missed its bar; only the new fill order applies.
+- The planner lane removed 2.4 GB of its own output, so C: went back to 2.7 GB. Pytest folders of 23 December (about 1 GB) stay, because they are not from tonight.
+- The disk cleanup session may free about 10 GB on C: under Adam's own brief to it. Larger items (24 GB, 9.4 GB, 6.2 GB) need Adam's approval and are listed for the morning.
+
+## Judge that means it (parallel1, 2026-12-24, branch judge/fit)
+
+Result: the "fit" judge is better but did not reach the bar set for it, so the original judge stays the default. Opt in with
+`VIDBUSH_PROMPT_SET=fit`.
+
+| 259 marked rows (225 pictures), pass mark 70 | passed time that fits | passed time that is wrong | fitting time kept |
+|---|---|---|---|
+| original judge | 41% | 14% | 79% |
+| fit, final rules | 60% | 5% | 65% |
+| original judge, held-back rows (89) | 40% | 16% | 76% |
+| fit, final rules, held-back rows | 59% | 8% | 60% |
+
+Both judges refuse some fitting pictures for a real defect (logo, feature film, too small). Without those, fit keeps 77%
+of the fitting time and the original judge 93%.
+
+- The bar was twice the fitting share with three quarters of the fits kept. It is 1.5 times, so fit is not the default.
+- The first live run (40% against 37%) missed the bar by far, not narrowly. The one allowed change was made anyway, because without it the lane had nothing to give main.
+- That change: the judge writes the moment the words describe and answers four checks before it names a fit, and code caps the score by the answers. Before it, any picture of the film's topic was named "situation".
+- Two later changes came from reading the lost fits (Step 4) and were not run live again on the first 159 rows: the not to show list is a hint for a real picture, and a fitting picture marked down as a picture (55 to 69, no face cut) passes at 70. The second is code, replayed on the stored replies.
+- Raising the pass mark of the original judge was tried first on the same rows: 88 looked like a win on the hybrid rows (70% fit, 92% kept) and failed on the rows not used for it (36% fit, 54% kept). Not done.
+- A third of the pictures is held back by a hash of the picture, fixed before any reading. The held-back rows were read only after the last change, to group the misses.
+- The fits of the test set differ from the older marks: other markers, more generous (36 of 100 fit). Compare the judges inside one set, not across sets.
+- judge-5: under fit it is solved by the caps, as the review proposed: a loose picture scores at most 54, so it triggers the second search and no longer blocks an AI still. Under the original judge a loose picture at 75 still passes. The constants 70, 55 and 50 are unchanged, and director_loop.py is not touched.
+- Fill order (classic_rulings.fill_order, both judges): a shot whose pick is an AI still or a real picture under 55 first takes a layout, then a fitting neighbour's hold up to 7 s. It rarely applies, because most neighbours already fill the 7 s.
+- Zero counts: a still that is only too long shares its time with a second take of the shot, never beside another still. Any other break ends on a real picture of the film's setting in the right period and season. That step alone may use scores of 30 to 45: a picture of the setting is not a picture of the moment, so its score is low.
+- The selection replay is offline: stored scores, a second search that finds nothing, and for the strict judge the measured chance that fit passes a picture of that stored score (three draws). It is an estimate, not a run.
+- The remaining wrong passes of fit, 123 s: right people or place at another moment 49 s, scenery or a named place under a number or comparison 45 s, the neighbouring sentence 17 s, too blurred or small to read 13 s. Period and place are nearly gone. In the largest group the judge had the title, date and description and read them too kindly, so there is no missing field to send.
+- The hybrid comparison (Step 5) was not run: it needed a balance over 9 USD, and Wellflow held 7.54.
+- The test set: C:/projects/vidbush_worktrees/judge_marks (100 pairs, eight films, two blind markers and a third for the 15 rows they disagreed on; report with scripts/judge_blind_replay.py). Kept outside the repo because it holds third party frames.
+- The reply cache of this lane is on C: (VIDBUSH_REPLY_CACHE_FOLDER in its .env.local), because E: was read only for it.

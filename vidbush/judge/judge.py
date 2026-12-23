@@ -143,8 +143,42 @@ JUDGE_SYSTEM_FABLE1 = (
     'show and why that fit", "rejects": []}\n'
     "rejects is [] when no hard reject applies, otherwise only labels from the list above."
 )
-# prompt set fit: the highest score a real picture keeps under the fit the judge named (the top of its band above)
+# prompt set fit: the fable1 text, but the judge names the moment and answers four checks before it names a fit.
+# Without them it called any picture of the film's topic a situation (docs/DECISIONS.md, "Judge that means it").
+FIT_CHECKS = ("subject", "action", "place", "time")
+_MOMENT_STEP = (
+    "Then name the moment. In one short line, write what the words spoken over this shot describe: who or what, doing "
+    "what, where and when. When the words run over two sentences, take the one that fills most of the shot; a cut off "
+    "word or two at either end belongs to the neighbouring shot. Answer four checks about that moment, each yes, no "
+    "or none:\n"
+    "- subject: the frames show the thing this line is about. Another thing from the same film, or the thing a "
+    "neighbouring sentence is about, is no.\n"
+    "- action: the frames show what happens to it, or the state it is in. A posed portrait under words about what the "
+    "person did, or a machine at rest under words about it at work, is no.\n"
+    "- place: the frames show the kind of place the words mean, and neither they nor the record point to another "
+    "one.\n"
+    "- time: the period and the season agree with the words, and neither the frames nor the record point to "
+    "another.\n"
+    "none means that the words say nothing about that part. It never means that the picture leaves it open: that is "
+    "no. When the words state a fact with no moment to see (a number, a comparison, a name, a claim), subject is yes "
+    "only when the frames show that fact or the exact thing it is about; scenery of the region, a mood or a fitting "
+    "backdrop is no.\n"
+    "A picture is exact or situation only when no check is no. With one no it is loose at best, and with subject no "
+    "it is noun_only at best.\n")
+# the list is written for a picture made to order: on a real one, a stray letter on a right map scored it 35
+_AVOID_ANY = "A picture that shows something on the not to show list scores under 40."
+_AVOID_AI = ("An AI generated picture that shows something on the not to show list scores under 40. For a real picture the "
+             "list is a hint: an item on it counts only when it is against the words.")
+JUDGE_SYSTEM_FIT = JUDGE_SYSTEM_FABLE1.replace(_AVOID_ANY, _AVOID_AI).replace(
+    "2. Decide the fit. ", _MOMENT_STEP + "2. Decide the fit. ").replace(
+    '{"fit": "exact', '{"moment": "one short line", "checks": {"subject": "yes|no|none", "action": "yes|no|none", '
+    '"place": "yes|no|none", "time": "yes|no|none"}, "fit": "exact')
+# the highest score a real picture keeps under the fit the judge named (the top of its band above)
 FIT_CAPS = {"loose": 54.0, "noun_only": 39.0, "none": 19.0}
+# a real picture that fits with no check failed but was marked down as a picture (55 to 69: soft, cluttered) passes,
+# last among those that pass: held under 70 it lost its place to an AI still
+WEAK_BUT_FITS = (55.0, 70.0)
+_FACE_CUT_RE = re.compile(r"\bface (?:is )?cut\b", re.I)
 _NONE_RE = re.compile(r"^\W*(none|n\s*/?\s*a|no|null|nil|nothing|-+|no hard rejects?|no rejects?)\W*$", re.I)
 _LABEL_RULES: tuple[tuple[str, str], ...] = (
     (r"caption|subtitle|burn", "burned_in_captions"), (r"watermark", "watermark"),
@@ -246,6 +280,17 @@ _KIND_WORDS_FABLE1 = {REAL_FOOTAGE: "real footage", REAL_STILL: "real photograph
 def _fable1_judge() -> bool:
     """The active prompt set sends the fable1 judge text (fable1 itself, and fit)."""
     return prompt_set.active() in ("fable1", "fit")
+
+
+def judge_system() -> str:
+    """The system text of the active prompt set."""
+    return prompt_set.choose(JUDGE_SYSTEM, fable1=JUDGE_SYSTEM_FABLE1, fit=JUDGE_SYSTEM_FIT)
+
+
+def _failed_checks(raw: Any) -> list[str]:
+    """The fit checks the judge answered no, in FIT_CHECKS order; a reply without checks fails none."""
+    checks = raw.get("checks") if isinstance(raw, dict) else None
+    return [c for c in FIT_CHECKS if str(checks.get(c)).strip().lower() in ("no", "false")] if isinstance(checks, dict) else []
 
 
 def _judge_prompt_fable1(shot: Shot, cand: Candidate, narration: str, spoken: str, topic: str) -> str:
@@ -424,7 +469,7 @@ def score_candidate(shot: Shot, cand: Candidate, ctx: Any, narration: str = "", 
     verdict = None
     for attempt in range(1 + UNUSABLE_RETRIES):
         extra = {"fresh": True} if attempt and fresh_ok else {}  # a retry must not read the cached bad reply
-        raw = vision("judge", "judge", JUDGE_SYSTEM_FABLE1 if _fable1_judge() else JUDGE_SYSTEM,
+        raw = vision("judge", "judge", judge_system(),
                      judge_prompt(shot, cand, narration, spoken, topic), frames,
                      ctx.stage or "judge", intent=shot.intent,
                      details=keyframe_details(len(frames), getattr(ctx, "settings", None)), **extra)
@@ -442,6 +487,12 @@ def score_candidate(shot: Shot, cand: Candidate, ctx: Any, narration: str = "", 
         reason = f"{fit}: {reason}"
     if prompt_set.active() == "fit" and is_real(cand):
         score = min(score, FIT_CAPS.get(fit, score))
+        failed = _failed_checks(raw)
+        if failed:  # the judge's own answers hold the score, whatever fit it then named
+            score = min(score, FIT_CAPS["noun_only" if "subject" in failed else "loose"])
+            reason = f"{reason} (no: {', '.join(failed)})"
+        elif fit in ("exact", "situation") and score >= WEAK_BUT_FITS[0] and not _FACE_CUT_RE.search(reason):
+            score = max(score, WEAK_BUT_FITS[1])
     _flag_from_rejects(cand, rejects)
     score, reason = _short_clip_penalty(shot, cand, score, reason)
     reject = "; ".join(rejects) if rejects else None

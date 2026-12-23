@@ -429,7 +429,7 @@ def test_fit_sends_the_fable1_judge_text_with_the_source_record_of_a_real_pictur
     assert "Source record" not in plain
     prompt_set.use("fit")
     system, user, cand = _judged(tmp_path, reply, **record)
-    assert system == judge.JUDGE_SYSTEM_FABLE1 and cand.reject_reason == "dramatisation"
+    assert system == judge.JUDGE_SYSTEM_FIT and cand.reject_reason == "dramatisation"
     line = user[len(plain):]
     assert user.startswith(plain) and line == (
         "\nSource record (a clue, the date may be an upload date): 2019-05-01, "
@@ -463,3 +463,34 @@ def test_the_other_sets_neither_clamp_nor_send_the_source_record(tmp_path):
     system, user, cand = _judged(tmp_path, reply, **record)
     assert user.endswith("Keyframes attached: 1") and (cand.score, cand.judge_reason) == (90.0, "loose: r")
     assert hashlib.sha256(system.encode("utf-8")).hexdigest()[:16] == "431648c257518c67"
+
+
+@pytest.mark.parametrize("checks, score, note", [
+    ({"subject": "yes", "action": "no", "place": "yes", "time": "none"}, 54.0, " (no: action)"),
+    ({"subject": "no", "action": "none", "place": "No", "time": "yes"}, 39.0, " (no: subject, place)"),
+    ({"subject": "yes", "action": "none", "place": "yes", "time": "yes"}, 90.0, ""), (None, 90.0, "")])
+def test_a_failed_check_holds_the_score_whatever_fit_was_named(tmp_path, checks, score, note):
+    prompt_set.use("fit")
+    reply = {"checks": checks, "fit": "exact", "score": 90, "reason": "r", "rejects": []}
+    ctx = SimpleNamespace(seats=SimpleNamespace(vision_json=lambda *a, **k: reply), stage="judge", settings=None,
+                          log=NullLogger())
+    assert judge.score_candidate(_shot(), _real(tmp_path), ctx) == (score, "exact: r" + note, None)
+
+
+@pytest.mark.parametrize("fit, score, reason, action, want", [
+    ("exact", 60, "soft frame", "yes", 70.0), ("situation", 55, "cluttered", "none", 70.0),
+    ("exact", 60, "face cut by the crop", "yes", 60.0), ("exact", 54, "weak", "yes", 54.0),
+    ("exact", 60, "soft frame", "no", 54.0), ("loose", 60, "soft frame", "yes", 54.0), ("exact", 88, "r", "yes", 88.0)])
+def test_a_fitting_picture_marked_down_as_a_picture_passes_last(tmp_path, fit, score, reason, action, want):
+    prompt_set.use("fit")
+    reply = {"checks": {"subject": "yes", "action": action}, "fit": fit, "score": score, "reason": reason, "rejects": []}
+    ctx = SimpleNamespace(seats=SimpleNamespace(vision_json=lambda *a, **k: reply), stage="judge", settings=None,
+                          log=NullLogger())
+    assert judge.score_candidate(_shot(), _real(tmp_path), ctx)[0] == want
+
+
+def test_the_fit_text_adds_the_moment_step_and_its_reply_fields_to_the_fable1_text():
+    f = judge.JUDGE_SYSTEM_FIT
+    assert f.index("name the moment") < f.index("2. Decide the fit.") and '"checks": {"subject"' in f
+    assert chr(0x2014) not in f and judge._MOMENT_STEP not in judge.JUDGE_SYSTEM_FABLE1
+    assert judge._AVOID_AI in f and judge._AVOID_ANY not in f and judge._AVOID_ANY in judge.JUDGE_SYSTEM_FABLE1

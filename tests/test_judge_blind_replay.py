@@ -69,3 +69,17 @@ def test_a_live_run_judges_each_pair_once_per_prompt_set_under_the_cap(blind_run
     out = capsys.readouterr().out
     assert "prompt set default\n  >= 70: fits 3.0 s, loose 0.0 s, wrong 2.0 s" in out
     assert "prompt set fit\n  >= 70: fits 0.0 s, loose 0.0 s, wrong 0.0 s\n  <  70: fits 3.0 s" in out
+
+
+def test_a_marked_set_loads_with_its_own_frames_and_an_unscored_picture_is_not_a_low_one(tmp_path, capsys):
+    s = shot(0, cands=[cand("shot_000", 1, 1, keyframes=["frames/m001_0.jpg"])], selected="shot_000_local_1")
+    (tmp_path / "frames").mkdir()
+    (tmp_path / "frames" / "m001_0.jpg").write_bytes(b"x")
+    pair = {"id": "m001", "film": "a_film", "seconds": 4.0, "shot": s.model_dump(mode="json")}
+    (tmp_path / "pairs.json").write_text(json.dumps([pair]), encoding="utf-8")
+    (tmp_path / "marks.json").write_text(json.dumps([{"id": "m001", "mark": "fits"}]), encoding="utf-8")
+    [row] = M.load_marks(tmp_path)
+    assert (row.passage, row.mark, row.seconds) == ("a_film", "fits", 4.0) and Path(row.cand.keyframes[0]).exists()
+    assert M.main([str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "1 marked rows, 1 picture and shot pairs, 1 with a keyframe to judge" in out and "not judged: 4.0 s" in out

@@ -166,6 +166,7 @@ def test_borrow_never_takes_a_later_siblings_best_and_skips_assets_already_held(
 def test_borrow_is_rejudged_when_the_donor_brief_missed_a_must_avoid_and_refused_falls_to_ai(
         ctx, monkeypatch, registry):
     monkeypatch.setattr("vidbush.plan.vocab.AI_OPENING_S", 0.0)  # shots at 0 to 2 s; the opening rule: test_classic_rulings
+    monkeypatch.setattr("vidbush.judge.classic_rulings.fill_order", lambda *a: "")  # a hold would replace the still
     needy = shot(0, ShotType.image, [cand("shot_000", 1, 4)], must_avoid=["people"])
     donor = shot(1, ShotType.image, [cand("shot_001", 1, 1), cand("shot_001", 2, 3)])
     base = fake_vision({"sample_image_01.jpg": 90, "sample_image_03.jpg": 70, "sample_image_04.jpg": 20})
