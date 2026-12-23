@@ -139,7 +139,7 @@ def test_floor_slot_borrows_the_best_real_candidate_of_the_beat(ctx, monkeypatch
     weak = shot(1, ShotType.image_overlay, [cand("shot_001", 1, 3)], overlay=MotionSpec(
         kind=MotionKind.lower_third, duration=1.0, background="transparent", payload={"title": "x"}))
     sl = shotlist([good, weak])
-    sl.shots[1].start, sl.shots[1].end = 90.0, 91.0  # outside the recent window, so a still may repeat
+    sl.shots[1].start, sl.shots[1].end, sl.shots[1].duration = 90.0, 94.0, 4.0  # outside the recent window, so a still may repeat
     monkeypatch.setattr(ctx.seats, "vision_json", fake_vision(
         {"sample_image_01.jpg": 90, "sample_image_02.jpg": 75, "sample_image_03.jpg": 20}))
     out = dl.judge_and_select(sl, ctx).shots[1]
