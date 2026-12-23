@@ -1,13 +1,14 @@
 """Where a panel sits, decided from the picture beneath it for the whole time it is visible.
 
 The underlying clip or still is sampled across the panel's visible time (as it will be on screen, still
-motion included). Each sample is read with local analysis only: the prefilter's face cascade, the
-prefilter's OCR engine for text, and a detail measure (local gradient energy) plus a spectral residual
-saliency map whose strongest blob stands for the main subject. Six positions are allowed: the four corners,
-left centre and right centre, all inside the visible picture (letterbox bars and caption band excluded).
+motion included). Each sample is read with local analysis only: two small bundled models for faces and for people,
+ships, vehicles and animals (detect.py), the prefilter's OCR engine for text, and a detail measure (local gradient
+energy) plus a spectral residual saliency map whose strongest blob stands for the main subject. Six positions are
+allowed: the four corners, left centre and right centre, all inside the visible picture (letterbox bars and caption
+band excluded).
 
-A position is ruled out when the panel would cover a face, text, or the core of the main subject in any
-sample. Among the rest the calmest wins (least detail and saliency under the panel). Two panels in a row
+A position is ruled out when the panel would cover a face or a head, text, a good part of a person or thing, or the
+core of the main subject in any sample. Among the rest the calmest wins (least detail and saliency under the panel). Two panels in a row
 do not take the same position unless it is the only clear one. When nothing is clear the caller shows the
 content full frame (or on the next shot) instead. The reason is returned in words for the shot's notes.
 """
@@ -22,6 +23,8 @@ from typing import Any, Optional, Sequence
 import cv2
 import numpy as np
 
+from . import detect
+
 POSITIONS = ("upper_left", "upper_right", "lower_left", "lower_right", "left_centre", "right_centre")
 WORK_W = 480
 REPEAT_PENALTY = 0.12
@@ -30,12 +33,18 @@ SUBJECT_MAX = 0.2  # a subject core wider than this share of the picture is not 
 SUBJECT_OVERLAP = 0.05  # share of the subject's heart a panel may cover
 TEXT_OVERLAP = 0.02  # share of a line of burned-in text a panel may touch: one covered letter already shows
 EDGE_COST = 1.5  # weight of the share of the subject a panel covers, so a place beside it wins over its edge
+THING_MIN = 0.006  # a person or thing smaller than this share of the picture is background
+THING_OVERLAP = 0.12  # share of a person or thing a panel may cover
+THING_LOOSE = 0.35  # the same when no place is clear by that measure; faces, heads and text stay clear
+THING_MAX = 0.2  # a thing larger than this (a ship across the frame) is protected at its heart only
+HEAD_MIN = 0.03  # a face or head lower than this share of the picture height is one of a crowd
 HEART = 0.6  # a panel may cover at most this share of the subject core
 MARGIN = 0.035  # gap between the panel and the picture edge, share of frame width
 FACE_MIN = 0.02  # a face smaller than this share of the picture height is ignored by crops
 FACE_PAD = 0.15  # each face box grows by this share of its size, so hair and chin stay inside a crop
 FACE_W = 800  # width a picture is searched for faces at (a FACE_MIN face is still a dozen pixels)
 _LOCAL = threading.local()
+Box = tuple[float, float, float, float]
 
 
 @dataclass
@@ -45,6 +54,7 @@ class Analysis:
     detail: Optional[np.ndarray] = None  # float map 0..1 at work size
     saliency: Optional[np.ndarray] = None
     protect: list[tuple[float, float, float, float]] = field(default_factory=list)  # boxes never to cover
+    things: list[tuple[float, float, float, float]] = field(default_factory=list)  # people, ships, vehicles, animals
 
 
 @dataclass
@@ -99,8 +109,6 @@ def _faces(grey: np.ndarray, min_share: float = 1 / 25) -> list[tuple[int, int, 
         pass
     return out
 
-
-Box = tuple[float, float, float, float]
 
 VERIFY_PX = 200  # a found box is looked at again this large, the face filling half of it
 VERIFY_ANGLES = (-30, -15, 0, 15, 30)
@@ -262,16 +270,24 @@ def _saliency(img: np.ndarray) -> np.ndarray:
 
 def analyse(frame_rgb: np.ndarray, ocr: bool = True) -> Analysis:
     h, w = frame_rgb.shape[:2]
-    text = [(a / w, b / h, c / w, d / h) for a, b, c, d in (_text(frame_rgb) if ocr else [])]  # read before it is made small
+    # text, faces and things are read before the picture is made small
+    text = [(a / w, b / h, c / w, d / h) for a, b, c, d in (_text(frame_rgb) if ocr else [])]
+    faces, found = detect.faces(frame_rgb), detect.things(frame_rgb)
+    if faces is None:  # no model: the cascades, which know faces seen from the front
+        faces = [(x / w, y / h, (x + fw) / w, (y + fh) / h) for x, y, fw, fh in _faces(cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2GRAY))]
+    for person, box in found:
+        if person and not any(_overlap(box, f) > 0.5 for f in faces):
+            faces.append(detect.head(box))
+    faces = [f for f in faces if f[3] - f[1] >= HEAD_MIN]
+    things = [b for _, b in found if (b[2] - b[0]) * (b[3] - b[1]) >= THING_MIN]
     if w != WORK_W:
         frame_rgb = cv2.resize(frame_rgb, (WORK_W, max(1, round(h * WORK_W / w))), interpolation=cv2.INTER_AREA)
         h, w = frame_rgb.shape[:2]
     grey = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2GRAY)
-    faces = [(x / w, y / h, (x + fw) / w, (y + fh) / h) for x, y, fw, fh in _faces(grey)]
     gx, gy = cv2.Sobel(grey, cv2.CV_32F, 1, 0), cv2.Sobel(grey, cv2.CV_32F, 0, 1)
     mag = cv2.GaussianBlur(np.sqrt(gx * gx + gy * gy), (0, 0), 6)
     detail = np.clip(mag / (np.percentile(mag, 98) + 1e-6), 0, 1)
-    return Analysis(faces, text, detail, _saliency(frame_rgb))
+    return Analysis(faces, text, detail, _saliency(frame_rgb), things=things)
 
 
 # ---------------------------------------------------------------- choice
@@ -309,6 +325,18 @@ def subject_core(sal: Optional[np.ndarray]) -> Optional[np.ndarray]:
     return None
 
 
+def _heart(b: Box) -> Box:
+    cx, cy, w, h = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, (b[2] - b[0]) * HEART / 2, (b[3] - b[1]) * HEART / 2
+    return cx - w, cy - h, cx + w, cy + h
+
+
+def _hides(box: Box, thing: Box, most: float) -> bool:
+    """The panel hides a good part of a person or thing; of a very large one, part of its middle."""
+    if (thing[2] - thing[0]) * (thing[3] - thing[1]) > THING_MAX:
+        return _overlap(box, _heart(thing)) > most
+    return _overlap(box, thing) > most
+
+
 def subject_heart(sal: Optional[np.ndarray]) -> Optional[tuple[float, float, float, float]]:
     """The middle of the main subject (0..1 box): its blob's bounding box shrunk to HEART around the blob's
     centre of mass. A panel may sit over the edge of a wide subject (a train across the frame) but never over
@@ -324,8 +352,10 @@ def subject_heart(sal: Optional[np.ndarray]) -> Optional[tuple[float, float, flo
 
 
 def choose(samples: Sequence[Analysis], size: tuple[float, float], visible: tuple[float, float, float, float],
-           W: int, H: int, previous: str = "", allowed: Sequence[str] = POSITIONS) -> Placement:
-    """The calmest clear position for a panel of size (w, h) px, or position None with the reason."""
+           W: int, H: int, previous: str = "", allowed: Sequence[str] = POSITIONS,
+           most: float = THING_OVERLAP) -> Placement:
+    """The calmest clear position for a panel of size (w, h) px, or position None with the reason. At most `most`
+    of any person or thing is covered."""
     seen = [(a, subject_core(a.saliency), subject_heart(a.saliency)) for a in samples]
     blocked: dict[str, str] = {}
     scores: dict[str, float] = {}
@@ -344,6 +374,10 @@ def choose(samples: Sequence[Analysis], size: tuple[float, float], visible: tupl
             if any(_overlap(box, pb) > 0.0 for pb in a.protect):
                 why = "covers the framed picture"
                 break
+            if any(_hides(box, b, most) for b in a.things):
+                why = "covers a person or thing"
+                break
+            cost += EDGE_COST * sum(_overlap(box, b) for b in a.things)
             sal = a.saliency
             sh, sw = a.detail.shape
             ys, xs = slice(int(box[1] * sh), int(box[3] * sh)), slice(int(box[0] * sw), int(box[2] * sw))
