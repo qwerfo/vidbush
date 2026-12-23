@@ -510,3 +510,19 @@ def test_a_seat_that_refuses_every_picture_stops_the_stage(tmp_path, monkeypatch
     monkeypatch.setattr(DL, "_resolve", lambda *a: "")
     DL.judge_and_select(SimpleNamespace(shots=[s]), c)
     assert [x.score for x in s.candidates] == [None, None, 80.0]
+
+
+def test_keyframes_are_cut_side_by_side_with_the_ids_and_order_of_one_by_one(ctx, monkeypatch):
+    import threading
+    from vidbush.source import keyframes, registry as reg
+    together = threading.Barrier(2, timeout=10)
+
+    def cut(c, d, **kw):
+        if c.url.endswith("1"):
+            raise RuntimeError("broken file")
+        together.wait()
+    monkeypatch.setattr(keyframes, "extract_keyframes", cut)
+    files = [cand("x", n, n + 1, source=SourceKind.pexels, licence="Pexels", width=1920, height=1080,
+                  url=f"https://pexels.test/{n}") for n in range(3)]
+    out = reg.finalize(shot(0), files, ctx)
+    assert [(c.id, c.url[-1]) for c in out] == [("shot_000_pexels_0", "0"), ("shot_000_pexels_2", "2")]

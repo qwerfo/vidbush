@@ -777,9 +777,19 @@ def finalize(shot: Shot, cands: list[Candidate], ctx: "StageContext", taken: Ite
             counters[src] += 1
         c.id = f"{shot.id}_{src}_{counters[src]}"
         used.add(c.id)
+
+    def frames(c: Candidate) -> Optional[Exception]:
         try:
-            extract_keyframes(c, kf_dir, play_s=shot.duration)  # frames from the seconds that will play
+            with _FRAMES:
+                extract_keyframes(c, kf_dir, play_s=shot.duration)  # frames from the seconds that will play
         except Exception as e:  # noqa: BLE001 - a broken file is dropped, not fatal
+            return e
+        return None
+
+    with ThreadPoolExecutor(4) as pool:
+        broken = list(pool.map(frames, cands))
+    for c, e in zip(cands, broken):
+        if e is not None:
             ctx.log.warn("keyframes failed, candidate dropped", shot=shot.id, candidate=c.id, error=str(e)[:200])
             continue
         if c.media == "image" and c.width and c.height and c.width / c.height > MAX_STILL_ASPECT:
@@ -860,21 +870,23 @@ def _source_with_plan(shot: Shot, plan: list[RawResult], adapters: list[SourceAd
     words = firstlook.spoken(ctx, shot)
     plan = firstlook.order(shot, plan, ctx.settings, words)
     if not firstlook.fitting(plan) and not skip and _first_research(shot, ctx):
-        plan = _research(shot, plan, adapters, ctx, media, words)
+        with _SEARCHING:
+            plan = _research(shot, plan, adapters, ctx, media, words)
     fillers = [r for r in plan if _web_filler(r)]
     take = firstlook.fetch_cap(media, cap, plan)
     _note_look(shot, plan, take, ctx)
-    cands = _fetch_raws(shot, [r for r in plan if not _web_filler(r)], by_name, ctx, take, media)
-    if media == "image" and not cands:
-        video_adapters = [a for a in adapters if "video" in a.media]
-        with SearchPools(video_adapters) as pools:
-            per = search_shot(shot, video_adapters, "video", query_plan(shot), ctx, pools)
-        vplan = plan_shot(interleave(per, [a.name for a in video_adapters]), _blocklist(ctx), set(), skip, cap)
-        fillers += [r for r in vplan if _web_filler(r)]
-        cands = _fetch_raws(shot, [r for r in vplan if not _web_filler(r)], by_name, ctx, cap, "image")
-    if not cands:
-        cands = [c.model_copy(update={"flags": [*c.flags, "off_topic"]})
-                 for c in _fetch_raws(shot, fillers, by_name, ctx, max(1, cap // 4), media)]
+    with _FETCHING:
+        cands = _fetch_raws(shot, [r for r in plan if not _web_filler(r)], by_name, ctx, take, media)
+        if media == "image" and not cands:
+            video_adapters = [a for a in adapters if "video" in a.media]
+            with SearchPools(video_adapters) as pools:
+                per = search_shot(shot, video_adapters, "video", query_plan(shot), ctx, pools)
+            vplan = plan_shot(interleave(per, [a.name for a in video_adapters]), _blocklist(ctx), set(), skip, cap)
+            fillers += [r for r in vplan if _web_filler(r)]
+            cands = _fetch_raws(shot, [r for r in vplan if not _web_filler(r)], by_name, ctx, cap, "image")
+        if not cands:
+            cands = [c.model_copy(update={"flags": [*c.flags, "off_topic"]})
+                     for c in _fetch_raws(shot, fillers, by_name, ctx, max(1, cap // 4), media)]
     return finalize(shot, cands, ctx, taken)
 
 
@@ -951,6 +963,13 @@ def _workers() -> int:
     return max(2, min(8, os.cpu_count() or 2))
 
 
+# Shots at once, whichever stage or thread they come from. More shots in flight than these only wait here, so neither
+# the hosts nor the line see more than before, while a shot cutting frames or being judged holds no place.
+_FETCHING = threading.BoundedSemaphore(_workers())
+_SEARCHING = threading.BoundedSemaphore(4)  # more would queue a paced host past throttle.MAX_WAIT_S and lose searches
+_FRAMES = threading.BoundedSemaphore(8)  # candidates whose keyframes are cut at once
+
+
 # ---------------------------------------------------------------- entry points
 
 def source_all(shotlist: ShotList, ctx: "StageContext", force: bool = False) -> ShotList:
@@ -967,7 +986,7 @@ def source_all(shotlist: ShotList, ctx: "StageContext", force: bool = False) -> 
     with SearchPools(adapters) as pools:
         found = _search_all(targets, adapters, ctx, pools)
     plans = _plan_all(shotlist, found, order, blocklist, cap, force)
-    with ThreadPoolExecutor(max_workers=_workers()) as pool:
+    with ThreadPoolExecutor(max_workers=2 * _workers()) as pool:  # _FETCHING bounds the shots that download
         futs = {s.id: pool.submit(_source_with_plan, s, plans[s.id], adapters, ctx, shot_media(s), set(), [])
                 for s in targets}
         results = {sid: f.result() for sid, f in futs.items()}
@@ -1167,7 +1186,7 @@ def source_shot(shot: Shot, ctx: "StageContext", queries: QueriesIn = None,
     skip = {asset_key(c.url) for c in shot.candidates}  # every asset already on the shot, excluded ones included
     plan = query_plan(shot, queries)
     qs = plan.flat or [q for v in plan.by_class.values() for q in v]
-    with SearchPools(adapters) as pools:
+    with _SEARCHING, SearchPools(adapters) as pools:
         per = search_shot(shot, adapters, media, plan, ctx, pools)
     cap = ctx.settings.sources.max_candidates
     plan_rows = plan_shot(interleave(per, [a.name for a in adapters]), _blocklist(ctx), set(), skip, cap + cap // 2)
