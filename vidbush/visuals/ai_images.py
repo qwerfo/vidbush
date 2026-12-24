@@ -350,8 +350,10 @@ def places_named(text: str, story: str = "") -> list[str]:
              and n.lower() not in geo.AMBIGUOUS and geo.norm(n) not in creatures]
     # Togo, Chad and Jordan are also given names: a country counts only where the text goes to it or is in it
     where = "|".join(sorted(geo.LOCATIVE - {"of", "and", "between"}) + ["over", "across", "northern", "southern"])
-    return [n for n in dict.fromkeys(hits) if _contains(plain, n) and (
+    here = [n for n in dict.fromkeys(hits) if _contains(plain, n) and (
         not geo.is_country(n) or re.search(rf"\b(?:{where}) (?:the )?{re.escape(n)}\b", plain, re.I))]
+    # "Dover 1940": the narration that says "at Dover" settles what the shot's own words leave open
+    return here or ([n for n in places_named(story) if _contains(plain, n)] if story else [])
 
 
 _SERVICE = {"navy", "army", "admiralty", "infantry", "cavalry", "marines", "corps", "guard", "force", "forces", "fleet",
@@ -371,7 +373,7 @@ def _side(word: str, after: str) -> bool:
 
 def main_place(story: str) -> str:
     """The place the narration names most, three times or more: where the film is unless a shot says otherwise."""
-    said = Counter({n: len(re.findall(rf"(?<!\w){re.escape(n)}(?!\w)", story)) for n in places_named(story, story)})
+    said = Counter({n: len(re.findall(rf"(?<!\w){re.escape(n)}(?!\w)", story)) for n in places_named(story)})
     return next((n for n, k in said.most_common(1) if k >= 3), "")
 
 
@@ -379,7 +381,7 @@ def guess_private_names(text: str, keep: Optional[list[str]] = None, story: str 
     """guess_names less the places, peoples, sides and services in it: those are facts the picture needs (without
     them a Yup'ik woman was drawn as any woman and German tanks of 1940 as American ones), not likenesses."""
     plain = text.translate(_APOS)
-    places = {p.casefold() for p in places_named(text, story) + places_named(story, story)}
+    places = {p.casefold() for p in places_named(text, story) + places_named(story)}
     names = []
     for n in guess_names(text, keep):
         ws = n.split()

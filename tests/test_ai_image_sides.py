@@ -20,6 +20,7 @@ def test_sides_and_services_stay_and_people_go(text, gone):
 
 def test_a_place_the_narration_goes_to_stays_without_its_preposition():
     assert A.guess_private_names("A typed naval file, Dover 1940", None, "The plan was made at Dover.") == []
+    assert A.places_named("A typed naval file, Dover 1940", "The plan was made at Dover.") == ["Dover"]
 
 
 def test_the_place_named_most_is_the_films_place():
