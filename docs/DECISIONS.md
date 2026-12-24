@@ -1078,6 +1078,38 @@ One line each: the decision and why.
 - Prompt set `fit` (judge only, off): the judge names the fit (exact, situation, loose, noun_only, none) and code caps a real picture's score by it, so a loose picture cannot pass. Not the default until scripts/judge_blind_replay.py --live (about 0.45 USD) shows it separates the marked pictures better.
 - Left open on purpose: old segments are never deleted (undo would have to render again); a writer reply that parses but is too short is still replayed from the cache (brief mode only).
 
+## Night 24 December (main, branch night24/main)
+
+- Trunk: prod/main fast-forwarded from d8faad1 to 2c3f69e (review/opus56), tag trunk-2; ready-p1 and ready-p2 are both in it.
+- The film renders on C: with an empty reply cache: output, data, source, reply and describe caches and the sound library are under C:/projects/vidbush_film, set in .env.local and data_folder.
+- The sound library (57 files) and both scripts were copied from E: and match their source hashes.
+- Probe gate: Wellflow Gemini 3.8 Flash, direct Anthropic Sonnet 5.5 and Opus 5.5 pass; CloseRouter and OpenLux have no balance.
+- The editor role gets direct Sonnet as its last entry for this film, because no Grok seat has balance; Grok still comes first.
+- C: had 12 GB free at the start and 8.4 GB ten minutes later: memory commit reached its limit, so Windows holds an 85 GB pagefile on C:. Tonight's own test output is about 12 MB, so nothing allowed could be deleted to recover it.
+- Downloads wait until C: has 15 GB free; the film runs intake, script, narration and shot plan first (VIDBUSH_FAIL_AT=sourcing), then resumes at sourcing.
+- Drive D: (internal, 182 GB free) is not used, because the instruction for tonight names C: only.
+- Narration of alaska_prod4: 690.7 s, 1,841 words, spoken by Algrow after a 30 minute stage; words aligned with whisper.
+- C: fell to 3.7 GB at 03:40 while the pagefile grew to 88 GB. The film continues, because the shot plan writes almost nothing; downloads stay paused, and the guard ends a run of its own under 3 GB.
+- Shot plan of alaska_prod4 done in 489 s: 136 shots, 0.76 USD spent so far. The film is parked at sourcing, and the guard starts it at 16 GB free.
+- C: fell to 111 MB at 03:48 while the planner lane rendered proof clips there (planner_scratch/reel, 2.4 GB). Its session was asked to pause and clean up; nothing of another session was deleted.
+- The copied sound library (221 MB, own copy, hashes kept in logs/sound_src.sha256) was removed from C: for the moment; it must be copied back from E: before the mix stage.
+- Branch judge/fit (READY parallel1) is merged for the film's judge stage: 293 judge tests pass. The original judge prompt stays, as the lane advises, because fit missed its bar; only the new fill order applies.
+- The planner lane removed 2.4 GB of its own output, so C: went back to 2.7 GB. Pytest folders of 23 December (about 1 GB) stay, because they are not from tonight.
+- The disk cleanup session may free about 10 GB on C: under Adam's own brief to it. Larger items (24 GB, 9.4 GB, 6.2 GB) need Adam's approval and are listed for the morning.
+- C: went from 0.9 to 16.7 GB free at 04:21 and 31 GB at 04:45, after the disk cleanup session removed its pre-authorised junk and, by its report, worktrees Adam approved. The guard started the downloads by itself at 04:21.
+- Sourcing runs without the Library of Congress sites (bot check) and Openverse (24 hour limit); every other source answered.
+- The guard's halt moved from the judge to visuals, because judge/fit was already merged; the misfit check happens there.
+- The sound library was copied back to C: and matches its 57 hashes.
+- Sourcing of alaska_prod4: 74 minutes (20 of them searching), 6.4 GB, 633 candidates. The first scoring pass brought the film to 3.01 USD, because Wellflow costs about three times CloseRouter per judge call.
+- 68 of 135 shots (341 s) had no passing picture after the first pass. The run was stopped there, so the second search could be sized to the 0.99 USD left under the cap of 4 USD.
+- For the rest of this film: two new pictures per weak shot (max_candidates 2), no paid web image search, no AI still retries, quality check every 6 s. These are settings of the film worktree only and are not committed.
+- The direct Sonnet stand-in for the editor role is taken out again: AI prompts are built by the code fallback, which still removes names of real people.
+- Judge result one: 102 of 135 shots passed, AI pictures 104 s. A helper who had not seen the work marked 100 shots as fitting, 22 weak and 25 misfits (93 s).
+- Worst group, 13 of the 25 misfits: AI stills whose prompt had lost its place, people and period. With no editor seat the code fallback deleted every capitalised word. Fixed once in the fallback (a12af91): only personal and brand names go, place and period are read from the shot and its words, and a printed wall or country map is never generated.
+- The judge was replayed from stored scores with no search and no download; only the stills were made again (0.10 USD, 9 minutes). Result: 110 of 135 pass, AI pictures 60 s.
+- The pause rule was broken once: the judge's second search kept downloading from 07:06 to 07:20 while C: was under 15 GB, because the runner only watched the sourcing stage. It now watches the judge stage too.
+- C: fell to 8.7 GB at 07:38 as the Windows page file grew. Deleted 41 unused originals from tonight's own source cache (5.65 GB). Rendering may run under 15 GB because it downloads nothing; it stops under 3 GB.
+
 ## Judge that means it (parallel1, 2026-12-24, branch judge/fit)
 
 Result: the "fit" judge is better but did not reach the bar set for it, so the original judge stays the default. Opt in with
