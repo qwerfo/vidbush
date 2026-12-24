@@ -223,7 +223,8 @@ def route_points(a: LatLon, b: LatLon, via: str, text: str = "") -> Optional[lis
         return ground_path(a, b, via)
     if via == "sea":
         from .seaway import sea_path
-        return sea_path(a, b, text)
+        way = sea_path(a, b, text)  # it runs on past the date line; stored longitudes do not
+        return [[la, round((lo + 180) % 360 - 180, 4)] for la, lo in way] if way else None
     if via in ARC_VIAS:
         return great_circle(a, b)
     return None

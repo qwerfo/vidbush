@@ -1117,3 +1117,5 @@ One line each: the decision and why.
 - Suez and Panama are used only when the map's title or labels name the canal or give a year after it opened (1869, 1914). When the way depends on a canal and nothing says which, the two places are shown without a line.
 - Panel clips store one full picture instead of one every 12 frames: same pixels, about a third to a half smaller. Other formats with transparency were tested (PNG, ProRes 4444, FFV1, Ut Video) and were larger or five times slower.
 - Text and boxes are laid on the frame with OpenCV's own 8-bit arithmetic instead of floating point: at most 2 of 255 different, and a table draws in a quarter of the time. This pays for the larger type.
+- When a canal would shorten a sea route by less than a fifth and the words do not mention it, the way without the canal is drawn (New York to Cape Horn).
+- A ring round several lines of a document is a fuller shape than an oval, so its corners never cut the first or last word, and it stays off the line below.

@@ -41,6 +41,7 @@ def test_open_ocean_keeps_the_great_circle_across_the_date_line():
     way = W.sea_path((35.4, 139.6), (37.77, -122.4))
     assert max(p[0] for p in way) > 45 and way[-1][1] == pytest.approx(237.6, abs=0.1)
     assert W.sea_path((51.5, -0.1), (55.75, 37.6)) is None  # Moscow has no sea
+    assert all(-180 <= p[1] <= 180 for p in route_points((35.4, 139.6), (37.77, -122.4), "sea"))
 
 
 def test_a_map_whose_way_is_not_known_shows_its_places_without_a_line():
@@ -48,3 +49,8 @@ def test_a_map_whose_way_is_not_known_shows_its_places_without_a_line():
     job = LayoutJob(spec=spec, duration=8.0, width=480, height=270, cues=[Cue(0, 0.1, 0.2, 1.5, True)], frame=FrameProfile(letterbox=False))
     comp_class(spec.kind)(job, 480, 270, False)
     assert not job.missing and any("without a line" in n for n in job.notes)
+
+
+def test_a_canal_that_saves_little_is_not_taken():
+    way = W.sea_path((40.7, -74.0), (-55.98, -67.27))  # New York to Cape Horn: a cape is rounded, never cut off
+    assert _near(way, -7.0, -34.0, 6.0) and not _near(way, 9.0, -79.6, 2.0)

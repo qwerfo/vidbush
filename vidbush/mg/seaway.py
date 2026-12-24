@@ -22,7 +22,7 @@ LAND = "ne_50m_admin_0_countries.geojson"
 CELLS = 130_000  # raster size: the search stays well under a second
 PORT_KM = 130.0  # a port lies this far up its river or bay at most (Hamburg, Seville, Philadelphia)
 COAST_COST = (1.6, 1.2)  # cells touching the coast, and the next ones, cost this much more: the line keeps off the land
-CANAL_GAIN = 0.9  # a way through a canal this much shorter than the way without it is another route
+CANAL_GAIN = 0.8  # a canal that shortens the way to less than this makes it another voyage; else the way without it is drawn
 # lon, lat lines of water narrower than a cell
 STRAITS = (
     [(-6.6, 35.95), (-5.6, 35.95), (-4.6, 36.0)],  # Gibraltar
@@ -269,4 +269,5 @@ def sea_path(a: LatLon, b: LatLon, text: str = "") -> Optional[list[list[float]]
         without = _way(a, b, frozenset())
         if without is None or _km(list(map(list, way))) < CANAL_GAIN * _km(list(map(list, without))):
             return None
+        way = without
     return [list(p) for p in way] if way else None
