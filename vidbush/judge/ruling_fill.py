@@ -34,6 +34,9 @@ SMALL_STILL_S = 4.0  # render/holds.SMALL_STILL_MAX_S: a small still is on scree
 LAYOUT_GAP_S = 30.0  # graphics made here keep this distance from any other graphic
 PERIOD_YEARS = 10
 COLOUR_YEAR = 1950  # before this colour film of people was rare outside archives
+JUNK_MAX = 15.0  # at or under this the judge named another subject outright: any setting picture serves better
+DARK_MAX = 28.0  # mean brightness (0 to 255) under which a picture reads as a black screen
+GREEN_MIN = 0.18  # share of leaf green in a frame that says summer
 COLOUR_MIN = 6.0  # mean colour difference (0 to 255) left after the overall tint is removed
 MIN_FIT = 0.12  # share of the shot's subject words a borrowed picture must carry
 SETTING_DEG = 12.0  # a place this near the setting belongs to it
@@ -99,6 +102,7 @@ class Asset:
     portrait: bool = False
     text: str = ""
     staged: Optional[bool] = None  # read from a frame when first needed
+    look: Optional[tuple[float, float]] = None  # (mean brightness, share of green), read when first needed
     dated: Optional[int] = None  # the year its own record gives, not the year of the shot it was found for
 
 
@@ -155,7 +159,8 @@ def film_of(shots: Sequence[Shot], words: Sequence[Any] = ()) -> Film:
     from .director_loop import asset_key
     film = Film(words=words)
     from ..mg.geo import creature_names
-    text = " ".join(w.text for w in words)
+    from ..visuals.ai_images import places_named
+    text = narration = " ".join(w.text for w in words)
     said = _flat(text)
     film.creatures = frozenset(creature_names(text))
     hits = {" ".join(I.norm_tokens(h.name)): h for h in _hits(text, film.creatures)}
@@ -176,6 +181,8 @@ def film_of(shots: Sequence[Shot], words: Sequence[Any] = ()) -> Film:
             film.scenery[k] = Asset(c, s, _stems(text), _middle(named) or _middle(shot_years(s)), still,
                                    _stems(own), places_in(own), bool(_PORTRAIT.search(text)), text)
             film.scenery[k].dated = _middle(named)
+            film.scenery[k].places |= {_flat(n).strip() for t in (c.title, c.title[:1].lower() + c.title[1:])
+                                       for n in places_named(t, narration)}  # 'Visit Maine': the first word is no name
     for a in film.scenery.values():
         a.places |= {p for p in film.setting if f" {p} " in _flat(a.cand.title)}  # 'river alaska drone'
     film.assets = {k: a for k, a in film.scenery.items() if (a.cand.score or 0.0) >= FILM_MIN}
@@ -204,14 +211,34 @@ def staged(a: Asset) -> bool:
     return a.staged
 
 
-def _colourful(c: Candidate) -> bool:
-    """The picture, or a clip's middle keyframe, has more colour than a tinted or toned black and white picture."""
+def _pixels(c: Candidate) -> Any:
+    """The picture, or a clip's middle keyframe, small, as an RGB array; None when it cannot be read."""
     import numpy as np
     from PIL import Image
     try:
         im = Image.open(c.local_path if c.media == "image" else c.keyframes[len(c.keyframes) // 2])
-        px = np.asarray(im.convert("RGB").resize((96, 54)), dtype=float)
+        return np.asarray(im.convert("RGB").resize((96, 54)), dtype=float)
     except Exception:  # noqa: BLE001  no readable keyframe: the other checks decide
+        return None
+
+
+def look(a: Asset) -> tuple[float, float]:
+    """(mean brightness, share of leaf green) of the picture; an unreadable one is neither dark nor green."""
+    if a.look is None:
+        px = _pixels(a.cand)
+        if px is None:
+            a.look = (255.0, 0.0)
+        else:
+            r, g, b = px[..., 0], px[..., 1], px[..., 2]
+            a.look = (float(px.mean()), float(((g > b * 1.25) & (g >= r * 0.95) & (g > 35)).mean()))
+    return a.look
+
+
+def _colourful(c: Candidate) -> bool:
+    """The picture, or a clip's middle keyframe, has more colour than a tinted or toned black and white picture."""
+    import numpy as np
+    px = _pixels(c)
+    if px is None:
         return False
     # a single tint has the same hue everywhere: measure colour after the mean tint is taken off
     chroma = px - px.mean(axis=2, keepdims=True)
@@ -259,7 +286,8 @@ def _around(film: Film, s: Shot, start: float, end: float) -> str:
 
 
 def _season_clash(around: str, a: Asset) -> bool:
-    return bool(_COLD.search(around) and _WARM.search(_NOT_SHOWN.sub(" ", a.cand.title + " . " + a.cand.judge_reason)))
+    return bool(_COLD.search(around)) and (look(a)[1] >= GREEN_MIN or bool(
+        _WARM.search(_NOT_SHOWN.sub(" ", a.cand.title + " . " + a.cand.judge_reason))))
 
 
 def _setting(film: Film, s: Shot, a: Asset, start: float, end: float) -> float:
@@ -352,6 +380,8 @@ def _film_pick(film: Film, shots: Sequence[Shot], s: Shot, start: float, end: fl
     seen = [_key(t) for t in shots]
     years = [y for t in shots if t.scene_id == s.scene_id for y in shot_years(t)]
     for k, a in (film.scenery if setting else film.assets).items():
+        if look(a)[0] < DARK_MAX:
+            continue
         undated = last and a.year is None and not _MADE.search(a.text) and not staged(a)
         if not (undated or period_ok(s, a, years)) or not holds(a.cand, start, end):
             continue
