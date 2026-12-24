@@ -104,12 +104,18 @@ _index_cache: dict[str, tuple[str, list[LibraryItem]]] = {}
 _index_lock = threading.Lock()
 
 
+def library_files(folder: Path) -> tuple[str, list[Path]]:
+    """(a signature that changes with the files, all media files under folder)."""
+    files = sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in VIDEO_EXT | IMAGE_EXT) \
+        if folder.is_dir() else []
+    return hashlib.sha1("|".join(f"{p}:{p.stat().st_mtime_ns}" for p in files).encode()).hexdigest(), files
+
+
 def library_index(folder: Path) -> list[LibraryItem]:
     """All media files under folder (recursive), cached until the folder changes."""
     if not folder.is_dir():
         return []
-    files = sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in VIDEO_EXT | IMAGE_EXT)
-    sig = hashlib.sha1("|".join(f"{p}:{p.stat().st_mtime_ns}" for p in files).encode()).hexdigest()
+    sig, files = library_files(folder)
     key = str(folder.resolve())
     with _index_lock:
         hit = _index_cache.get(key)

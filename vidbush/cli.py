@@ -237,6 +237,35 @@ def cmd_check(settings: Settings, args: argparse.Namespace) -> int:
     return 0 if res["ok"] else 1
 
 
+def cmd_cleanup(settings: Settings, args: argparse.Namespace) -> int:
+    from .jobs import cleanup
+    known = cleanup.project_ids(settings)
+    unknown = [p for p in args.project if p not in known]
+    if unknown:
+        print(f"project not found: {', '.join(unknown)}", file=sys.stderr)
+        return 2
+    try:
+        refs = cleanup.segment_refs(settings)
+    except (OSError, ValueError) as e:
+        print(f"a shot list could not be read, so nothing can be called unused: {e}", file=sys.stderr)
+        return 1
+    scans = [cleanup.scan(settings, pid, refs) for pid in args.project or known]
+    for s in scans:
+        print(cleanup.describe(s))
+    print(f"total: {cleanup.size(n for s in scans for n in s.free.values())} to free in "
+          f"{sum(1 for s in scans if s.free)} projects")
+    if not args.delete:
+        print("nothing was deleted; pass --delete to free this space")
+        return 0
+    results = [cleanup.delete(settings, s) for s in scans if s.free]
+    for _, problems in results:
+        for p in problems:
+            print(f"not deleted: {p}", file=sys.stderr)
+    print(f"deleted {sum(len(gone) for gone, _ in results)} files, "
+          f"{cleanup.size(n for gone, _ in results for n in gone.values())} freed")
+    return 1 if any(problems for _, problems in results) else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="vidbush", description="Long-form faceless video production")
     p.add_argument("--offline", action="store_true", help="never use the network; mock every seat")
@@ -292,6 +321,10 @@ def build_parser() -> argparse.ArgumentParser:
     ck = sub.add_parser("check", help="verify a finished project against the acceptance checks")
     ck.add_argument("project")
     ck.add_argument("--min-minutes", type=float, default=3.0)
+    cu = sub.add_parser("cleanup", help="list old render segments and prepared stills of finished films that "
+                                        "nothing needs any more, and the space they take")
+    cu.add_argument("project", nargs="*", help="project ids (default: every project)")
+    cu.add_argument("--delete", action="store_true", help="delete them after printing the list")
     add_batch_parsers(sub)
     add_review_parsers(sub)
     add_audit_parsers(sub)
@@ -329,6 +362,7 @@ def _edit_parsers(sub: Any) -> None:
 COMMANDS = {"demo": cmd_demo, "run": cmd_run, "resume": cmd_resume, "serve": cmd_serve,
             "learn-style": cmd_learn, "swap": cmd_swap, "revise": cmd_revise, "doctor": cmd_doctor, "check": cmd_check,
             "op": cmd_op, "ops": cmd_ops, "projects": cmd_projects, "brands": cmd_brands, "seats": cmd_seats,
+            "cleanup": cmd_cleanup,
             "upload": _shot_cmd("upload_shot", "operator uploaded a file", path="path"),
             "regenerate": _shot_cmd("regenerate_ai", "operator asked for an AI image", prompt_delta="prompt"),
             "duration": _shot_cmd("set_duration", "operator set the duration", seconds="seconds"),

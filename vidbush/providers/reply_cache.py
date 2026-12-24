@@ -15,6 +15,8 @@ unchanged prompts costs nothing and returns the same decisions.
 - One writer per key at a time inside a process; two processes writing the same key at the same moment
   can lose one reply (shortcut: a thread lock only; add a file lock if runs ever share prompts in parallel).
 - Only real replies are stored (never mock output, never None).
+- forget() drops a reply its caller refused for good: the counters start again in every process, so a refused
+  reply left in the store is what each later run is served first.
 - Files live beside the source cache (settings.reply_cache_folder): <folder>/<role>/<key[:2]>/<key>.json.
 - Switch: settings.reply_cache (config reply_cache, env VIDBUSH_REPLY_CACHE=0, CLI --no-reply-cache).
 """
@@ -55,6 +57,11 @@ class ReplyCache:
         self._served: dict[str, int] = {}  # key -> replies already handed out in this process
         self.hits = 0
         self.stores = 0
+
+    def replay(self) -> None:
+        """Serve every stored reply from its first occurrence again, as a new process does."""
+        with self._lock:
+            self._served.clear()
 
     def _path(self, role: str, key: str) -> Path:
         return self.folder / (role or "any") / key[:2] / f"{key}.json"
@@ -121,23 +128,41 @@ class ReplyCache:
             if provider:
                 data.setdefault("providers", {})[slot] = provider
             data["ts"] = time.time()
-            p.parent.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
-            try:
-                tmp.write_text(json.dumps(data, ensure_ascii=False, default=str), encoding="utf-8")
-            except (OSError, TypeError, ValueError):
-                tmp.unlink(missing_ok=True)
-                return
-            for attempt in range(5):  # Windows: a reader holding the file makes os.replace fail briefly
-                try:
-                    os.replace(tmp, p)
-                    self.stores += 1
-                    return
-                except PermissionError:
-                    time.sleep(0.05 * (attempt + 1))
-                except OSError:
-                    break
-            tmp.unlink(missing_ok=True)
+            if _write(p, data):
+                self.stores += 1
+
+    def forget(self, role: str, key: str, value: Any) -> None:
+        """Drop the stored replies of this request that equal value; its other replies stay."""
+        if not self.enabled:
+            return
+        with self._lock:
+            data = self._read(role, key)
+            replies = _as_map(data.get("replies"))
+            keep = {slot: v for slot, v in replies.items() if v != value}
+            if len(keep) < len(replies):
+                data["replies"] = keep
+                _write(self._path(role, key), data)
+
+
+def _write(p: Path, data: dict[str, Any]) -> bool:
+    """Replace p with data in one step; False when it could not be written (the old file stays)."""
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False, default=str), encoding="utf-8")
+    except (OSError, TypeError, ValueError):
+        tmp.unlink(missing_ok=True)
+        return False
+    for attempt in range(5):  # Windows: a reader holding the file makes os.replace fail briefly
+        try:
+            os.replace(tmp, p)
+            return True
+        except PermissionError:
+            time.sleep(0.05 * (attempt + 1))
+        except OSError:
+            break
+    tmp.unlink(missing_ok=True)
+    return False
 
 
 def _slot(replies: dict[str, Any], n: int) -> str:

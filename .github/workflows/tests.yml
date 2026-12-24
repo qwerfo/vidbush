@@ -1,24 +1,84 @@
 name: tests
+# Every push runs the fast tests. The full suite, renders included, runs on request:
+#   gh workflow run tests --ref <branch> -f full=true
 on:
   push:
-    branches: [main, prod/main]
-  pull_request:
+    branches: ["**"]
   workflow_dispatch:
+    inputs:
+      full:
+        description: "Also run the slow (render) tests"
+        type: boolean
+        default: true
+      model:
+        description: "Run the timing model instead, once per argument list, separated by ;  (e.g. --what-if;trunk-2:--check 0 measures that tag)"
+        type: string
+        default: ""
 permissions:
   contents: read
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.ref }}-${{ github.event_name }}-${{ inputs.model }}
   cancel-in-progress: true
 jobs:
-  fast:
+  model:
+    if: ${{ inputs.model }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-tags: true
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e .
+      - name: timing model
+        shell: bash
+        env:
+          RUNS: ${{ inputs.model }}
+          PYTHONIOENCODING: utf-8
+        run: |
+          IFS=';' read -ra runs <<< "$RUNS"
+          for i in "${!runs[@]}"; do
+            run=${runs[$i]}; root=.
+            if [[ "$run" == *:* ]]; then
+              root="../code_${run%%:*}"; [ -d "$root" ] || git worktree add -q --detach "$root" "${run%%:*}"; run=${run#*:}
+            fi
+            VIDBUSH_ROOT="$root" python scripts/timing_model.py $run > "out_$i.txt" 2>&1 &
+          done
+          wait
+          for i in "${!runs[@]}"; do echo "== ${runs[$i]}"; cat "out_$i.txt"; done
+  tests:
+    if: ${{ !inputs.model }}
     runs-on: windows-latest  # production is Windows
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
+          cache-dependency-path: pyproject.toml
       - run: choco install ffmpeg -y --no-progress
+      - name: espeak-ng  # the offline voice; without it the narration tests are skipped
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi -OutFile "$env:RUNNER_TEMP/espeak-ng.msi"
+          $p = Start-Process msiexec -ArgumentList "/i `"$env:RUNNER_TEMP\espeak-ng.msi`" /qn" -Wait -PassThru
+          if ($p.ExitCode) { throw "msiexec ended with $($p.ExitCode)" }
+          "$env:ProgramFiles\eSpeak NG" >> $env:GITHUB_PATH
       - run: pip install -e ".[dev,whisper]"
-      - run: python -m pytest -q -m "not slow" --durations=50
+      - name: pytest
+        shell: bash
+        env:
+          MARK: ${{ inputs.full && 'slow or not slow' || 'not slow' }}
+        run: |
+          files=$(python scripts/test_shard.py ${{ matrix.shard }} 6)
+          python -m pytest -q -m "$MARK" --durations=15 -rs $files

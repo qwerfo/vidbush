@@ -1198,3 +1198,53 @@ of the fitting time and the original judge 93%.
 - A ring round several lines of a document is a fuller shape than an oval, so its corners never cut the first or last word, and it stays off the line below.
 - Blind comparison, old sheets against new, by two helpers who had not seen the code: 52 pairs, new better in 46, tie in 6, old better in none; the 10 document pairs changed after that were judged again, new better in all.
 - Final state: 2,468 tests passed, 17 skipped, none failed. Drawing all measured clips costs half of what it did; the worst single graphic 1.22 times (limit 1.5).
+## Speed and sound (parallel4, branch speed/sound, 2026-12-24)
+
+### Trunk and tests
+- The lane ran on the laptop, not on a cloud machine. The clean machine is GitHub's Windows runner: every full suite result of this lane is from there.
+- Every push runs the fast tests in six shards at once; the full suite, renders included, runs on request (`gh workflow run tests --ref <branch> -f full=true`). The pull request trigger is gone, because the push already tested the same commit.
+- The CI machine installs espeak-ng, so the 15 narration tests run there too. Only the Remotion render test is skipped.
+- The final audio bitrate test accepts 170 kbit/s: another ffmpeg build averages 178 on a file of 3.6 seconds.
+- A probe result written within one tick of the file clock is read again; before, a pair could be probed and paid for twice.
+
+### Speed
+- The timing model runs the real sourcing and judge code under a virtual clock; only sources, seats, ffmpeg and the line are fake. A second program that imitates the scheduler would have proved nothing about the real one.
+- `--picks serial` and `--picks scheduled` print a fingerprint of picks and calls. The trunk one shot after another and this branch give the same one on three model films.
+- Real run logs on this laptop were read, never changed, to set the delays. The repo is public, so only totals are in it.
+- The model said no outside limit held a film back: a faster line, more stills or more model calls at once each saved almost nothing. What waited was our own four places for second searches.
+- Second searches run 16 shots at once; four of them search and eight download at the same time, as sourcing already did, so no host or provider sees more than before.
+- What a shot sees of its beat is now fixed as in a walk one shot after another. Before, it hung on which thread was quicker, so two runs of one film could differ.
+- First scores are made while other shots still download, only when the judge stage follows in the same run. A run told to stop after sourcing spends nothing on judging.
+- An outage or the cost cap met while judging ahead stays quiet: the judge stage meets the same wall and reports it as before.
+- A shot cutting its frames holds no download place, and its files are cut side by side, eight files at once in all as before.
+- Second searches do not start before sourcing has ended: they share the search budgets, so an early start could change what the later shots find.
+- The stills of the repeat ruling are still made one by one. The model film needs almost none, and making them early could buy a still nobody uses.
+- Finished shots are written to work/sourced until their stage is saved, so a stopped stage does not cut their frames again. An operator who re-sources a shot always gets a new search.
+- A kept shot is used again only under the same brand rules, search settings and own library.
+- A stopped packaging stage keeps the thumbnail background it had bought. `--force packaging` buys a new one.
+- Scores made ahead count only in the run that made them. A later run asks again, free from the reply cache, so a changed judge prompt or model never meets old verdicts.
+- A shot in its second search waits for an earlier shot's still only when that still decides whether a picture can be borrowed.
+- No more than eight shots load preview pictures at once, as before: with sixteen, archive.org would have refused some.
+
+### Sound matched to the picture
+- Off by default (`sound.picture_sounds`). When on, beds chosen from the pictures replace the place beds; music, room tone and graphic effects stay.
+- Evidence is a photograph's title and description and what the judge saw. A video's title counts half, or 0.8 when the narration says the same word. Spoken words alone never bring in a sound.
+- An AI still, an illustration, a refused picture, and a view of a document, map or portrait give no evidence: a sound would sell a made picture as a recording.
+- No table ties a subject to a sound: a sound's subject is the word its own record repeats most, weighed by how rare it is in the library.
+- The earliest year in the picture or the story sets the period; present-day street and public room beds never play over a picture older than 1990.
+- Words of death, disaster or battle near a shot allow only neutral air, and no single effects.
+- A single effect needs the thing and its action in the picture's own evidence, at most one a minute, each sound once a film, 12 dB under the words it overlaps.
+- An archive clip keeps its own sound only when it is steady, holds no tones and has a speech probability of at most 0.25. Film from before 1927 counts as silent.
+- At most three new sounds a film over all its mixes, with what was paid in the plan; none for a loss or for an AI picture.
+- A new sound is stored for the scene it was made for. Another film finds it by its description, never by its subject alone.
+- The list of words that mark a loss is generous (fire, crash, shot, collapse): a false hit costs a sound, a miss would put a cheering crowd under a disaster.
+- Sections cut from long films carry no sound track, so own sound stays rare. Downloading the track for every section would cost every film for a feature that is off.
+
+### Housekeeping
+- `python -m vidbush cleanup` only lists; `--delete` deletes. It keeps what the current shot list, every recorded edit and every other project's shot list name.
+- A film edited before the log named its segments keeps all of them: nobody can tell which ones an undo needs.
+- A film whose folder another project works in through a link is cleaned only when that project is finished and at rest too.
+- A film is finished when every stage is done or skipped. A project whose status says running, or whose shot list cannot be read, is left alone.
+- Each edit now records the segments the film showed before it, so an undo after a clean-up needs no new render.
+- A script refused as too short takes its refused replies out of the reply cache. A film that is stuck already needs two resumes: one to drop them, one to ask again.
+- docs/BRANCHES.md lists the branches; nothing was deleted.
