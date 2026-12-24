@@ -11,15 +11,47 @@ you are marked clearly. A report lists every video with its numbers.
 
 ## Time and cost per video
 
-- Time: the one finished video so far (Dunkirk, 7.5 minutes, 2026-12-04) took about 10 hours while two other
-  videos rendered beside it on the same internet line. Alone it should take less, but that is not measured
-  yet; the 3 hour target is not met. Most of the time is spent downloading source footage (2 hours) and
-  judging pictures (7 hours). The batch renders one video at a time, so plan on one or two videos a night.
-  The batch keeps Windows from going to sleep, but a closed lid or an empty battery still stops it.
-- Cost: about 2 to 3 USD per video on the cost tracker's estimate (Dunkirk 2.90 USD, almost all vision and
-  text calls; Wellflow's balance fell by less than that). Narration on Elevate and images on Elevate and Algrow
-  are in your subscriptions. Each video is stopped once it has spent 4 USD (the cost cap),
-  so no single video can run away with your credit.
+Measured on the night of 24 December 2026 on the laptop, everything on C:, classic planner.
+
+| Stage | Alaska (alaska_prod4, 11.5 minutes, 136 shots) |
+|---|---|
+| Narration | 30 min (Elevate timed out after 7 minutes, Algrow spoke it) |
+| Shot plan | 8 min, 0.77 USD |
+| Finding and downloading pictures | 74 min, 6.4 GB, 633 candidates, 1.29 USD |
+| Judging pictures, first pass | 33 min |
+| Judging pictures, second search and stills | 67 min; both judge passes together 1.77 USD |
+| Render (motion, sound mix, assembly) | 16 min the first time, 5 to 7 min when little changed |
+| Final checks (packaging) | stopped at the cost cap, 0.20 USD spent |
+| Total | about 3 h 50 min of work, 4.01 USD |
+
+- The film itself needs about 11 GB while it is made: 6.4 GB downloaded, the rest pictures, clips and the video.
+- Cost is almost all vision calls. With CloseRouter empty the picture judge ran on Wellflow, which cost about three
+  times as much per call; a film then reaches the 4 USD cap before its thumbnails, titles and description are made.
+- Each video is stopped once it has spent its cost cap (4 USD), so no single video can run away with your credit.
+- An earlier film (Dunkirk, 7.5 minutes, 2026-12-04) took about 10 hours with two other videos beside it, 2.90 USD.
+- Plan on one or two videos per night. The batch keeps Windows from going to sleep, but a closed lid or an empty
+  battery still stops it.
+
+## Running a film entirely on C:
+
+Set these in `.env.local` of the checkout that runs the film, and `data_folder` in its `config/vidbush.yaml`:
+
+| Setting | Folder used on 24 December |
+|---|---|
+| `OUTPUT_FOLDER` | `C:\projects\vidbush_film\output` (one folder per film) |
+| `data_folder` | `C:\projects\vidbush_film\data` |
+| `SOURCE_CACHE_FOLDER` | `C:\projects\vidbush_film\source_cache` (originals; safe to empty between films) |
+| `VIDBUSH_REPLY_CACHE_FOLDER` | `C:\projects\vidbush_film\reply_cache` (paid replies: keep it, a rerun then costs nothing) |
+| `DESCRIBE_CACHE_FOLDER` | `C:\projects\vidbush_film\describe_cache` |
+| `SOUND_LIBRARY` | `C:\projects\vidbush_film\sound_library` (221 MB copy) |
+
+Beside them: `inputs` (scripts), `logs`, `sheets` (contact sheets), `WATCH` (finished films) and `tmp` (scratch).
+
+- Have 30 GB free before you start. Under 15 GB, stop before the picture search. Watch Windows' page file: with many
+  programs open it grew to about 90 GB that night and took the space the film needed.
+- To stop before a stage, set `VIDBUSH_FAIL_AT=<stage>` (for example `packaging`); to go on, run
+  `python -m vidbush resume <video name> --cost-cap <USD>` from the same checkout. The cap counts everything the film
+  has spent so far, not only the new run.
 
 ## Before a batch: check what is left on each provider
 

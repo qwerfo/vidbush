@@ -1115,6 +1115,11 @@ One line each: the decision and why.
 - The film stands at 4.014 USD: one reply in the packaging step landed after the cap check. The second render sets the stop at the amount already spent (4.014) and halts before packaging, the only paid step left, so it spends nothing more. Titles, description and thumbnails of film one are therefore missing.
 - Trunk-3 (ddf9abe) holds all four lanes and these fixes. Full suite: 2598 passed, 17 skipped, 1 failed. The failure was a real clash (the planner's report used a panel constant the graphics lane had replaced) and is fixed. After the fixes 139 affected test files ran again: 2147 passed, 1 failed under load (test_the_clock_shares_the_line_and_keeps_order), which passed 3 of 3 times alone and in the last check.
 - Film two is dunkirk_prod2: the queue was empty, so it takes the Dunkirk script. Its cap is 3.6 USD, what is left of the session's 8.
+- Second render (08:37), second fresh viewer: 63 percent fits, 21 weak, 16 misfit, 141 s noticeable. An AI still that failed the judge now gives way, and an undated picture stands in an old scene only when it is a plain landscape.
+- Third render (08:52), same viewer on the changed parts: 62.6 percent fits, 23.1 weak, 14.2 misfit, 128.5 s noticeable. About 5 s of that drop is corrected cut times, not better pictures.
+- The film's payoff ("you'd need nine of those boxes") had only a stray landscape. New general rule: a thing named and then counted against itself is drawn as one tile beside the N (layout size_grid). It costs nothing and changed exactly one place in the film.
+- No tile audit of alaska_prod4: its cap was used up, so its numbers cannot be set directly against alaska_run3's.
+- Film two runs from the worktree main; resume with `python -m vidbush resume dunkirk_prod2 --cost-cap 3.6` there.
 
 ## Judge that means it (parallel1, 2026-12-24, branch judge/fit)
 
