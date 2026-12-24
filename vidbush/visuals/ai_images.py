@@ -11,6 +11,7 @@ from __future__ import annotations
 import inspect
 import json
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any, Optional
 
@@ -353,12 +354,41 @@ def places_named(text: str, story: str = "") -> list[str]:
         not geo.is_country(n) or re.search(rf"\b(?:{where}) (?:the )?{re.escape(n)}\b", plain, re.I))]
 
 
+_SERVICE = {"navy", "army", "admiralty", "infantry", "cavalry", "marines", "corps", "guard", "force", "forces", "fleet",
+            "ensign", "luftwaffe", "wehrmacht"}
+
+
+def _side(word: str, after: str) -> bool:
+    """word says which people or side ("German tanks", "British and French soldiers"), not who."""
+    from ..shots.ideas import STOP
+    from ..source.firstlook import DEMONYMS, _demonym
+    w = word.lower()
+    if w in DEMONYMS or w.rstrip("s") == "german":
+        return True
+    noun = re.match(r"\s+([a-z]+)", after)  # "Siberian dogs" is a kind, "Brian at a table" is a man, and so is Sherman
+    return not w.endswith("rman") and _demonym(w) and noun is not None and noun.group(1) not in STOP
+
+
+def main_place(story: str) -> str:
+    """The place the narration names most, three times or more: where the film is unless a shot says otherwise."""
+    said = Counter({n: len(re.findall(rf"(?<!\w){re.escape(n)}(?!\w)", story)) for n in places_named(story, story)})
+    return next((n for n, k in said.most_common(1) if k >= 3), "")
+
+
 def guess_private_names(text: str, keep: Optional[list[str]] = None, story: str = "") -> list[str]:
-    """guess_names less the places and peoples in it: those are facts the picture needs (without them a Yup'ik
-    woman was drawn as any woman and Minnesota as any lake country), not likenesses."""
+    """guess_names less the places, peoples, sides and services in it: those are facts the picture needs (without
+    them a Yup'ik woman was drawn as any woman and German tanks of 1940 as American ones), not likenesses."""
     plain = text.translate(_APOS)
-    places = {p.casefold() for p in places_named(text, story)}
-    return [n for n in guess_names(text, keep) if n.casefold() not in places
+    places = {p.casefold() for p in places_named(text, story) + places_named(story, story)}
+    names = []
+    for n in guess_names(text, keep):
+        ws = n.split()
+        after = plain[plain.find(n) + len(n):]
+        while ws and (ws[0] in ("A", "An", "The") or _side(ws[0], after if len(ws) == 1 else "")):
+            ws = ws[1:]  # "German Heinkel" leaves "Heinkel"
+        if ws and ws[-1].casefold() not in _SERVICE:
+            names.append(" ".join(ws))
+    return [n for n in names if n.casefold() not in places
             and not ((len(n.split()) == 1 or n.split()[0].casefold() in places) and re.search(rf"(?<!\w){re.escape(n)} {_PEOPLE_NOUN}\b", plain))]
 
 
@@ -713,7 +743,8 @@ def scene_brief(shot: Shot, ctx: Any, problem: str = "") -> dict[str, Any]:
                  "moment": no_em_dash(window or beat or intent if stub else intent)}
         said = " ".join([intent, *shown])
         texts = [] if stub else [said, window, beat]
-        near = next(filter(None, (places_named(t, _story(ctx)) for t in texts[:2] + ([title] if texts else []))), [])
+        near = next(filter(None, (places_named(t, _story(ctx)) for t in texts[:2] + ([title] if texts else []))), []) \
+            or [main_place(_story(ctx))]
         years = next(filter(None, (list(dict.fromkeys(re.findall(r"\b(?:1[5-9]|20)\d\ds?\b", t))) for t in texts)), [])
         brief["place"] = plan.get("place") or ", ".join(near[:2])
         brief["era"] = plan.get("period") or (years[0] if len(years) == 1 else "")  # two years: no guess
