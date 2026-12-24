@@ -1120,6 +1120,8 @@ One line each: the decision and why.
 - The film's payoff ("you'd need nine of those boxes") had only a stray landscape. New general rule: a thing named and then counted against itself is drawn as one tile beside the N (layout size_grid). It costs nothing and changed exactly one place in the film.
 - No tile audit of alaska_prod4: its cap was used up, so its numbers cannot be set directly against alaska_run3's.
 - Film two runs from the worktree main; resume with `python -m vidbush resume dunkirk_prod2 --cost-cap 3.6` there.
+- Fourth render dropped the tiles (their first word came 1.1 s after the cut, the limit is 0.75 s). The first tile now stands from the shot's first word; the fifth render (09:28) shows them and is the film in WATCH. Render gate and sound gate pass, no black or frozen stretch.
+- The new layout kind had slipped into the clause planner's prompt; a pinned prompt test caught it, and the prompt is unchanged again. 1,289 affected tests passed, that one failed and passes after the fix.
 
 ## Judge that means it (parallel1, 2026-12-24, branch judge/fit)
 
