@@ -248,14 +248,33 @@ def _held(shots: list[Shot], i: int, tag: str, least: float = 0.0) -> str:
 
 def fill_order(shots: list[Shot], i: int, film: F.Film) -> str:
     """Adam's fill order for a shot with no fitting real picture (its pick is an AI still, or a real picture under
-    REAL_BAR): a complete layout, else a fitting neighbour held over it. "" keeps the pick."""
+    REAL_BAR): a complete layout, else a fitting neighbour held over it. A real picture the judge scored as junk
+    (under LOOSE_MIN) gives way to one of the film that fits or shows its setting. "" keeps the pick."""
     from .director_loop import REAL_BAR
     c = _pick(shots[i])
     if c is None or shots[i].layout is not None or not (is_ai(c) or (is_real(c) and (c.score or 0.0) < REAL_BAR)) \
             or c.source == SourceKind.upload:
         return ""
     made = F.layout(film, shots, shots[i])
-    return _lay_out(shots[i], *made, "fill_order") if made is not None else _held(shots, i, "fill_order", REAL_BAR)
+    done = _lay_out(shots[i], *made, "fill_order") if made is not None else _held(shots, i, "fill_order", REAL_BAR)
+    if done or is_ai(c) or c.score is None or c.score >= F.LOOSE_MIN:
+        return done
+    s = shots[i]
+    return _from_film(shots, i, F.cover(film, shots, s) or F.cover(film, shots, s, setting=True), "fill_order")
+
+
+def _from_film(shots: list[Shot], i: int, got: list[Shot], tag: str) -> str:
+    """shots[i] takes the picture, or the two in a row, that F.cover found; "" when it found none."""
+    if not got:
+        return ""
+    s = shots[i]
+    s.candidates.append(got[0].candidates[0])
+    _select(s, got[0].candidates[0], f"ruling:{tag}:film_real")
+    if len(got) == 2:
+        shots.insert(i + 1, got[1])
+        s.end = got[0].end
+        _retime(s)
+    return f"{s.id}: {tag}; {', '.join(p.selected for p in got)} from the film"
 
 
 def fix(shots: list[Shot], i: int, rules: list[str], ctx: Any, film: F.Film) -> str:
@@ -316,13 +335,7 @@ def fix(shots: list[Shot], i: int, rules: list[str], ctx: Any, film: F.Film) -> 
             return done
         got = F.cover(film, shots, s, setting=True)
     if got:
-        s.candidates.append(got[0].candidates[0])
-        _select(s, got[0].candidates[0], f"ruling:{tag}:film_real")
-        if len(got) == 2:
-            shots.insert(i + 1, got[1])
-            s.end = got[0].end
-            _retime(s)
-        return f"{s.id}: {tag}; {', '.join(p.selected for p in got)} from the film"
+        return _from_film(shots, i, got, tag)
     s.flags.append(f"{KEPT_FLAG}:{tag}")
     ctx.log.warn("ruling broken, no real picture or neighbour can cover the shot, pick kept", shot=s.id, rules=rules)
     return f"{s.id}: {tag}; nothing else can cover it, kept"

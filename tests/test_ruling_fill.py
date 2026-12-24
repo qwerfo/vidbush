@@ -180,3 +180,11 @@ def test_a_number_takes_no_unit_from_another_count_in_its_sentence():
     from vidbush.shots.ideas import extract_numbers
     got = [(m.value, m.unit) for m in extract_numbers("20 mushers and 150 dogs set out at about 50 below.")]
     assert got == [(20.0, "mushers"), (150.0, "dogs"), (50.0, "")]
+
+
+@pytest.mark.parametrize("score, title", [(5.0, "Fishing boats in a harbour"), (35.0, "own")])
+def test_a_real_picture_judged_as_junk_gives_way_to_a_fitting_one_of_the_film(score, title, monkeypatch):
+    s = shot(0, 30.0, 4.0, [real("shot_000", 1, 1, score=score, title="own")])
+    s.intent, s.must_show = "Fishing boats leaving a harbour at dawn", ["fishing boats", "harbour"]
+    out = run([s, far_shot("Fishing boats in a harbour")], say("the boats left the harbour", 30, 34), monkeypatch)
+    assert out[0].selected_candidate().title == title
