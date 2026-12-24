@@ -161,3 +161,22 @@ def test_a_still_that_would_break_a_ruling_ends_on_a_picture_of_the_setting(titl
     s.intent, s.must_show = "Ann Reed reads the telegram", ["telegram"]
     out = run([s, far_shot(title, reason, score=score)], say("the telegram came through deep snow", 30, 34), monkeypatch)
     assert R.is_ai(out[0].selected_candidate()) is not taken
+
+
+@pytest.mark.parametrize("title, intent, ok", [
+    ("The 2020 census just started in Snow Bay", "A mountain rescue in 1925", False),
+    ("Snow Bay and its mountains", "A mountain rescue in 1925", True),
+    ("The 2020 census just started in Snow Bay", "Snow Bay today", True),
+])
+def test_a_landscape_whose_record_names_a_later_year_never_stands_in_an_old_scene(title, intent, ok):
+    s = shot(0, 30.0, 4.0, [ai("shot_000", 1, 1)])
+    s.intent, s.must_show = intent, []
+    film = F.film_of([far_shot(title, "Aerial view of a snowy mountain coast")], [])
+    a = next(iter(film.assets.values()))
+    assert a.timeless and F.period_ok(s, a) is ok
+
+
+def test_a_number_takes_no_unit_from_another_count_in_its_sentence():
+    from vidbush.shots.ideas import extract_numbers
+    got = [(m.value, m.unit) for m in extract_numbers("20 mushers and 150 dogs set out at about 50 below.")]
+    assert got == [(20.0, "mushers"), (150.0, "dogs"), (50.0, "")]

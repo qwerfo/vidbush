@@ -247,9 +247,9 @@ def _mention(sentence: str, m: re.Match, years: set[int], last_unit: str) -> Opt
     nxt = _WORD_RE.match(sentence[end:].lstrip())
     word = nxt.group(0).lower() if nxt and sentence[end:end + 2].strip()[:1].isalpha() else ""
     unit = "dollars" if dollar else "percent" if pct else UNIT_ALIASES.get(word, "")
-    if not unit and not is_year and re.fullmatch(r"[a-z]{3,}[^s]s", word or ""):
+    if not unit and not is_year and word not in STOP and re.fullmatch(r"[a-z]{2,}[^s]s", word or ""):
         unit = word
-    if not unit and not is_year:
+    if not unit and not is_year and word not in ("below", "above"):  # 'fifty below' is a temperature
         unit = last_unit
     value *= _MULT.get((mult or "").lower(), 1.0)
     label, after = _context_words(sentence, m.start(), end)

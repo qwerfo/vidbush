@@ -497,6 +497,14 @@ def text_break(s: Shot, words: Any = ()) -> str:
     evidence = picture_evidence(_pick(s))
     if any(I.screen_text_kind(t) == "name" and not I.name_in(t, evidence) for t in title):
         return "name_not_shown"
+    # a callout or a lower third labels what is on screen: over a picture that shows none of it, it is a false
+    # statement ('Largest US national park' over a geyser of another park)
+    # (an AI still has no evidence of its own, and a bare figure needs none)
+    if evidence and spec.kind in (MotionKind.callout, MotionKind.lower_third) and title:
+        want = {w[:5] for w in I.norm_tokens(title[0]) if w not in I.STOP | F._MONTHS and len(w) > 2 and w.isalpha()}
+        counted = I.screen_text_kind(title[0]) == "number" and len(want) < 2  # "11,800 lakes" is a figure
+        if want and not counted and not want & {w[:5] for w in I.norm_tokens(evidence)}:
+            return "label_not_shown"
     return ""
 
 
