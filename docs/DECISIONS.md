@@ -1125,6 +1125,10 @@ One line each: the decision and why.
 - Film two, dunkirk_prod2, ran through without a stop (08:37 to 10:25) on trunk-3. Render and sound gates pass. Audit: 46.3 percent real, 48.0 AI, 64.8 on words, 16.7 noticeable.
 - Mistake: film two inherited film one's saving settings (two candidates per shot, no paid web image search) through the copied config. It found 172 candidates for 94 shots, and 57 of its 110 final shots became AI stills.
 - The tile audit (1.27 USD) is booked outside the cost cap, so film two really cost 3.68 USD and the session about 8.06 USD, 0.06 over its limit of 8. No paid call was made after this was seen.
+- Full suite once more on the pushed trunk code (8302aac): 2,618 passed, 17 skipped, none failed.
+- Viewer of film two: 49 percent fits, 27 weak, 24 misfit, 25 noticeable, would not publish. Main fault: AI stills of American troops of 1944. Cause: with no editor seat the fallback took German, British, French and Royal Navy for people's names and deleted them from every still prompt. Fixed with tests (142af85, c575973): peoples, sides, services and places stay, people go, and a shot that names no place takes the film's main place.
+- Film two's AI stills are drawn again with the fixed prompts on Elevate credits only (no USD). The judge is not asked, because the session's money is spent; they are checked by eye instead and flagged redrawn_unjudged.
+- The Dunkirk script spells Lille as "Leel" for the voice. The written form `{Leel|Lille}` exists for this; it is set in this film's data, the script file itself is not changed.
 
 ## Judge that means it (parallel1, 2026-12-24, branch judge/fit)
 
