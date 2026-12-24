@@ -199,7 +199,9 @@ class _Sea:
             keep = np.convolve(ashore.astype(float), np.ones(2 * n + 1), "same") > 0
             w = np.convolve((~keep).astype(float), np.ones(n) / n, "same")[:, None] if keep.any() else 1.0
             pts = pts * (1 - w) + s * w
-        return [self.point(y, x) for y, x in pts]
+        # straight runs need no points between their ends: a light line is never thinned, so it keeps its stops
+        pts = cv2.approxPolyDP(pts.astype(np.float32)[:, None], 0.1, False)[:, 0]
+        return [self.point(float(y), float(x)) for y, x in pts]
 
 
 def _km(points: list[list[float]]) -> float:
@@ -219,7 +221,8 @@ def ashore(points: list[list[float]], a: LatLon, b: LatLon, sea: _Sea) -> float:
     from .routes import miles
     on = n = 0
     for p, q in zip(points, points[1:]):
-        for t in np.linspace(0, 1, 12):
+        steps = max(2, int(2 * math.hypot(q[0] - p[0], (q[1] - p[1]) * sea.kx) / sea.d))
+        for t in np.linspace(0, 1, steps):
             m = (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
             if min(miles(m, a), miles(m, b)) * 1.609 > PORT_KM:
                 n, on = n + 1, on + int(sea.land[sea.cell(m)])

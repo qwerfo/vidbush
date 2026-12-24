@@ -1086,7 +1086,7 @@ One line each: the decision and why.
 - Every drawn text uses the written spelling of a {spoken|shown} pair, on designed layouts and on the older map and chart cards; anchors keep the spoken one because they are matched to the narration.
 - Long labels: shrink to the floor, then wrap (three lines at most), then end after a whole word with a spaced ellipsis, never on "and" or "of". A word wider than its column is hyphenated; one that may not wrap is abbreviated with a full stop. A person's name is never cut to two lines.
 - A plain panel shows every element, stage 2 included; it used to leave them out without a word. A panel too short to grow and still be read for 3 s stays a plain panel with everything in it.
-- A panel stays 3.6 s after its last word (was 2.5), so the whole graphic is complete for at least 3 s before it fades. Elements that come too late enter earlier, 0.2 s apart, in spoken order.
+- The whole graphic is complete for at least 3 s before a panel fades. Elements that would come too late for that enter earlier, 0.2 s apart, in spoken order.
 - While a panel changes size the content swaps in one frame, never a cross-fade: the fade showed every word twice.
 - A panel that expands fills the whole frame when there are no letterbox bars; its content stays above the caption band.
 - Bars in a panel have the label left and the value right above a bar of the panel's full width, so the panel is only as wide as its words. Negative bars grow left from a zero line. A bar without a number is not drawn: the graphic is dropped and flagged.
@@ -1119,3 +1119,4 @@ One line each: the decision and why.
 - Text and boxes are laid on the frame with OpenCV's own 8-bit arithmetic instead of floating point: at most 2 of 255 different, and a table draws in a quarter of the time. This pays for the larger type.
 - When a canal would shorten a sea route by less than a fifth and the words do not mention it, the way without the canal is drawn (New York to Cape Horn).
 - A ring round several lines of a document is a fuller shape than an oval, so its corners never cut the first or last word, and it stays off the line below.
+- Blind comparison, old sheets against new, by two helpers who had not seen the code: 52 pairs, new better in 46, tie in 6, old better in none; the 10 document pairs changed after that were judged again, new better in all.
