@@ -1561,6 +1561,34 @@ unusable takes is left without a bed rather than generated again.
 To mark a sound as heard, set its sidecar and catalogue `review_status` to "approved by Adam" or
 "refused by Adam" (and `review_words`).
 
+### 17d2. Sounds matched to the picture (off by default)
+
+`sound.picture_sounds: true` in the style profile, or for one project
+`{"sound": {"picture_sounds": true}}` in `output/<id>/work/profile_override.json`. An existing film then needs its mix
+again: `python -m vidbush op <id> change_music track=auto` reruns the mix and the assembly.
+
+The place beds of 17a then come from the chosen picture instead of the shot description. `audio/picture_sound.py`
+compares what the picture is known to show (a photograph's title and description, what the judge saw; a video's
+title at half weight) with what each sound in the catalogue says it depicts. `audio/picture_plan.py` gives
+neighbouring shots one bed, refuses a sound that contradicts the picture, its period or a moment of loss, and adds a
+single effect only where the picture shows the event happening, at most one a minute. `audio/own_sound.py` keeps an
+archive clip's own sound when it measures as clean. Music, room tone and graphic effects are unchanged.
+
+Read the plan in the Sound section of `qa_report.md` (a table) or in `work/sound_plan.json`:
+
+- `picture_sounds`: `t`, `end`, `kind` (bed, event, own), `sound_id`, `depicts`, `reason`, `level_db` (relative to the
+  narration), `cost_usd` (paid in this mix, 0 for a sound that existed), `shots`.
+- `picture_sounds_skipped`: every sound considered and left out, with `why`. A sound that was planned and could not be
+  made carries its `prompt` and price. A sound that is not made changes nothing else in the mix.
+
+A new sound is made only when nothing in the library fits, at most three a film over all its mixes (about 0.055 USD a bed; `picture_sounds_made` lists them), through the
+same path as every other library sound, and is stored under its description. A wrong choice is corrected in the
+library: a sound's `name`, `depicts` and `suits` decide what it matches, `review_status` "refused by Adam" ends it.
+
+Limits: it needs `planned` on. Words are English and literal. A picture swapped after the mix does not rebuild the mix (the edit ops force
+only the picture stages); use the command above. Clips stored as a section of a long film have no audio stream
+(`source/base.ffmpeg_section`), so only whole downloads can keep their own sound.
+
 ### 17e. Proving it without a pipeline run
 
 `python scripts/sound_proof.py build` rebuilds the mix of Alaska run 3 with the plan v2 replay's purposes and
@@ -1581,7 +1609,7 @@ ElevenLabs credits and the proof runs 900 more on three coast retakes: 1,890 cre
   dark bundled pads apart. With a real music folder check the measured moods once and mark corrections checked.
 - Place words are English and literal; a description that never names its place gets no bed.
 - Most library beds and every generated sound are unheard by Adam (see the catalogue's `review_status`).
-- Footage audio is still discarded.
+- Footage audio is discarded, except a clean archive clip's with `picture_sounds` on (17d2).
 - Memory: the mix holds the narration and each layer as 48 kHz stereo float arrays, about 250 MB each for the
   11 minute film (an estimated 5 to 6 GB peak for 30 minutes, not measured). `work/stems/` is about 500 MB for
   11 minutes; delete it after review if disk is short.

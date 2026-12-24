@@ -29,6 +29,7 @@ from .textdraw import (
     rect,
     text_block,
     text_sprite,
+    text_width,
     translucent,
 )
 
@@ -101,15 +102,16 @@ class ChartBase(CompBase):
         self.shadow = 0.6 if self.transparent else 0.0
         self.title = None
         if p.title:
-            f, ln = fit_text(p.title, "Bold", self.px(54), self.W - 2 * self.margin, 1, self.px(30))
+            f, ln = fit_text(p.title, "Bold", self.type_px(54), self.W - 2 * self.margin, 1, self.type_px(30))
             self.title = text_sprite(ln[0], f, self.text_col, shadow=self.shadow)
         pre, suf = unit_affixes(p.units)
         self.unit_note = None
-        if p.units and not pre and (not suf or self.ticks_need_note):
-            f = font("Medium", self.px(24))
+        if p.units and not pre and (not suf or self.ticks_need_note and suf.strip() != "%"):
+            f = font("Medium", self.type_px(24))
             self.unit_note = text_sprite(p.units.upper(), f, self.muted, 0.14 * f.size, self.shadow)
         top = self.safe_top + self.px(36) + (self.title.h + self.px(64) if self.title else 0)
-        self.plot = (self.margin, top, self.W - self.margin, self.safe_bottom - self.px(90))
+        self.plot = (self.margin, top, self.W - self.margin, self.safe_bottom - self.px(90) -
+                     (self._note.h + self.px(16) if self._note is not None else 0))  # the source note has its own line
         self.vals = [v for s in self.series for v in s.values] or [0.0]
         self.dec = decimals_for(self.vals)
 
@@ -136,7 +138,7 @@ class ChartBase(CompBase):
         if len(self.series) < 2 or not named:
             return
         o = ez.ease_out_cubic(ez.progress(t, 0.4, 1.0))
-        f = font("Medium", self.px(24))
+        f = font("Medium", self.type_px(24))
         x = self.plot[2]
         y = self.plot[1] - self.px(44)
         for k, name in reversed(named):
@@ -154,12 +156,14 @@ class BarChart(ChartBase):
     def __init__(self, spec, payload, pal, alpha: bool) -> None:  # noqa: ANN001
         super().__init__(spec, payload, pal, alpha)
         n = len(self.labels)
-        self.vertical = n <= 8 and max((len(lb) for lb in self.labels), default=0) <= 14
+        f, slot = font("Medium", self.type_px(30)), (self.plot[2] - self.plot[0]) / max(1, n) * 0.92
+        self.vertical = n <= 8 and all(max(text_width(w, f) for w in lb.split() or [""]) <= slot and
+                                       text_width(lb, f) <= 1.7 * slot for lb in self.labels)  # upright only when each reads
         self.hl = payload.highlight_index if payload.highlight_index is not None and 0 <= payload.highlight_index < n \
             else None
         self.lo = min(0.0, min(self.vals))
         self.hi = max(max(self.vals), self.lo + 1e-9)
-        self.vf = font("SemiBold", self.px(34 if n <= 6 else 28))
+        self.vf = font("SemiBold", self.type_px(34 if n <= 6 else 28))
         self._layout_labels()
 
     def _layout_labels(self) -> None:
@@ -169,7 +173,7 @@ class BarChart(ChartBase):
         if self.vertical:
             slot = (x1 - x0) / n
             for lb in self.labels:
-                f, ln = fit_text(lb, "Medium", self.px(30), slot * 0.92, 2, self.px(16))
+                f, ln = fit_text(lb, "Medium", self.type_px(30), slot * 0.92, 2, self.type_px(16))
                 self.label_sprites.append(text_block(ln, f, self.text_col, "center", 1.1, shadow=self.shadow))
             self.base_y = y1 - max(s.h for s in self.label_sprites) + self.px(30)
             self.bar_top = y0 + self.px(56)
@@ -177,8 +181,8 @@ class BarChart(ChartBase):
             self.col_w = (x1 - x0) * 0.28
             row = (y1 - y0 + self.px(60)) / n
             for lb in self.labels:
-                f, ln = fit_text(lb, "Medium", self.px(30), self.col_w - self.px(24), 2 if row > self.px(70) else 1,
-                                 self.px(14))
+                f, ln = fit_text(lb, "Medium", self.type_px(30), self.col_w - self.px(24), 2 if row > self.px(70) else 1,
+                                 self.type_px(14))
                 self.label_sprites.append(text_block(ln, f, self.text_col, "right", 1.05, shadow=self.shadow))
             self.row = row
 
@@ -288,7 +292,7 @@ class LineChart(ChartBase):
         self.lo, self.hi = self.ticks[0], self.ticks[-1]
         pre, suf = unit_affixes(payload.units)
         units = payload.units if pre or suf.strip() == "%" else ""
-        f = font("Medium", self.px(24))
+        f = font("Medium", self.type_px(24))
         self.tick_sprites = [text_sprite(format_value(v, units, decimals_for(self.ticks)), f, self.muted,
                                          shadow=self.shadow, features=TNUM) for v in self.ticks]
         gutter = max(s.w for s in self.tick_sprites) + self.px(24)
@@ -314,7 +318,7 @@ class LineChart(ChartBase):
         x0, _, x1, _ = self.area
         n = len(self.labels)
         every = max(1, math.ceil(n / 8))
-        f = font("Medium", self.px(26 if n <= 8 else 22))
+        f = font("Medium", self.type_px(26 if n <= 8 else 22))
         out = []
         for i, lb in enumerate(self.labels):
             if i % every and i != n - 1:
@@ -371,7 +375,7 @@ class LineChart(ChartBase):
 
     def _tag(self, frame: np.ndarray, x: float, y: float, k: int) -> None:
         v = self._value_at(k, x)
-        f = font("SemiBold", self.px(26))
+        f = font("SemiBold", self.type_px(26))
         tag = pill(format_value(v, self.spec.payload.get("units", ""), self.dec), f,
                    self.pal.rgb("panel_text"), self.pal.rgb("panel"), self.px(14), self.px(8))
         blit(frame, tag, min(x + self.px(22), self.W - tag.w - self.margin * 0.3), y - tag.h - self.px(16))
@@ -384,10 +388,10 @@ class LineChart(ChartBase):
         reach = (self.hl / (n - 1)) if n > 1 else 0.0
         if p + 1e-6 < reach:
             return
-        o = ez.ease_out_back(ez.progress(p, reach - 0.001, min(1.0, reach + 0.12)), 1.6)
+        o = ez.ease_out_cubic(ez.progress(p, reach - 0.001, min(1.0, reach + 0.12)))
         acc = self.pal.rgb("accent")
         disc(frame, x, y, self.px(20) * o, acc, thickness=max(2, self.px(4)))
-        f = font("Bold", self.px(28))
+        f = font("Bold", self.type_px(28))
         tag = pill(format_value(self.series[0].values[self.hl], self.spec.payload.get("units", ""), self.dec), f,
                    on_colour(acc), acc, self.px(16), self.px(9))
         blit(frame, tag, x - tag.w / 2, y - tag.h - self.px(36), ez.clamp01(o))

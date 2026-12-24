@@ -8,11 +8,13 @@ hero numbers, SemiBold tracked capitals for labels, Medium for sentences), thin 
 with a soft drop shadow, and one motion vocabulary: things settle in (a short rise with ease out), labels
 wipe on behind a growing accent rule, lines draw, and the whole layout drifts slowly so nothing is static.
 
-Type floors (output pixels at 1080p, scaled with frame height), chosen for an older viewer on a television
-at living room distance: at 3 m from a 55 inch set one 1080p pixel is about 0.64 mm, so 34 px Inter (cap
-height about 25 px, 16 mm) is the smallest label we allow anywhere, panels included (run 3 panel type was
-about 20 px, under 10 mm cap height, which reviewers could not read). Sentences and captions under a
-picture use 40 px, headline labels 56 px, hero numbers 150 px and up.
+Type floors (output pixels at 1080p, scaled with frame height), chosen for a phone, the smallest screen a film
+is watched on: held upright, a 6.1 inch phone shows the whole frame 65 mm wide, so 38 px Inter (cap height
+about 28 px) stands 0.95 mm tall, 11 minutes of arc at 30 cm, twice what a good eye can just make out; turned
+sideways it is 1.7 mm. On a 55 inch television at 3 m the same label is 18 mm. It is the smallest type allowed
+anywhere, panels included; the drawing code raises any smaller request to it (LayoutComp.label, DataComp.txt,
+CompBase.type_px). Sentences and captions under a picture use 42 px, headline labels 56 px, hero numbers 150 px
+and up.
 """
 from __future__ import annotations
 
@@ -22,8 +24,8 @@ from typing import Any, Optional
 from .palettes import RGB, hex_rgb
 
 # minimum type sizes in px at a 1080 px tall frame (see module docstring for why)
-MIN_LABEL_PX = 34  # any text anywhere, panel chips included
-MIN_BODY_PX = 40  # sentences, captions under pictures, table cells
+MIN_LABEL_PX = 38  # any text anywhere, panel chips included
+MIN_BODY_PX = 42  # sentences, captions under pictures, table cells
 MIN_HEAD_PX = 56  # a layout's title or name
 MIN_HERO_PX = 150  # the number of a number layout
 

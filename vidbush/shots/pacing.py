@@ -25,6 +25,7 @@ from ..models import MotionSpec, ShotType, StyleProfile, Word
 
 SNAP_TOLERANCE = 0.45  # seconds a boundary may move to land between words
 NOISE = 0.7  # random tie breaking added to deficit scores (keeps mix exact, varies rhythm)
+FAMILY_BONUS = 0.5  # deficit points a type gets for being the medium its idea was written for
 EPS = 1e-6
 
 
@@ -36,6 +37,7 @@ class Slot(BaseModel):
     type: ShotType
     tag: str = ""  # anchor tag such as "number_card", "item_lower_third", "recap", "title_card"
     fixed: bool = False
+    idea: Optional[int] = None  # the picture idea of the words in this slot (placing.word_slots), else chosen later
     motion: Optional[MotionSpec] = None
     overlay: Optional[MotionSpec] = None
 
@@ -160,6 +162,24 @@ class _Planner:
             if score > best_score:
                 best, best_score = t, score
         return best or ShotType.footage
+
+    def choose_picture(self, at: float, duration: float, family: str) -> ShotType:
+        """Picture type for a shot whose length and idea are already set: the largest deficit, the idea's own
+        family first when both are close, never a type whose pacing min is longer than the shot."""
+        n = sum(self.counts.values())
+        last = [s.type for s in self.slots[-2:]]
+        best, best_score = ShotType.footage, -1e9
+        for t, share in self.targets.items():
+            if t == ShotType.motion_graphic:
+                continue
+            score = share * (n + 1) - self.counts.get(t, 0) + self.rng.uniform(0, NOISE)
+            score += FAMILY_BONUS if (family == "still") == t.value.startswith(("image", "ai_image")) else 0.0
+            score -= 10.0 if len(last) == 2 and last[0] == last[1] == t else 0.25 if last and last[-1] == t else 0.0
+            score -= 5.0 if bounds(self.profile, t, at)[0] > duration + 0.5 else 0.0
+            score -= 20.0 if not self.slots and not t.value.startswith("footage") else 0.0
+            if score > best_score:
+                best, best_score = t, score
+        return best
 
     def _mg_run_penalty(self, at: float, remaining: float, avoid_end: Optional[ShotType]) -> float:
         """Cost of one more motion graphic after the current run of them (and before a motion anchor)."""

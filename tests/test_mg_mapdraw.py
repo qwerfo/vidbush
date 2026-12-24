@@ -115,3 +115,23 @@ def test_title_never_prints_over_a_place_name() -> None:
     markers = [b for n, b in boxes if n == "marker"]
     assert len(markers) == 5
     assert not any(_overlap(t, m) for t in title for m in markers)
+
+
+def test_no_name_covers_the_dot_of_a_neighbouring_place() -> None:
+    from vidbush.mg.layouts.base import LayoutJob
+    from vidbush.mg.layouts.routemap import RouteMap
+    from vidbush.mg.layouts.timing import Cue
+    from vidbush.models import LayoutElement, LayoutSpec
+    names = ["Santa Monica", "San Bernardino", "Barstow", "Needles", "Kingman"]
+    spec = LayoutSpec(kind="route_map", elements=[LayoutElement(role="place", text=n) for n in names]
+                      + [LayoutElement(role="route", text="San Bernardino to Needles")])
+    cues = [Cue(i, 0.5 + i, 0.6 + i, 1.0 + i, True) for i in range(6)]
+    job = LayoutJob(spec=spec, cues=cues, duration=9.0, width=1920, height=1080)
+    w, h = RouteMap.panel_share(spec)
+    m = RouteMap(job, int(1920 * w) // 2 * 2, int(1080 * h) // 2 * 2, True).map
+    assert job.missing == [] and len(m.markers) == 5
+    for z in m.zs:
+        at = [m.proj.px(uv[:1], z)[0] for _, uv in m.markers]
+        for k, (spr, (dx, dy)) in enumerate(zip(m.marker_pills, m.offsets)):
+            x, y = at[k][0] + dx, at[k][1] + dy
+            assert not any(x < px < x + spr.w and y < py < y + spr.h for px, py in at), names[k]

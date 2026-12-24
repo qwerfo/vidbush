@@ -12,7 +12,7 @@ from vidbush.editor import ops as ops_mod
 from vidbush.editor.ops import apply_and_render, apply_ops, heuristic_rewrite
 from vidbush.models import (Candidate, EditOp, EditOpName, MotionKind, Narration, Script, ShotType, SourceKind,
                             Word)
-from vidbush.util import read_json, read_model
+from vidbush.util import read_json, read_model, write_json
 
 
 def op(name: str, **args) -> EditOp:
@@ -67,6 +67,16 @@ def test_swap_shot_explicit_and_next(settings, work):
     assert_timeline(sl)
     lines = (work / "edits.jsonl").read_text().splitlines()
     assert len(lines) == 3 and all(json.loads(x)["status"] == "applied" and json.loads(x)["ts"] for x in lines)
+
+
+def test_an_edit_records_the_segments_the_film_showed_before_it(settings, work):
+    sl = load_shotlist(work)
+    for s in sl.shots:
+        s.render_segment_path = str(work / "segments" / f"{s.index:020x}.mp4")
+    write_json(work / "shotlist.json", sl)
+    run(settings, op("swap_shot", shot_id=1, candidate_id="next"), op("swap_shot", shot_id=99))
+    applied, failed = [json.loads(x) for x in (work / "edits.jsonl").read_text().splitlines()]
+    assert applied["segments"] == [f"{i:020x}.mp4" for i in range(8)] and failed["segments"] == []
 
 
 def test_swap_to_still_changes_shot_type(settings, work):

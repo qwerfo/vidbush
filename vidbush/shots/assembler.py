@@ -1,6 +1,7 @@
 '''Layer two of the director: pacing slots to shots by picking ideas.
 
-_Assembler.pick() scores the ideas a slot may take. A picture slot (footage or
+A slot planned with its words (placing.py) already carries its idea. For any other slot, and for every re-pick
+a rule asks for, _Assembler.pick() scores the ideas it may take. A picture slot (footage or
 still) takes picture ideas of both families from nearby beats: the slot type
 stays (the pacing engine owns the medium mix), the narration owns the content,
 so the idea whose words are spoken in the slot's window wins (anchor term,
@@ -23,7 +24,7 @@ from __future__ import annotations
 import bisect
 import random
 import re
-from typing import Optional, Sequence
+from typing import Any, Optional, Sequence
 
 from ..models import (OVERLAY_TYPES, MapPayload, MotionKind, MotionSpec, Script, Shot, ShotType, StyleProfile,
                       VisualIdea, Word)
@@ -84,7 +85,9 @@ class _Assembler:
     """Turns pacing slots into shots by picking ideas; also serves rules.py callbacks."""
 
     def __init__(self, script: Script, spans: dict[str, tuple[float, float]], bcs: list[I.BeatContext],
-                 ideas: list[VisualIdea], profile: StyleProfile, rng: random.Random, words: list[Word]) -> None:
+                 ideas: list[VisualIdea], profile: StyleProfile, rng: random.Random, words: list[Word],
+                 claims: Any = None) -> None:
+        self.claims = claims  # placing.Claims: which words each idea illustrates (None without word timings)
         self.script, self.spans, self.profile, self.rng, self.words = script, spans, profile, rng, words
         self.ideas = ideas
         self.bc = {bc.beat.id: bc for bc in bcs}
@@ -137,6 +140,9 @@ class _Assembler:
                               priority=2.0, opening_safe=False)
             self.ideas.append(idea)
             return len(self.ideas) - 1
+        if slot.idea is not None:  # planned with its words (placing.word_slots)
+            self._count(slot.idea, 1)
+            return slot.idea
         prev = self.idea_of.get(shots[-1].id) if shots else None
         return self.pick(beat_id, family, slot.start, prev, slot.duration)
 
@@ -163,7 +169,10 @@ class _Assembler:
     def anchor_cost(self, i: int, start: float, end: float) -> float:
         """ANCHOR_W per second between where the idea's words are spoken (idea_anchor_time, cached) and the
         window [start, end], capped at ANCHOR_CAP_S. An unanchored idea pays the full cap: a picture whose words
-        are spoken beats one whose words never are, and a beat with no anchored idea pays the same everywhere."""
+        are spoken beats one whose words never are, and a beat with no anchored idea pays the same everywhere.
+        With claims, the cost is the share of the window whose words are not the idea's."""
+        if self.claims is not None:
+            return ANCHOR_W * ANCHOR_CAP_S * (1.0 - self.claims.suits(i, start, end))
         idea = self.ideas[i]
         span = self.spans.get(idea.beat_id, (start, end))
         if i not in self.anchor_t:
@@ -223,6 +232,10 @@ class _Assembler:
         fam = family or FAMILY.get(shot.type, "footage")
         fam = fam if fam in PICTURE else "footage"
         best, _ = self._best(shot.beat_id, fam, shot.start, shot.duration, None, exclude, hard=True)
+        now = self.idea_of.get(shot.id)
+        if (best >= 0 and self.claims is not None and now is not None and self.ideas[now].family in PICTURE
+                and self.claims.suits(best, shot.start, shot.end) < self.claims.suits(now, shot.start, shot.end) - 0.1):
+            return None  # a second view of the right subject beats a first view of the sentence next to it
         return best if best >= 0 else None
 
     def _count(self, idx: int, delta: int) -> None:

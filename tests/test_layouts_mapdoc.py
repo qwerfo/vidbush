@@ -55,10 +55,30 @@ def _doc_job(path: str, source: str, quote: str) -> LayoutJob:
     return job
 
 
-def test_quote_not_on_the_page_is_incomplete(page):
-    job = _doc_job(page, "wikimedia", "Texas no longer largest")
-    DocumentFocus(job, 640, 360)
-    assert any("not legible" in m for m in job.missing)  # dropped, never the quotation typed beside the page
+def test_a_quote_that_is_not_on_the_page_is_never_marked(page):
+    for quote in ("Texas no longer largest", "territory shall not become a state", "Dated August 3rd, 1939"):
+        job = _doc_job(page, "wikimedia", quote)
+        comp = DocumentFocus(job, 640, 360)
+        assert job.missing == [] and comp.targets == [] and comp.colour  # the page for its look, nothing highlighted
+        assert any("not legible" in n for n in job.notes)
+        comp.render(60)
+
+
+def test_a_quoted_passage_is_lifted_out_readable_and_highlighted_on_its_own_lines(page):
+    from vidbush.mg.house import MIN_LABEL_PX
+    job = _doc_job(page, "wikimedia", "voted today that the territory shall become a state after years")
+    job.width, job.height = 1920, 1080
+    comp = DocumentFocus(job, 1920, 1080)
+    tg = comp.targets[0]
+    card = tg.card
+    assert card.lh >= MIN_LABEL_PX and card.w <= 0.9 * 1920 and card.h <= 0.65 * 1080  # readable, the page round it
+    assert tg.t0 >= 0.4 and tg.t1 <= tg.start  # the page is seen first, the view is there as the words come
+    x, y = int(card.at[0] - card.w / 2), int(card.at[1] - card.h / 2)
+    before, done = comp.render(int(tg.t1 * 30)).astype(int), comp.render(int((tg.end + 0.5) * 30)).astype(int)
+    lit = (before[..., 2] - done[..., 2] > 40)[y:y + card.h, x:x + card.w]  # the highlighter takes the blue out
+    rows = [card.quads[k][:, 1].mean() for k in (0, 5, 10)]
+    assert all(lit[int(r)].mean() > 0.1 for r in rows)
+    assert not lit[:, :int(card.quads[0][0, 0]) - 8][: int(rows[0]) + 10].any()  # "Congress" before the quote stays plain
 
 
 def test_focus_when_phrase_present(page):
@@ -184,6 +204,12 @@ def test_period_has_no_marks(page):
     assert any("period" in n for n in job.notes)
 
 
+def test_a_page_cut_to_its_panel_shows_its_head(page):
+    comp = DocumentFocus(_marks_job(page, purpose="period"), 700, 480, True)
+    assert comp.s0 * comp.img.shape[0] > comp.vh + 5  # the page is taller than the panel
+    assert comp.camera(0.0)[1][1] == pytest.approx(comp.vh / 2 / comp.s0)
+
+
 def test_small_panel_is_look_only(page):
     job = _marks_job(page, presentation="panel")
     comp = DocumentFocus(job, 240, 160, True)
@@ -243,3 +269,21 @@ def test_a_place_outside_its_named_state_is_unresolved_and_an_area_is_shaded_and
     assert unresolved_map(ok) == ""
     assert "Atlantis" in unresolved_map(ok.model_copy(update={"payload": {"center": [0, 0], "shaded_regions": ["Atlantis"]}}))
     assert unresolved_map(ok.model_copy(update={"payload": {"center": [0, 0], "title": "Nowhere"}})) != ""
+
+
+def test_the_source_label_never_covers_the_page_it_names(page):
+    job = _marks_job(page)
+    job.width, job.height = 1920, 1080
+    comp = DocumentFocus(job, 1920, 1080)
+    assert comp.targets and comp.src is not None
+    _, _, _, y, _ = comp.src
+    assert comp.foot <= y  # the page ends above the label's strip, however far the view goes in
+
+
+def test_a_docking_page_opens_in_its_own_shape():
+    from types import SimpleNamespace
+    from vidbush.mg.layouts.base import FrameProfile
+    from vidbush.mg.layouts.panel import large_rect
+    job = SimpleNamespace(frame=FrameProfile(letterbox=False), width=1920, height=1080)
+    _, _, w, h = large_rect(job, False, (400, 600))
+    assert abs(w / h - 400 / 600) < 0.01 and large_rect(job, False)[2] > 1.5 * w

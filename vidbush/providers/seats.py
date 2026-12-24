@@ -204,6 +204,8 @@ class Seats:
             path = pair_probe.gate_path(self.settings)
             entry = pair_probe.probe_pair(spec, vision, path.parent / "red_circle.png", self._balance_reader(spec))
             pair_probe.save_entry(path, key, entry)
+            # two writes within one tick of the file clock leave the same mtime, so read again whatever it says
+            self._gate_cache = (-1.0, self._gate_cache[1])
             self.client._record("probe", "probe", spec, ok=bool(entry.get("passed")), latency=0.0,
                                 note="live probe of a pair", cost=float(entry.get("booked_usd") or 0))
             self.log.info("pair probed again", pair=key, passed=entry.get("passed"), error=entry.get("error", ""))
@@ -480,6 +482,13 @@ class Seats:
                          lambda: mock.mock_llm(self.fixtures_dir, self.fixture_key, task), note=task,
                          cache_req=(system, user, {"json": True, "temperature": temperature}), fresh=fresh)
         return res.value
+
+    def refuse_json(self, role: str, system: str, user: str, reply: Any, temperature: float = 0.6) -> None:
+        """Drop an llm_json reply the caller cannot use from the reply cache, so the next run asks live for it."""
+        for spec in self.providers_for(role, gated=False):
+            for model in (reply_cache_mod.canonical_model(spec.model), spec.model):
+                key = reply_cache_mod.request_key(role, model, system, user, {"json": True, "temperature": temperature})
+                self.reply_cache.forget(role, key, reply)
 
     def llm_text(self, role: str, task: str, system: str, user: str, stage: str,
                  timeout: Optional[float] = None, fresh: bool = False) -> Optional[str]:

@@ -20,7 +20,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 from .. import prompt_set
 from ..models import ShotList, SourceKind
 from ..providers.base import ProviderError
-from ..util import no_em_dash, run, slug
+from ..util import no_em_dash, read_json, run, slug, write_json
 from .cache import resolve_media
 
 SIZE = (1280, 720)
@@ -171,7 +171,18 @@ def _ai_background_prompt(concept: str) -> str:
 
 def _ai_background(concept: str, ctx: Any, out_dir: Path) -> Path:
     prompt = _ai_background_prompt(concept)
-    path, _mock = ctx.seats.image(prompt, ctx.work / "thumbs" / "ai_background.png", stage="packaging")
+    out = ctx.work / "thumbs" / "ai_background.png"
+    note = out.with_suffix(".json")  # written after the picture: a stopped packaging stage does not buy it again
+    extra = getattr(ctx, "extra", {})
+    again = "packaging" in extra.get("forced", ()) and not extra.get("edit_render")  # asked for by hand: a new picture
+    try:
+        if not again and out.is_file() and read_json(note).get("prompt") == prompt:
+            return out
+    except (OSError, ValueError, AttributeError):
+        pass
+    path, mock = ctx.seats.image(prompt, out, stage="packaging")
+    if not mock and Path(path) == out:
+        write_json(note, {"prompt": prompt})
     return Path(path)
 
 

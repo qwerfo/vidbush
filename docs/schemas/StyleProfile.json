@@ -387,6 +387,11 @@
           "default": true,
           "title": "Effects",
           "type": "boolean"
+        },
+        "picture_sounds": {
+          "default": false,
+          "title": "Picture Sounds",
+          "type": "boolean"
         }
       },
       "title": "SoundStyle",

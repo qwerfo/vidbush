@@ -1140,3 +1140,143 @@ of the fitting time and the original judge 93%.
 - The hybrid comparison (Step 5) was not run: it needed a balance over 9 USD, and Wellflow held 7.54.
 - The test set: C:/projects/vidbush_worktrees/judge_marks (100 pairs, eight films, two blind markers and a third for the 15 rows they disagreed on; report with scripts/judge_blind_replay.py). Kept outside the repo because it holds third party frames.
 - The reply cache of this lane is on C: (VIDBUSH_REPLY_CACHE_FOLDER in its .env.local), because E: was read only for it.
+
+## Classic planner (parallel2, 2026-12-24, branch classic/planner)
+
+- Cuts and pictures are chosen together (vidbush/shots/placing.py): the narration is cut into the V2 planner's clauses, each seat idea claims the clauses that speak its words, and the cheapest covering inside the pacing limits wins. The old order (slot first, then the best idea of the beat at its midpoint) is kept only for narration without word timings.
+- One shot per subject, not per beat: the seat writes two picture ideas per beat of about 10 s, which is already 12 shots a minute, so no idea has to be invented to keep the pace.
+- Words nobody claims let the picture before them run on, across a beat change too. A subject is made from the words themselves only when they hold a name or a described thing; a lone capitalised word (Texan, Allied) is no name.
+- Code-built ideas speak only for beats the seat left empty, and one that names nothing ("Archival footage of people, 1950s") is never planned.
+- The planner weights were swept on both films (shot length 1.1 to 3.0, repeat 0.8 to 1.3). Shares moved by 2 points, so the first values stay: they are not fitted to the films.
+- A second view of the right subject is kept over a first view of the sentence next to it, so avoid_repeats may leave two shots of one idea in a row with another framing (Adam's rule allows two).
+- test_overlay_text now allows a label TEXT_LATE_S (1.0 s) after its word, the rule's own constant; it had 0.5 s and passed by where the cuts fell.
+- A clause too long for one shot is cut at the start of a phrase ("with", "which", "and"), never between a verb and its object.
+- A picture gets no credit for the words before its own: opening early on the next sentence's subject was half of the wrong shots left.
+- Graphics are read from the narration by code (shots/graphics.py), not written by a model: a number on screen is always one the narrator says.
+- Every planned graphic is a panel over the picture (table, chart, timeline, route map). They need no picked picture, so they are complete at planning time. Number over footage, split comparison, name card and slideshow need pictures chosen after sourcing, and stay with the judge.
+- A single number is a one row table: the number as title, what it counts below it. It is the existing layout that reads as a number card in a panel.
+- Graphics are chosen before the cuts, and no cut may fall inside one, because a panel cannot live across a cut.
+- At least 5 s of plain picture between two graphics; a kind repeated in a row is worth less, so kinds alternate.
+- About one graphic in three changes size (opens large and settles, or grows from a corner), never two in a row, never the first.
+- An overlay whose number the script never says and no fact card states is dropped ("About 7.6 meters tall" for twenty-five feet: a conversion is a new number).
+- The code-built bar chart is no longer forced into every film: on Alaska it compared mushers, dogs and degrees. A comparison needs one measure and two named things.
+- A name the voice script respells (Leel for Lille) is not shown, because the panel would show the respelling.
+- A distance goes on a map only when it fits the route drawn; otherwise the map stands without it.
+- Shots under a graphic run up to 10 s; the others are a little shorter so the film keeps its cuts per minute.
+- Two pictures follow each other in the order their words are spoken, also when both belong to one long clause.
+- Two things measured in the same sentence frame are compared by the words that differ ("a cup of arabica carries", "a cup of robusta carries"), and a list may start inside its sentence after "with", "from" or "of". An invented film on coffee showed both were missed when the things have no capital letter.
+- A place the offline gazetteer does not know gets no map. A wrong dot is worse than none.
+- A date with no place stays a plain text over the picture. As a timeline panel it was one dot on a line, and with no room beside the faces the renderer showed it as an almost empty full frame.
+- A share keeps its label until the words that explain it are said ("82%, Not served by roads").
+- After the blind check of 16 rendered graphics (a reader who had not seen the code):
+  - a graphic opens large only when its words do not name what the picture shows; else it stays a panel;
+  - a number says what it counts ("338,000 men, Back in England", "82% of communities", "200 pounds a day"), and an unlabelled count under 100 is not shown;
+  - single things are not set against groups of them (40,000 soldiers against 7 divisions);
+  - a map that would leave out a place its sentence lists is not planned, and a sea route whose arc crosses land shows its two places without a line;
+  - a date with its place is one small card, not a timeline: two dates on a line said "Nome" twice and not what happened;
+  - "whole for 3 s" now counts from when the last part is drawn, 0.5 s after its words.
+- After its second round: a loss is called a loss ("145 aircraft lost"), but a hope is not ("might rescue forty-five thousand men" shows only the count); "X, Y and Z combined" is a sum and no list; a route map waits until its line has been whole for 3 s.
+- Lists stay in although the blind reader would drop them ("they only repeat the words"): the task asks for list graphics, so Adam decides on the reel.
+- Measured on the final plan, share of screen time marked by eye: Alaska right 97.8, neighbour 1.4, template 0.7;
+  Dunkirk right 95.1, neighbour 3.8, template 1.1. Every shot changed since the last full sheet was marked, the rest is
+  scaled from the earlier sample of the same reader. Before: right 75.6 and 83.0.
+- A measure that changed ("a voyage of 13,000 miles had shrunk to 5,200") is two bars, Before and After. The demo film
+  showed it was missed. "Rose 40 dollars to 300" is none (40 is the step), nor is "grows from 2 feet to 9" (a range).
+- vidbush/acceptance.py is not in this lane, so it was left alone. Its `map`, `chart` and `inset_map_or_chart` checks read only
+  the old motion and overlay kinds, not `Shot.layout`, so tests/test_integration_demo.py fails those three although the film
+  shows 3 route maps and a chart. The change for the owner is ready: `git apply docs/acceptance_layouts.patch`.
+- For the judge lane: vidbush/judge/qa.py never reads `Shot.layout` (`on_screen`, `animation_share`, `overlay_text_stats`), so the QA
+  report says designed 0 percent for a film full of panels. `python -m vidbush.shots.report` counts them until then.
+## Graphics (parallel3, 2026-12-24, branch graphics/quality)
+
+- Base is the tag trunk-2, the same commit as origin/prod/main and origin/review/opus56 that night. The work ran on Adam's Windows machine in its own worktree, not in the cloud, with at most two drawing processes.
+- The test reel is `python -m vidbush.mg.reel --out DIR`: 342 cases through the real motion stage (placement, drops and all), with only the video writer replaced by a frame sampler. `--bench` measures draw time.
+- A bare place name with namesakes is settled in this order: the map's other places, the states, countries and places the narration names, then size (five times larger). A famous city beats a namesake unless the film is set around the namesake. Anything else drops the map with the reason ("could be in California, Texas"), never a guess.
+- Every drawn text uses the written spelling of a {spoken|shown} pair, on designed layouts and on the older map and chart cards; anchors keep the spoken one because they are matched to the narration.
+- Long labels: shrink to the floor, then wrap (three lines at most), then end after a whole word with a spaced ellipsis, never on "and" or "of". A word wider than its column is hyphenated; one that may not wrap is abbreviated with a full stop. A person's name is never cut to two lines.
+- A plain panel shows every element, stage 2 included; it used to leave them out without a word. A panel too short to grow and still be read for 3 s stays a plain panel with everything in it.
+- The whole graphic is complete for at least 3 s before a panel fades. Elements that would come too late for that enter earlier, 0.2 s apart, in spoken order.
+- While a panel changes size the content swaps in one frame, never a cross-fade: the fade showed every word twice.
+- A panel that expands fills the whole frame when there are no letterbox bars; its content stays above the caption band.
+- Bars in a panel have the label left and the value right above a bar of the panel's full width, so the panel is only as wide as its words. Negative bars grow left from a zero line. A bar without a number is not drawn: the graphic is dropped and flagged.
+- "1.2 million" and "$3bn" are read at their full size, so they compare truly with "800,000".
+- Dated points on a line stand at their years. Values that do not fit are written short (3.4M). A line that goes up and down has its peak in amber; one that only rises or falls, its turning point.
+- A long timeline in a panel runs downward. A panel whose content does not fit at a readable size goes full frame instead of losing its last rows.
+- A map of a single place shows its whole state or country (up to about 12 by 20 degrees), else 4.5 degrees of land around it: a dot on a few miles of coast said nothing.
+- Nothing bounces: markers, dots and numbers ease in and settle.
+- A panel may not touch any letter of burned-in text, and covering part of the subject counts against a position.
+- Smallest type is 38 px (labels) and 42 px (sentences, cells) at 1080p, chosen for a phone; the drawing code raises any smaller request, older map and chart cards included. A test draws every layout and checks it.
+- The source note of an older chart card has its own line under the axis.
+- Documents: a page shown for its look lies tilted over the shot's own picture (blurred, dark); a quoted passage is cut out along its lines and enlarged in front of the page; a marked part is visited in place. Highlights follow the narration words.
+- A passage is laid against each printed column letter by letter, over any number of lines. Every figure must agree exactly, and a "not" on one side only is a refusal: such a passage reads almost the same and means the opposite.
+- A quote that is not found, or is too small in the scan to read, no longer drops the graphic: the page is shown as period colour, nothing is marked and the shot's notes say why. Only a missing or generated document still drops it.
+- A document that enters during a shot comes 2.1 s before its first passage is read, so the page is seen first; the view leaves the whole page after 2 s at most.
+- The source label stands beside the page, or in a strip under it, never on its text.
+- Documents: a view that goes in to a marked part has its source label in a strip under the page, and the page ends above it. A page that docks opens in its own shape, not between grey walls.
+- Maps: in a crowded map a name may touch the route line, but never the dot of another place.
+- Line charts: a larger size that would lay a value on the line is passed over for the largest one that does not.
+- Speed: the paper background is painted with the first frame, so sizes that are only tried cost nothing. Draw cost is compared in processor cycles of the drawing thread, because wall time on a shared machine varied more than tenfold.
+- Two small open models are bundled in assets/models (YuNet faces, MIT, 0.2 MB; YOLOX-nano people, vehicles, ships and animals, Apache 2.0, 3.7 MB): OpenCV's old cascades miss turned heads, caps and second ships. They run on the processor through the OpenCV already installed; without the files the old detector is used.
+- A panel may cover at most 12 percent of any person or thing; when no place is that clear a second round allows 35 percent. Faces, heads and burned-in text stay clear in both rounds.
+- A chart, table or timeline with one line only is dropped, with the picture kept and the shot flagged, when it has no clear place as a panel. This follows the faults list and overrides "goes full frame" for that one case, because one line on a dark full frame reads as an empty screen.
+- A panel opens as tall as the rows named so far and grows downward just before the next row, instead of waiting half empty.
+- One line in a panel is set at 1.5 times the minimum type size and two lines at 1.3 times, unless the panel would become wider than half the frame.
+- A panel leaves when it has stood whole for 3 s and its last word is 0.8 s old, instead of 3.6 s after its last word.
+- A sea route follows the water (shortest way over a raster of the bundled coastlines) and keeps the great circle only where that stays at sea.
+- Suez and Panama are used only when the map's title or labels name the canal or give a year after it opened (1869, 1914). When the way depends on a canal and nothing says which, the two places are shown without a line.
+- Panel clips store one full picture instead of one every 12 frames: same pixels, about a third to a half smaller. Other formats with transparency were tested (PNG, ProRes 4444, FFV1, Ut Video) and were larger or five times slower.
+- Text and boxes are laid on the frame with OpenCV's own 8-bit arithmetic instead of floating point: at most 2 of 255 different, and a table draws in a quarter of the time. This pays for the larger type.
+- When a canal would shorten a sea route by less than a fifth and the words do not mention it, the way without the canal is drawn (New York to Cape Horn).
+- A ring round several lines of a document is a fuller shape than an oval, so its corners never cut the first or last word, and it stays off the line below.
+- Blind comparison, old sheets against new, by two helpers who had not seen the code: 52 pairs, new better in 46, tie in 6, old better in none; the 10 document pairs changed after that were judged again, new better in all.
+- Final state: 2,468 tests passed, 17 skipped, none failed. Drawing all measured clips costs half of what it did; the worst single graphic 1.22 times (limit 1.5).
+## Speed and sound (parallel4, branch speed/sound, 2026-12-24)
+
+### Trunk and tests
+- The lane ran on the laptop, not on a cloud machine. The clean machine is GitHub's Windows runner: every full suite result of this lane is from there.
+- Every push runs the fast tests in six shards at once; the full suite, renders included, runs on request (`gh workflow run tests --ref <branch> -f full=true`). The pull request trigger is gone, because the push already tested the same commit.
+- The CI machine installs espeak-ng, so the 15 narration tests run there too. Only the Remotion render test is skipped.
+- The final audio bitrate test accepts 170 kbit/s: another ffmpeg build averages 178 on a file of 3.6 seconds.
+- A probe result written within one tick of the file clock is read again; before, a pair could be probed and paid for twice.
+
+### Speed
+- The timing model runs the real sourcing and judge code under a virtual clock; only sources, seats, ffmpeg and the line are fake. A second program that imitates the scheduler would have proved nothing about the real one.
+- `--picks serial` and `--picks scheduled` print a fingerprint of picks and calls. The trunk one shot after another and this branch give the same one on three model films.
+- Real run logs on this laptop were read, never changed, to set the delays. The repo is public, so only totals are in it.
+- The model said no outside limit held a film back: a faster line, more stills or more model calls at once each saved almost nothing. What waited was our own four places for second searches.
+- Second searches run 16 shots at once; four of them search and eight download at the same time, as sourcing already did, so no host or provider sees more than before.
+- What a shot sees of its beat is now fixed as in a walk one shot after another. Before, it hung on which thread was quicker, so two runs of one film could differ.
+- First scores are made while other shots still download, only when the judge stage follows in the same run. A run told to stop after sourcing spends nothing on judging.
+- An outage or the cost cap met while judging ahead stays quiet: the judge stage meets the same wall and reports it as before.
+- A shot cutting its frames holds no download place, and its files are cut side by side, eight files at once in all as before.
+- Second searches do not start before sourcing has ended: they share the search budgets, so an early start could change what the later shots find.
+- The stills of the repeat ruling are still made one by one. The model film needs almost none, and making them early could buy a still nobody uses.
+- Finished shots are written to work/sourced until their stage is saved, so a stopped stage does not cut their frames again. An operator who re-sources a shot always gets a new search.
+- A kept shot is used again only under the same brand rules, search settings and own library.
+- A stopped packaging stage keeps the thumbnail background it had bought. `--force packaging` buys a new one.
+- Scores made ahead count only in the run that made them. A later run asks again, free from the reply cache, so a changed judge prompt or model never meets old verdicts.
+- A shot in its second search waits for an earlier shot's still only when that still decides whether a picture can be borrowed.
+- No more than eight shots load preview pictures at once, as before: with sixteen, archive.org would have refused some.
+
+### Sound matched to the picture
+- Off by default (`sound.picture_sounds`). When on, beds chosen from the pictures replace the place beds; music, room tone and graphic effects stay.
+- Evidence is a photograph's title and description and what the judge saw. A video's title counts half, or 0.8 when the narration says the same word. Spoken words alone never bring in a sound.
+- An AI still, an illustration, a refused picture, and a view of a document, map or portrait give no evidence: a sound would sell a made picture as a recording.
+- No table ties a subject to a sound: a sound's subject is the word its own record repeats most, weighed by how rare it is in the library.
+- The earliest year in the picture or the story sets the period; present-day street and public room beds never play over a picture older than 1990.
+- Words of death, disaster or battle near a shot allow only neutral air, and no single effects.
+- A single effect needs the thing and its action in the picture's own evidence, at most one a minute, each sound once a film, 12 dB under the words it overlaps.
+- An archive clip keeps its own sound only when it is steady, holds no tones and has a speech probability of at most 0.25. Film from before 1927 counts as silent.
+- At most three new sounds a film over all its mixes, with what was paid in the plan; none for a loss or for an AI picture.
+- A new sound is stored for the scene it was made for. Another film finds it by its description, never by its subject alone.
+- The list of words that mark a loss is generous (fire, crash, shot, collapse): a false hit costs a sound, a miss would put a cheering crowd under a disaster.
+- Sections cut from long films carry no sound track, so own sound stays rare. Downloading the track for every section would cost every film for a feature that is off.
+
+### Housekeeping
+- `python -m vidbush cleanup` only lists; `--delete` deletes. It keeps what the current shot list, every recorded edit and every other project's shot list name.
+- A film edited before the log named its segments keeps all of them: nobody can tell which ones an undo needs.
+- A film whose folder another project works in through a link is cleaned only when that project is finished and at rest too.
+- A film is finished when every stage is done or skipped. A project whose status says running, or whose shot list cannot be read, is left alone.
+- Each edit now records the segments the film showed before it, so an undo after a clean-up needs no new render.
+- A script refused as too short takes its refused replies out of the reply cache. A film that is stuck already needs two resumes: one to drop them, one to ask again.
+- docs/BRANCHES.md lists the branches; nothing was deleted.

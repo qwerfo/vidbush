@@ -3,6 +3,7 @@ a Gemini role takes another model only once calibrated; Wellflow stops under its
 declining to choose is the answer "none"; Elevate images wait under the hourly credit limit."""
 from __future__ import annotations
 
+import os
 import time
 from typing import Any
 
@@ -76,6 +77,22 @@ def test_a_pair_down_for_balance_is_probed_again_after_the_retry_time(gated, mon
     assert [p.name for p in s.providers_for("judge")] == ["closerouter"]
     assert probed == ["closerouter"] and s.tracker.total_usd == pytest.approx(0.004)
     assert [p.name for p in s.providers_for("judge")] == ["closerouter"] and probed == ["closerouter"]  # saved
+
+
+def test_a_probe_saved_within_one_tick_of_the_file_clock_is_still_seen(gated, monkeypatch) -> None:
+    save = pair_probe.save_entry
+
+    def same_tick(path: Any, key: str, entry: dict[str, Any]) -> None:
+        save(path, key, entry)
+        os.utime(path, (1_000_000_000, 1_000_000_000))
+    monkeypatch.setattr(pair_probe, "save_entry", same_tick)
+    old = _entry(passed=False, error="system_only: SeatUnavailable: http 402 insufficient_balance")
+    s = gated({"closerouter|gemini-3-8-flash": {**old, "at": time.time() - pair_probe.RETRY_S - 1}})
+    probed: list[str] = []
+    monkeypatch.setattr(pair_probe, "probe_pair", lambda spec, *a, **k: probed.append(spec.name) or _entry(price=0.2))
+    for _ in range(2):
+        assert [p.name for p in s.providers_for("judge")] == ["closerouter"]
+    assert probed == ["closerouter"]
 
 
 def test_wellflow_is_not_used_under_its_balance_floor(gated, monkeypatch) -> None:

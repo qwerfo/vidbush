@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 import subprocess
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
@@ -22,10 +22,11 @@ import numpy as np
 from ...models import GENERATED_SOURCES, LayoutSpec
 from .. import easing as ez
 from ..house import DEFAULT, MIN_LABEL_PX, SETTLE_S, House
-from ..textdraw import Sprite, blit, coloured, fit_text, round_rect, text_block, text_sprite, with_shadow, _round_rect_mask
+from ..textdraw import ELLIPSIS, Sprite, blit, coloured, fit_text, round_rect, text_block, text_sprite, with_shadow, _round_rect_mask
 from .timing import Cue
 
 LETTERBOX_RATIO = 2.39
+MAX_LINES = 3  # a label wraps to this many lines before it is cut
 CAPTION_BAND = 0.135  # share of frame height captions use at the bottom when there is no letterbox
 
 
@@ -276,7 +277,6 @@ class LayoutComp:
             x0, y0, x1, y1 = job.frame.visible(self.W, self.H)
             mx, my = 0.07 * self.W, 0.06 * (y1 - y0)
             self.box = (x0 + mx, y0 + my, x1 - mx, y1 - my)
-        self._ground = self.make_ground()
         self.setup()
 
     # sizes and area
@@ -308,17 +308,26 @@ class LayoutComp:
         """House ink ground: soft gradient, faint grain baked in. Subclasses that paint pictures return None."""
         return ink_ground(self.W, self.H, self.house)
 
+    @cached_property
+    def _ground(self) -> Optional[np.ndarray]:
+        return self.make_ground()  # painted with the first frame: a size that is only tried never needs it
+
     def canvas(self, i: int) -> np.ndarray:
         return self._ground.copy() if self._ground is not None else np.zeros((self.H, self.W, 3), np.uint8)
 
     # text
     def label(self, text: str, base: float, color: str = "paper", weight: str = "SemiBold", caps: bool = True,
               max_w: Optional[float] = None, lines: int = 1, floor: float = MIN_LABEL_PX,
-              tracking_em: float = 0.12, shadow: float = 0.0, align: str = "left") -> Sprite:
-        """A text sprite in house type that fits max_w (shrinking to the floor, then wrapping, then ellipsis)."""
+              tracking_em: float = 0.12, shadow: float = 0.0, align: str = "left", most: int = MAX_LINES) -> Sprite:
+        """A text sprite in house type that fits max_w: shrinking to the floor in `lines` lines, then up to
+        `most` lines, and only then cut after a whole word."""
         t = text.upper() if caps else text
+        floor = max(floor, MIN_LABEL_PX)  # no caller can go under what a phone shows readably
         size = self.fs(base, floor)
-        f, ln = fit_text(t, weight, size, max_w or self.bw, lines, self.fs(floor, floor), tracking_em if caps else 0.0)
+        for n in range(lines, max(lines, most) + 1):
+            f, ln = fit_text(t, weight, size, max_w or self.bw, n, self.fs(floor, floor), tracking_em if caps else 0.0)
+            if ELLIPSIS not in ln[-1] and (n > 1 or ln[0].split() == t.split()):
+                break
         tr = (tracking_em if caps else 0.0) * f.size
         col = self.house.rgb(color)
         if len(ln) == 1:

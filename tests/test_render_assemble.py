@@ -64,7 +64,8 @@ def test_assemble_final_and_cache(ready_ctx) -> None:
     assert (v["codec_name"], v["profile"], v["width"], v["height"], v["r_frame_rate"]) == \
         ("h264", "High", 1920, 1080, "30/1")
     assert (a["codec_name"], a["sample_rate"], a["channels"]) == ("aac", "48000", 2)
-    assert 180_000 <= int(a.get("bit_rate", 192_000)) <= 200_000
+    # 192k is asked for; on a 3.6 s file the average an encoder build reaches differs (178k with ffmpeg 8 on CI)
+    assert 170_000 <= int(a.get("bit_rate", 192_000)) <= 200_000
     assert count_frames(final) == round(shotlist.duration * 30) == 109
     report = read_json(ctx.work / "assembly.json")
     assert report["durations_match"] and abs(report["video_duration"] - report["audio_duration"]) <= 1 / 30

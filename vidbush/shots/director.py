@@ -4,9 +4,10 @@ Layer one gathers visual ideas per beat from the director seat (validated:
 pydantic, map coordinates checked against the gazetteer, chart numbers
 checked against fact cards; every call sees the script summary, the previous
 two chunks' ideas, the anchors so far and the next beat, see seat.py) merged
-with heuristic ideas so every beat has footage and still ideas. Layer two is the pacing engine, which plans
-typed slots over [0, narration.duration + 1.0]; each slot takes the best
-unused idea of its family from the beat at its midpoint. rules.py then
+with heuristic ideas so every beat has footage and still ideas. Layer two (placing.py) cuts the narration at
+its clauses and gives each shot the idea whose words are spoken in it, inside the profile's pacing limits;
+without word timings the pacing engine lays typed slots instead and each takes the best unused idea of the
+beat at its midpoint. rules.py then
 polishes the sequence and times every text overlay to the words it belongs to.
 """
 from __future__ import annotations
@@ -24,7 +25,9 @@ from ..util import NullLogger
 from . import ideas as I
 from .assembler import FAMILY, _Assembler, ai_prompt, overlap, prompt_subject, signature  # noqa: F401 re-exported
 from .assembler import map_conflict, picture_anchor_misses, shown_graphics
+from .graphics import attach, holds, plan_graphics, spoken_values, unproven_number
 from .pacing import EPS, Anchor, plan_slots
+from .placing import Claims, word_slots
 from .rules import CUE_EARLY_S, CUE_LATE_S, MG_HOLD_MAX_S
 from .seat import (OVERLAY_KINDS, SYSTEM, check_chart, director_ideas,  # noqa: F401 re-exported
                    director_prompt, validate_idea, verify_map)
@@ -50,15 +53,26 @@ def build_shotlist(project: Project, script: Script, narration: Narration, resea
     llm = director_ideas(script, spans, research, profile, brand, seats, log,
                          work if work is not None and work.is_dir() else None)
     ideas = merge_ideas(llm, bcs, research, profile.palette)
+    dropped = drop_unproven(ideas, narration, research)
+    if dropped:
+        log.info("on-screen numbers nobody says or sourced dropped", texts=dropped)
     top10 = profile.top10 or script.format == VideoFormat.top10
     anchors = structural_anchors(script, spans, profile, top10, total, topic)
     exempt = card_exempt_ranges(script, spans, profile, anchors)
-    slots = plan_slots(total, profile, rng, narration.words, scene_starts(script, spans), anchors, exempt)
-    ctx = _Assembler(script, spans, bcs, ideas, profile, rng, narration.words)
+    if narration.words and spans:
+        cuts = scene_starts(script, spans)
+        graphics = plan_graphics(script, narration, spans, ideas, [(a.start, a.start + a.duration) for a in anchors], cuts)
+        claims = Claims(script, narration, spans, ideas, len(ideas_of_seat(ideas, llm)), bcs)
+        slots = word_slots(total, profile, rng, claims, cuts, anchors, holds(graphics))
+    else:  # no word timings: slots by pacing alone, ideas by beat
+        claims, graphics = None, []
+        slots = plan_slots(total, profile, rng, (), scene_starts(script, spans), anchors, exempt)
+    ctx = _Assembler(script, spans, bcs, ideas, profile, rng, narration.words, claims)
     shots = ctx.assign(slots)
     shots = apply_rules(shots, ctx.ideas, ctx.idea_of, profile, ctx.rebind, ctx.overlay_for, ctx.choose,
                         frozenset(ctx.locked), overlay_pool=ctx.overlay_pool, footage_for=ctx.footage_for)
-    ensure_chart(shots, ctx, spans, log)
+    if claims is None:  # with word timings the charts come from the words (graphics.py)
+        ensure_chart(shots, ctx, spans, log)
     off_cue = cards_on_cue(shots, narration.words, spans, profile, ctx.ideas, ctx.rebind, ctx.footage_for,
                            ctx.overlay_for, frozenset(ctx.locked))
     if off_cue:
@@ -72,11 +86,14 @@ def build_shotlist(project: Project, script: Script, narration: Narration, resea
                                      frozenset(ctx.locked))
     if repeats:
         log.info("cards that repeat nearby narration moved onto footage", cards=repeats)
-    time_overlays(shots, narration.words, frozenset(ctx.locked), overlay_offers(ctx.ideas, spans),
+    offers = [i for i in ctx.ideas if claims is None or i.motion is None or i.motion.kind not in CHART_KINDS]
+    time_overlays(shots, narration.words, frozenset(ctx.locked), overlay_offers(offers, spans),
                   round(len(shots) * profile.animation_target()["overlay_shots"] / 100.0))
     guarded = screen_guard(shots, ctx.ideas, ctx.rebind, ctx.footage_for, frozenset(ctx.locked))
     if guarded:
         log.info("screen guard: repeated, crowded or unshown graphics and labels removed", shots=guarded)
+    lost = attach(shots, graphics, frozenset(ctx.locked), narration.words)
+    log.info("designed graphics placed", planned=len(graphics), shown=len(graphics) - len(lost), not_shown=lost)
     misses = picture_anchor_misses(shots, ctx.ideas, narration.words, spans)
     log.info("pictures placed on their words", picture_shots=sum(s.type != ShotType.motion_graphic for s in shots),
              anchor_misses=len(misses))
@@ -85,6 +102,24 @@ def build_shotlist(project: Project, script: Script, narration: Narration, resea
     log.info("shot list built", shots=len(sl.shots), ideas=len(ctx.ideas), llm_ideas=len(llm),
              duration=sl.duration, top10=top10)
     return sl, DirectorPlan(ideas=ctx.ideas)
+
+
+def drop_unproven(ideas: list[VisualIdea], narration: Narration, research: Optional[Research]) -> list[str]:
+    """Remove every overlay and card that shows a number the script never says and no fact card states."""
+    said, out = spoken_values(narration.words), []
+    for idea in ideas:
+        for field in ("overlay", "motion"):
+            why = unproven_number(getattr(idea, field), said, research) if narration.words else ""
+            if why:
+                out.append(why)
+                setattr(idea, field, None)
+    return out
+
+
+def ideas_of_seat(ideas: list[VisualIdea], llm: list[VisualIdea]) -> list[VisualIdea]:
+    """The seat's ideas that merge_ideas kept (they come first in the merged list)."""
+    seat = {id(i) for i in llm}
+    return [i for i in ideas if id(i) in seat]
 
 
 def overlay_offers(ideas: list[VisualIdea], spans: dict[str, tuple[float, float]]) -> list[tuple[tuple[float, float], Any]]:

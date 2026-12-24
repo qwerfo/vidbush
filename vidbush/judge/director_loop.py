@@ -26,7 +26,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 from .. import prompt_set
 from ..providers.base import ProviderError
@@ -136,9 +136,11 @@ def judge_and_select(shotlist: ShotList, ctx: Any) -> ShotList:
         return pick_shotlist(shotlist, ctx)
     threshold = float(ctx.settings.judge.threshold)
     active = [s for s in shotlist.shots if s.type != ShotType.motion_graphic]
-    _seed_ai(active, ctx)
-    todo = [(s, c) for s in active for c in s.candidates if c.score is None]
-    refused = _prefilter_and_score(todo, ctx) or []
+    ahead = getattr(ctx, "extra", {}).pop("judged_ahead", None)  # first scores made while sourcing ran (judge/ahead.py)
+    asked = ahead.asked if ahead else set()
+    _seed_ai([s for s in active if s.id not in asked], ctx)
+    todo = [(s, c) for s in active for c in s.candidates if c.score is None and c.id not in asked]
+    refused = (ahead.refused if ahead else []) + (_prefilter_and_score(todo, ctx) or [])
     # a generic http 400 or 404 is a refusal too: when no picture of these shots has a score, the seat is broken, not
     # the pictures (a local reject, the same text as reason and reject, never reached the judge)
     if len(refused) > 1 and not any(c.score is not None and c.judge_reason != c.reject_reason
@@ -147,9 +149,8 @@ def judge_and_select(shotlist: ShotList, ctx: Any) -> ShotList:
     for s in active:
         s.attempts = max(s.attempts, 1)
     failing = [s for s in active if not _passing(s, threshold)]
-    with ThreadPoolExecutor(max_workers=RESOLVE_WORKERS) as pool:
-        notes = dict(zip([s.id for s in failing], pool.map(
-            lambda s: _resolve(s, ctx, threshold, _beat_siblings(shotlist.shots, s)), failing)))
+    from .ahead import resolve_all
+    notes = resolve_all(failing, shotlist.shots, ctx, threshold)
     _select_all(shotlist, ctx, threshold, notes)  # stills the walk will ask for are made ahead inside
     for s in active:
         if s.type == ShotType.ai_video:
@@ -164,11 +165,12 @@ def judge_and_select(shotlist: ShotList, ctx: Any) -> ShotList:
 
 # ---------------------------------------------------------------- helpers: scoring state
 
-def _prefilter_and_score(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: Optional[int] = None) -> list[str]:
+def _prefilter_and_score(pairs: list[tuple[Shot, Candidate]], ctx: Any, workers: Optional[int] = None,
+                         **kw: Any) -> list[str]:
     """Local pre-filter first (hard rejects get score 0), then the vision judge on what is still unscored.
     Returns the ids the judge refused."""
     apply_prefilter([c for _, c in pairs], ctx.settings, ctx.log)
-    return score_many([(s, c) for s, c in pairs if c.score is None], ctx, workers=workers)
+    return score_many([(s, c) for s, c in pairs if c.score is None], ctx, workers=workers, **kw)
 
 
 def _clean(c: Candidate, shot: Shot) -> bool:
@@ -221,16 +223,17 @@ def _seed_ai(shots: list[Shot], ctx: Any) -> None:
     if not todo:
         return
 
-    def one(shot: Shot) -> None:
-        try:
-            add_ai(shot, ctx)
-        except Exception as e:  # noqa: BLE001  one refused prompt must not sink the stage
-            if _is_outage(e):
-                raise
-            ctx.log.warn("planned AI still failed", shot=shot.id, error=str(e)[:300])
-
     with ThreadPoolExecutor(max_workers=RESOLVE_WORKERS) as pool:
-        list(pool.map(one, todo))
+        list(pool.map(lambda s: seed_still(s, ctx), todo))
+
+
+def seed_still(shot: Shot, ctx: Any) -> None:
+    try:
+        add_ai(shot, ctx)
+    except Exception as e:  # noqa: BLE001  one refused prompt must not sink the stage
+        if _is_outage(e):
+            raise
+        ctx.log.warn("planned AI still failed", shot=shot.id, error=str(e)[:300])
 
 
 def add_ai(shot: Shot, ctx: Any, prompt: Optional[str] = None, reuse: bool = True) -> Optional[Candidate]:
@@ -279,8 +282,10 @@ def in_opening(shot: Shot) -> bool:
     return shot.start < AI_OPENING_S - 1e-6
 
 
-def _resolve(shot: Shot, ctx: Any, threshold: float, siblings: Sequence[Shot] = ()) -> list[str]:
-    """Run further attempts on a failing shot. Returns notes for judge_notes.
+def _resolve(shot: Shot, ctx: Any, threshold: float, siblings: Sequence[Shot] = (),
+             searched: Callable[[], None] = lambda: None) -> list[str]:
+    """Run further attempts on a failing shot. Returns notes for judge_notes. searched is called once no more real
+    pictures will be added (ahead.resolve_all).
 
     A shot with a real candidate at or above REAL_BAR may requery but is never converted to an AI still:
     the real one wins selection anyway, so the still would only cost generation time and credits. Nor is
@@ -293,6 +298,7 @@ def _resolve(shot: Shot, ctx: Any, threshold: float, siblings: Sequence[Shot] = 
             shot.attempts += 1
             if shot.attempts == 2 and shot.type in SOURCED_TYPES:
                 notes.append(_requery(shot, ctx))
+                searched()
                 continue
             if _ai_tried(shot):
                 break  # add_ai already spent the AI retries on this shot

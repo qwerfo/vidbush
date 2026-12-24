@@ -2,13 +2,15 @@
 
 Each follows the pictures.py pattern: setup() measures and builds sprites once, draw() places them from
 the cues, nothing shows before the first cue. Type goes through fs() at the house floors (cells and labels
-40 px, titles 56 px full frame and 40 px in a panel), so a panel is as readable as the full layout.
+42 px, titles 56 px full frame and 42 px in a panel), so a panel is as readable as the full layout.
 setup() also records `need`, the content size (w, h) it needs at those floors, and `ok` (no text had to
 be cut), which panel_share() uses to choose a panel size that fits its own content.
 
 Values are never false at a readable moment: a bar's value shows only once the bar has reached its true
 length, a point's value only once the line has reached it. The largest bar, or the turning point of a
-line, is amber from the moment it is spoken; the rest are paper fading to muted.
+line, is amber from the moment it is spoken; the rest are paper fading to muted. Bars always start at zero
+(a negative one grows to the left of it), a dated line spaces its points by their years, and every value is
+written beside its own mark: there is no legend to look up.
 """
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ import math
 import re
 from typing import Any, Optional, Sequence
 
+import cv2
 import numpy as np
 
 from ...models import LayoutKind, LayoutSpec
@@ -27,7 +30,12 @@ from .base import LayoutComp, LayoutJob
 from .panel import NEVER
 from .timing import Cue
 
+PANEL_ROOM = 0.84  # share of the tallest panel its content may take (the rest is margin and SLACK)
 SLACK = 1.08  # panels get this much room over their measured need, so content breathes
+FEW = {1: 1.5, 2: 1.3}  # a panel with this many lines of content sets them this much larger than the floors
+FEW_MAX_W = 0.5  # unless the panel would become wider than this share of the frame
+GROW_S, GROW_APART_S = 0.35, 0.8  # a panel grows for its next row this fast; rows closer than this come as one
+ROWS = ("bar", "point", "row", "event")  # the roles that are lines of content
 HIDDEN = NEVER / 2  # a cue at or after this is never shown (stage 2 while a panel): left out of the layout
 _NUM = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
 _YEAR = re.compile(r"(?<!\d)(\d{4})(?!\d)")
@@ -44,14 +52,75 @@ def tidy_value(val: str) -> str:
     return re.sub(r"(?<=\d)(?=[^\W\d_]{3,})", " ", val)
 
 
+_SCALE = {"thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12, "k": 1e3, "mn": 1e6, "bn": 1e9, "tn": 1e12}
+_SCALED = re.compile(r"\s?(thousand|million|billion|trillion|k|mn|bn|tn)\b", re.I)
+
+
+def _scale(val: str, end: int) -> tuple[float, int]:
+    """(factor, where it ends) of the size word after a number: '1.2 million', '$3bn', '$5M' (a bare m is metres)."""
+    m = _SCALED.match(val, end)
+    if m:
+        return _SCALE[m.group(1).lower()], m.end()
+    if re.match(r"[MBT]\b", val[end:]) or (re.search(r"[$£€]", val[:end]) and re.match(r"m\b", val[end:])):
+        return {"M": 1e6, "B": 1e9, "T": 1e12}[val[end].upper()], end + 1
+    return 1.0, end
+
+
+def compact_value(shown: str) -> str:
+    """'3,400,000 people' -> '3.4M people', for a value that does not fit in full; under 10,000 unchanged."""
+    m = _NUM.search(shown)
+    if not m:
+        return shown
+    f, end = _scale(shown, m.end())
+    v = float(m.group().replace(",", "")) * f
+    for div, suf in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if abs(v) >= max(div, 1e4):
+            q = abs(v) / div
+            num = f"{q:.{0 if q >= 100 else 1 if q >= 10 else 2}f}"
+            num = num.rstrip("0").rstrip(".") if "." in num else num
+            return f"{shown[:m.start()]}{'-' if v < 0 else ''}{num}{suf}{shown[end:]}"
+    return shown
+
+
+def without_unit(shown: str) -> str:
+    """'158,000 men' -> '158,000' (a unit written as a word; signs like % and $ stay)."""
+    m = _NUM.search(shown)
+    return shown if m is None else re.sub(r"\s+[^\W\d_]{2,}.*$", "", shown) if _scale(shown, m.end())[0] == 1.0 else shown
+
+
+def spread(want: Sequence[float], gaps: Sequence[float], lo: float, hi: float) -> list[float]:
+    """Positions from lo to hi as near to `want` as neighbours at least gaps[i] apart allow (even steps when
+    they do not all fit)."""
+    xs, n = list(want), len(want)
+    for i in range(1, n):
+        xs[i] = max(xs[i], xs[i - 1] + gaps[i - 1])
+    if n > 1 and xs[-1] > hi:
+        xs[-1] = hi
+        for i in range(n - 2, -1, -1):
+            xs[i] = min(xs[i], xs[i + 1] - gaps[i])
+        if xs[0] < lo - 0.5:
+            xs = [lo + (hi - lo) * i / (n - 1) for i in range(n)]
+    return xs
+
+
+def by_year(years: Sequence[Optional[int]], lo: float, hi: float) -> list[float]:
+    """Positions from lo to hi in proportion to rising years, else in even steps."""
+    n = len(years)
+    if n < 2:
+        return [(lo + hi) / 2] * n
+    if None not in years and all(a <= b for a, b in zip(years, years[1:])) and years[-1] > years[0]:
+        return [lo + (y - years[0]) / (years[-1] - years[0]) * (hi - lo) for y in years]
+    return [lo + (hi - lo) * i / (n - 1) for i in range(n)]
+
+
 def parse_value(text: str) -> tuple[str, str, Optional[float]]:
-    """'No road: 82%' -> ('No road', '82%', 82.0). No colon: the whole text is the label."""
+    """'No road: 82%' -> ('No road', '82%', 82.0); '1.2 million' is 1200000. No colon: the whole text is the label."""
     label, sep, val = (text or "").rpartition(":")
     if not sep:
         label, val = text or "", ""
     val = tidy_value(val.strip())
     m = _NUM.search(val)
-    return label.strip(), val.strip(), float(m.group().replace(",", "")) if m else None
+    return label.strip(), val.strip(), float(m.group().replace(",", "")) * _scale(val, m.end())[0] if m else None
 
 
 def parse_event(text: str) -> tuple[str, str, Optional[int]]:
@@ -64,12 +133,13 @@ def parse_event(text: str) -> tuple[str, str, Optional[int]]:
 
 
 def chart_emphasis(values: Sequence[float], line: bool) -> int:
-    """Index to emphasise: the largest bar; on a line the point with the largest change of slope (the peak
-    when there are fewer than three points or the line is straight). -1 when empty."""
+    """Index to emphasise: the largest bar; the peak of a line that goes up and down; on one that only rises or
+    only falls the point where its slope changes most (its highest when it is straight). -1 when empty."""
     if not values:
         return -1
     peak = int(np.argmax(values))
-    if not line or len(values) < 3:
+    steps = [b - a for a, b in zip(values, values[1:])]
+    if not line or len(values) < 3 or (min(steps) < 0 < max(steps)):
         return peak
     d = [abs((values[i + 1] - values[i]) - (values[i] - values[i - 1])) for i in range(1, len(values) - 1)]
     k = int(np.argmax(d))
@@ -115,8 +185,8 @@ def _fill(frame: np.ndarray, x0: float, y0: float, x1: float, y1: float, col: Se
     c = np.array(col[:roi.shape[2]], np.float32)
     if a >= 0.997:
         roi[...] = c.astype(np.uint8)
-    else:
-        roi[...] = (roi.astype(np.float32) * (1 - a) + c * a).astype(np.uint8)
+    else:  # one table lookup per channel: the colour is the same everywhere
+        roi[...] = cv2.LUT(roi, (np.arange(256, dtype=np.float32)[:, None] * (1 - a) + c * a).astype(np.uint8)[None])
 
 
 def _mix(a: Sequence[int], b: Sequence[int], u: float) -> tuple[int, int, int]:
@@ -152,28 +222,38 @@ class DataComp(LayoutComp):
                     NEVER if hide and e.stage == 2 else 0.0, True, e.stage) for i, e in enumerate(spec.elements)]
         job = LayoutJob(spec=spec, cues=cues, duration=1.0, width=W, height=H, extra={**(extra or {}), "_no_zoom": True})
         (w, h), (mw, mh) = cls.share_start, cls.share_max
+        if sum(e.role in ROWS for e in spec.elements) <= 2:  # little to say: no room beyond what it takes
+            w, h = 0.24 if spec.title.strip() else 0.16, 0.12
 
         def make(a: float, b: float) -> "DataComp":
             return cls(job, int(W * a) // 2 * 2, int(H * b) // 2 * 2, True)
 
         c = make(w, mh)
         for _ in range(8):
-            if c.need[0] * SLACK <= c.bw + 0.5 or w >= mw:
+            if (c.ok and not c.tight and c.need[0] * SLACK <= c.bw + 0.5) or w >= mw:
                 break
-            w = min(mw, w + (c.need[0] * SLACK - c.bw) / W + 0.004)
+            w = min(mw, w + max(0.0 if c.ok and not c.tight else 0.03, (c.need[0] * SLACK - c.bw) / W + 0.004))
             c = make(w, mh)
+        if c.grow > 1.0 and w > FEW_MAX_W and not job.extra.get("_plain"):  # larger type would take half the picture
+            return cls.panel_share(spec, {**(extra or {}), "_plain": True})
         c = make(w, h)
         for _ in range(8):
-            if c.need[1] * SLACK <= c.bh + 0.5 or h >= mh:
+            if (c.ok and not c.tight and c.need[1] * SLACK <= c.bh + 0.5) or h >= mh:
                 break
-            h = min(mh, h + (c.need[1] * SLACK - c.bh) / H + 0.004)
+            h = min(mh, h + max(0.0 if c.ok and not c.tight else 0.03, (c.need[1] * SLACK - c.bh) / H + 0.004))
             c = make(w, h)
         return round(w, 3), round(h, 3)
 
+    grow = 1.0  # FEW, for this content
+    steps: list[tuple[float, float]] = []  # (when a row appears, where it ends): a panel is as tall as its rows so far
     z = 1.0  # zoom over the design sizes; setup() picks the largest that fits the box
+    tight = False  # readable, but a larger panel would be better
+    full_zoom = 1.0  # how far a full frame with little content may grow past the design sizes
 
     def fs(self, base: float, floor: float = MIN_LABEL_PX) -> int:
         """Design px times the zoom, never under the floor of the output frame."""
+        if self.panel:
+            floor *= self.grow
         return int(round(max(base * self.k * self.z, floor * self.OH / 1080.0)))
 
     def fits(self) -> bool:
@@ -181,21 +261,58 @@ class DataComp(LayoutComp):
         return self.ok and self.need[0] <= self.bw + 0.5 and self.need[1] <= self.bh + 0.5
 
     def setup(self) -> None:
-        """Lay out at the largest zoom that fits: design sizes (cells 64, title 72 at a full 1080 frame) are
-        the cap, the floors the minimum. panel_share() sizes at zoom 1 (the floors in a small panel)."""
+        """Few lines are set larger (FEW); in a box too small for that, at the floors."""
+        few = sum(self.spec.elements[c.index].role in ROWS and _live(c) for c in self.job.cues) \
+            + len(self.job.extra.get("history") or [])
+        self.grow = 1.0 if self.job.extra.get("_plain") else FEW.get(few, 1.0)
+        self._fill()
+        if self.panel and self.grow > 1.0 and not self.fits() and not self.job.extra.get("_no_zoom"):
+            self.grow = 1.0
+            self._fill()
+
+    def _fill(self) -> None:
+        """Lay out at the largest zoom that fits: design sizes (cells 64, title 72 at a full 1080 frame, times
+        full_zoom) are the cap, the floors the minimum. panel_share() sizes at zoom 1 (the floors in a small panel)."""
         zmax = 1.0 if self.job.extra.get("_no_zoom") else max(1.0, (self.OH / 1080.0) / max(self.k, 1e-6))
-        z = zmax
+        if self.W >= 0.7 * self.job.width:  # full frame, or the opening size of a panel that docks
+            zmax *= self.full_zoom
+        z, close = zmax, 0.0
         while True:
             self.z = z
             self._layout()
-            if z <= 1.0 or (self.ok and not self.shrunk and self.used_h <= self.bh + 0.5):
+            if self.ok and not self.shrunk and self.used_h <= self.bh + 0.5:
+                if not self.tight:
+                    break
+                close = close or z  # fits, with a value on its line: smaller type may clear it
+            if z <= 1.0:
+                if self.tight and close:
+                    self.z = close
+                    self._layout()
                 break
             z = max(1.0, z * 0.93)
         self.dx = max(0.0, (self.bw - self.used_w) / 2)
         self.dy = 0.0 if self.fills else max(0.0, (self.bh - self.used_h) / 2)
 
+    def open_to(self, t: float) -> float:
+        """How much of the panel's height its content takes at t: it opens with its first row and grows for the next,
+        rather than standing half empty until the words come."""
+        if len(self.steps) < 2:
+            return self.H
+        rows = sorted(self.steps)
+        below = self.H - max(b for _, b in rows)
+        at, y = rows[0]
+        h: Optional[float] = None
+        for a, b in rows[1:] + [(NEVER, 0.0)]:
+            if a - at < GROW_APART_S:
+                y = max(y, b)
+                continue
+            h = y if h is None else ez.lerp(h, max(h, y), ez.ease_in_out_cubic(ez.progress(t, at - GROW_S, at)))
+            at, y = a, max(y, b)
+        return min(float(self.H), h + below)
+
     def _layout(self) -> None:
         self.ok = True
+        self.steps = []
         self.shrunk = self.fills = False
         self.need = [0.0, 0.0]
         self.t0 = min((c.appear for c in self.job.cues if _live(c)), default=NEVER)
@@ -228,11 +345,12 @@ class DataComp(LayoutComp):
             align: str = "left") -> Sprite:
         """Text fitted to max_w: shrink to the floor, wrap to `lines`; a cut (ellipsis) marks the layout not ok."""
         t = text.upper() if caps else text
+        floor = max(floor, MIN_LABEL_PX)
         want = self.fs(base, floor)
         f, ln = fit_text(t, weight, want, max_w or self.bw, lines, self.fs(floor, floor), tracking_em)
         if f.size < want:
             self.shrunk = True
-        if ELLIPSIS not in t and any(ELLIPSIS in s for s in ln):
+        if re.sub(r"[\s-]", "", "".join(ln)) != re.sub(r"[\s-]", "", t):  # cut or abbreviated
             self.ok = False
         tr = tracking_em * f.size
         col = self.house.rgb(color)
@@ -276,7 +394,7 @@ class DataComp(LayoutComp):
 class Chart(DataComp):
     """Bars from a zero baseline growing on their words, or a line drawn point by point."""
 
-    share_start = (0.32, 0.34)
+    share_start = (0.28, 0.30)
 
     def build(self) -> None:
         bars = [x for x in self.job.els("bar") if _live(x[2])]
@@ -285,8 +403,10 @@ class Chart(DataComp):
         self.items: list[dict[str, Any]] = []
         for _i, e, c in (bars or pts):
             lab, shown, num = parse_value(e.text)
+            if num is None:  # a bar of no length would be a false statement
+                self.job.missing.append(f"chart value '{e.text[:40]}' has no number")
             self.items.append({"lab": lab, "shown": shown, "v": num if num is not None else 0.0, "cue": c})
-        self.emph = chart_emphasis([it["v"] for it in self.items], self.line)
+        self.emph = chart_emphasis([it["v"] if self.line else abs(it["v"]) for it in self.items], self.line)
         if self.items:
             (self._build_line if self.line else self._build_bars)()
 
@@ -298,10 +418,48 @@ class Chart(DataComp):
         return max((it["vs"].w for it in self.items if it["vs"] is not None), default=0)
 
     # bars
-    def _build_bars(self) -> None:
-        """Up to three bars: label above each bar. Four or more: labels in a column left of the bars, so
-        the chart stays short enough for a panel."""
+    def _build_stacked(self) -> None:
+        """Label left and value right above a bar of the full width: a panel no wider than its longest label
+        and value need, and one zero line that negative bars grow left from."""
         n = len(self.items)
+        fl, fv = font("Medium", self.fs(MIN_BODY_PX, MIN_BODY_PX)), font("Bold", self.fs(44, MIN_BODY_PX))
+        vw = self._value_sprites(60, MIN_BODY_PX)
+        gx, self.lgap = self.fs(28, 20), self.fs(10, 7)
+        for it in self.items:
+            it["ls"] = self.txt(it["lab"], 54, MIN_BODY_PX, "Medium", max_w=max(1.0, self.bw - vw - gx), lines=2)
+        vn = max(text_width(it["shown"], fv) for it in self.items)
+        nat = max(text_width(it["lab"], fl) for it in self.items) + gx + vn
+        self.need_w(nat if nat <= 0.36 * self.job.width else
+                    max(0.36 * self.job.width, max(_min2(it["lab"], fl) for it in self.items) + gx + vn))
+        head = [max(it["ls"].h, it["vs"].h if it["vs"] is not None else 0) for it in self.items]
+        thin, mingap = self.fs(30, 18), self.fs(30, 13)
+        avail = self.bh - self.title_h - sum(head) - n * self.lgap
+        self.bt = max(thin, min(self.fs(72, 30), int(avail / n * 0.45)))
+        gap = min(self.fs(80, 28), max(mingap, (avail - n * self.bt) / n)) if n > 1 else 0.0
+        self.need[1] = self.title_h + sum(head) + n * (self.lgap + thin) + mingap * (n - 1)
+        lo, hi = min(0.0, min(it["v"] for it in self.items)), max(0.0, max(it["v"] for it in self.items))
+        self.vmax = max(hi - lo, 1e-9)
+        self.L = self.bw
+        self.x0 = self.box[0] + self.L * -lo / self.vmax
+        y = self.box[1] + self.title_h
+        for it, hh in zip(self.items, head):
+            it["lx"], it["ly"] = self.box[0], y + hh - it["ls"].h
+            it["vx"], it["by"] = self.box[2], y + hh + self.lgap
+            if it["vs"] is not None:
+                it["vy"] = y + hh - it["vs"].h
+            self.steps.append((it["cue"].appear, it["by"] + self.bt))
+            y += hh + self.lgap + self.bt + gap
+        self.used_h = y - gap - self.box[1] if n > 1 else y - self.box[1]
+        self.base_w = max(2, self.fs(4, 3)) if lo < 0 else 0  # without negatives the bars start flush with their labels
+        self.axis = (self.items[0]["by"] - self.fs(8, 5), self.items[-1]["by"] + self.bt + self.fs(8, 5))
+
+    def _build_bars(self) -> None:
+        """In a panel of up to five, or with negative values: stacked. Else up to three bars have their label
+        above, and four or more have a column of labels left of them."""
+        n = len(self.items)
+        self.stacked = (self.panel and n <= 5) or any(it["v"] < 0 for it in self.items)
+        if self.stacked:
+            return self._build_stacked()
         inline = n >= 4
         fl = font("Medium", self.fs(MIN_BODY_PX, MIN_BODY_PX))
         ind = self.fs(14, 10)
@@ -348,7 +506,16 @@ class Chart(DataComp):
     def _draw_bars(self, frame: np.ndarray, t: float, ox: float, oy: float) -> None:
         a0, a1 = self.axis
         ga = _ease_in(t, self.t0, 0.4)
-        _fill(frame, self.x0 - self.base_w + ox, a0 + oy, self.x0 + ox, a0 + (a1 - a0) * ga + oy, self.c_paper, 0.9)
+        if self.stacked:  # the full width behind each bar, so a short one reads as a share of the longest
+            for it in self.items:
+                if t >= it["cue"].appear:
+                    _fill(frame, self.box[0] + ox, it["by"] + oy, self.box[2] + ox, it["by"] + self.bt + oy, self.c_paper,
+                          0.09 * _ease_in(t, it["cue"].appear))
+        if self.base_w:
+            m = self.fs(5, 3)  # stacked: the zero line only beside each bar, never through the labels between them
+            for y0, y1 in ([(it["by"] - m, it["by"] + self.bt + m) for it in self.items] if self.stacked else
+                           [(a0, a0 + (a1 - a0) * ga)]):
+                _fill(frame, self.x0 - self.base_w + ox, y0 + oy, self.x0 + ox, y1 + oy, self.c_paper, 0.9 * (ga if self.stacked else 1))
         ce = self.items[self.emph]["cue"]
         u = ez.progress(t, ce.appear, ce.appear + 0.4)
         for k, it in enumerate(self.items):
@@ -358,41 +525,106 @@ class Chart(DataComp):
             o = _ease_in(t, c.appear)
             blit(frame, it["ls"], it["lx"] + ox, it["ly"] + oy + self.fs(12, 8) * (1 - o), o)
             end = max(c.word + 0.35, c.appear + 0.5)
-            # a positive value always shows a visible stub, so a tiny bar never reads as a missing one
-            full = max(self.L * max(0.0, it["v"]) / self.vmax, self.bt * 0.6 if it["v"] > 0 else 0.0)
+            # any value but zero shows a visible stub, so a tiny bar never reads as a missing one
+            full = max(self.L * abs(it["v"]) / self.vmax, self.bt * (0.25 if self.stacked else 0.6) if it["v"] else 0.0)
             ln = full * ez.ease_out_cubic(ez.progress(t, c.appear, end))
             col = self.c_accent if k == self.emph else _mix(self.c_paper, self.c_muted, u)
-            _fill(frame, self.x0 + ox, it["by"] + oy, self.x0 + ln + ox, it["by"] + self.bt + oy, col)
+            if it["v"] < 0:
+                _fill(frame, self.x0 - self.base_w - ln + ox, it["by"] + oy, self.x0 - self.base_w + ox, it["by"] + self.bt + oy, col)
+            else:
+                _fill(frame, self.x0 + ox, it["by"] + oy, self.x0 + ln + ox, it["by"] + self.bt + oy, col)
             va = ez.progress(t, end, end + 0.15)  # the true value, only once the bar has its true length
-            if va > 0 and it["vs"] is not None:
+            if va > 0 and it["vs"] is not None and self.stacked:
+                blit(frame, it["vs"], it["vx"] - it["vs"].w + ox, it["vy"] + oy, va)
+            elif va > 0 and it["vs"] is not None:
                 blit(frame, it["vs"], self.x0 + full + self.vgap + ox, it["by"] + (self.bt - it["vs"].h) / 2 + oy, va)
 
     # line
     def _build_line(self) -> None:
         n = len(self.items)
         gx = self.fs(24, 16)
-        slot = self.bw / n
-        fl = font("Medium", self.fs(MIN_LABEL_PX, MIN_LABEL_PX))
+        fl, fv = font("Medium", self.fs(MIN_LABEL_PX, MIN_LABEL_PX)), font("Bold", self.fs(MIN_BODY_PX, MIN_BODY_PX))
         for it in self.items:
-            it["ls"] = self.txt(it["lab"], 44, MIN_LABEL_PX, "Medium", max_w=slot - gx, lines=2, align="center")
-        vw = self._value_sprites(64, MIN_BODY_PX)
+            it["ls"] = self.txt(it["lab"], 44, MIN_LABEL_PX, "Medium", max_w=self.bw / n - gx, lines=2, align="center")
+            it["said"] = it["shown"]
         lab_min = max(_min2(it["lab"], fl) for it in self.items)
-        self.need_w(n * (max(lab_min, vw) + gx))
+        short = max(text_width(without_unit(compact_value(it["shown"])), fv) for it in self.items)
+        self.need_w(max(n * (lab_min + gx), n * 0.7 * (short + gx)))  # neighbouring values can sit above and below
         xl_h = max(it["ls"].h for it in self.items)
-        v_h = max((it["vs"].h for it in self.items if it["vs"] is not None), default=0)
-        g = self.fs(18, 12)
-        self.top = self.box[1] + self.title_h + v_h + g
+        self.lw, self.r, g = max(3, self.fs(6, 4)), self.fs(11, 8), self.fs(18, 12)
+        v_h = fv.size * 1.2 * max(1.0, self.fs(64, MIN_BODY_PX) / fv.size)
+        self.top = self.box[1] + self.title_h + v_h + g + self.r
         self.bottom = self.box[3] - xl_h - g
-        self.need[1] = self.title_h + v_h + g + self.fs(200, 140) + g + xl_h
+        self.need[1] = self.title_h + v_h + 2 * g + self.fs(200, 140) + xl_h
         self.used_h, self.fills = self.need[1], True  # the plot stretches to the box: zoom checked, never centred
         vals = [it["v"] for it in self.items]
         lo, hi = min(0.0, min(vals)), max(vals)
         hi = hi if hi > lo else lo + 1.0
-        for k, it in enumerate(self.items):
-            it["x"] = self.box[0] + slot * (k + 0.5)
-            it["y"] = self.bottom - (it["v"] - lo) / (hi - lo) * (self.bottom - self.top)
-        self.lw = max(3, self.fs(6, 4))
-        self.r = self.fs(11, 8)
+        years = [int(m.group(1)) if (m := _YEAR.search(it["lab"])) else None for it in self.items]
+        best = None
+        # the values in full, else short (3.4M), else the unit on the emphasised one only
+        for write in (lambda s, k: s, lambda s, k: compact_value(s),
+                      lambda s, k: compact_value(s) if k == self.emph else without_unit(compact_value(s))):
+            for k, it in enumerate(self.items):
+                it["shown"] = write(it["said"], k)
+            self._value_sprites(64, MIN_BODY_PX)
+            half = [max(it["ls"].w, it["vs"].w if it["vs"] is not None else 0) / 2 for it in (self.items[0], self.items[-1])]
+            x0, x1 = self.box[0] + half[0], self.box[2] - half[1]
+            gaps = [(a["ls"].w + b["ls"].w) / 2 + gx for a, b in zip(self.items, self.items[1:])]
+            for it, x in zip(self.items, spread(by_year(years, x0, x1), gaps, x0, x1)):
+                it["x"] = x
+                it["y"] = self.bottom - (it["v"] - lo) / (hi - lo) * (self.bottom - self.top)
+            cost, at = self._place_values()
+            if best is None or cost < best[0]:
+                best = (cost, at, [(it["shown"], it["vs"], it["x"]) for it in self.items])
+            if cost < 10:
+                break
+        self.tight = best[0] >= 10  # a value on the line: a larger panel is tried
+        for it, xy, (it["shown"], it["vs"], it["x"]) in zip(self.items, best[1], best[2]):
+            it["vat"] = xy
+            if xy is None:  # no place clear of the other values: left out rather than printed over them
+                self.ok = False
+                note = f"value of {it['lab']} left off the line: no room beside its neighbours"
+                if not self.panel and note not in self.job.notes:
+                    self.job.notes.append(note)
+
+    def _place_values(self) -> tuple[float, list[Optional[tuple[float, float]]]]:
+        """Top left of each value beside its point: above it, else below or to a side, clear of the other values,
+        the points and the line. (cost, positions): 100 for each value with no clear place, 10 for one on the line."""
+        P = np.array([(it["x"], it["y"]) for it in self.items], np.float64)
+        track = np.concatenate([np.linspace(a, b, 48) for a, b in zip(P, P[1:])]) if len(P) > 1 else P
+        gap, pad = self.r * 2.2, self.fs(8, 6)
+        taken: list[tuple[float, float, float, float]] = []
+        out: list[Optional[tuple[float, float]]] = [None] * len(P)
+        total = 0.0
+        for k in sorted(range(len(P)), key=lambda k: k != self.emph):  # the emphasised value chooses first
+            spr = self.items[k]["vs"]
+            if spr is None:
+                continue
+            (x, y), w, h = P[k], spr.w, spr.h
+            valley = 0 < k < len(P) - 1 and P[k - 1][1] < y > P[k + 1][1]
+            spots = [(x - w / 2, y - gap - h), (x - w / 2, y + gap), (x - 0.85 * w, y - gap - h),
+                     (x - 0.15 * w, y - gap - h), (x - 0.15 * w, y + gap), (x - 0.85 * w, y + gap), (x - w - gap, y - h - pad), (x + gap, y - h - pad),
+                     (x - w - gap, y + pad), (x + gap, y + pad)]
+            best = None
+            for j, (a, b) in enumerate(spots):
+                a = min(max(a, self.box[0]), self.box[2] - w)
+                box = (a - pad, b - pad / 2, a + w + pad, b + h + pad / 2)
+                inside = lambda q: (q[:, 0] > box[0]) & (q[:, 0] < box[2]) & (q[:, 1] > box[1]) & (q[:, 1] < box[3])  # noqa: E731
+                if b < self.box[1] + self.title_h - pad or b + h > self.bottom - 2 or inside(P).any() or any(
+                        box[0] < q[2] and box[2] > q[0] and box[1] < q[3] and box[3] > q[1] for q in taken):
+                    continue
+                hit = int(inside(track).sum())
+                c = (10 + hit if hit else 0) + (0.5 if j == 1 and valley else j)
+                if best is None or c < best[0]:
+                    best = (c, (a, b), box)
+            if best is None:
+                total += 100
+                continue
+            total += best[0] if best[0] >= 10 else 0
+            out[k] = best[1]
+            taken.append(best[2])
+        return total, out
 
     def _reach(self) -> list[tuple[float, float]]:
         """(start, end) of the line's travel to each point; point 0 pops on its own cue."""
@@ -435,15 +667,14 @@ class Chart(DataComp):
             blit(frame, it["ls"], it["x"] - it["ls"].w / 2 + ox, self.bottom + self.fs(18, 12) + oy + self.fs(10, 6) * (1 - o), o)
             if t < e - (0.2 if k == 0 else 0.05):
                 continue
-            pop = ez.ease_out_back(ez.progress(t, e - (0.2 if k == 0 else 0.05), e + 0.3), 2.0)
+            pop = ez.ease_out_cubic(ez.progress(t, e - (0.2 if k == 0 else 0.05), e + 0.3))
             emph = k == self.emph
             if emph:
                 disc(frame, P[k][0], P[k][1], self.r * 2.1 * pop, self.c_accent, max(2, self.fs(3, 2)))
             disc(frame, P[k][0], P[k][1], self.r * (1.4 if emph else 1.0) * pop, self.c_accent if emph else self.c_paper)
             va = ez.progress(t, e, e + 0.15)
-            if va > 0 and it["vs"] is not None:
-                vy = P[k][1] - self.r * 2.4 - it["vs"].h
-                blit(frame, it["vs"], P[k][0] - it["vs"].w / 2, vy, va)
+            if va > 0 and it["vs"] is not None and it["vat"] is not None:
+                blit(frame, it["vs"], it["vat"][0] + ox, it["vat"][1] + oy, va)
 
     def draw(self, frame: np.ndarray, t: float) -> None:
         ox, oy = self.off(t)
@@ -459,7 +690,8 @@ class Chart(DataComp):
 class Table(DataComp):
     """Rows appear as they are named; the row being spoken carries an amber left rule and band."""
 
-    share_start = (0.36, 0.32)
+    share_start = (0.30, 0.30)
+    full_zoom = 1.6
 
     def build(self) -> None:
         hd = [x for x in self.job.els("header") if _live(x[2])]
@@ -507,7 +739,14 @@ class Table(DataComp):
             deficit -= cut
             self.shrunk = self.shrunk or cut > 0
         nat_floor = natural(floor_sz)
-        self.need_w(fixed + sum(nat_floor))  # one line per cell at the floor: the panel size to aim for
+        one = fixed + sum(nat_floor)  # one line per cell at the floor: the panel size to aim for
+        if one > 0.4 * self.job.width:  # a wide table takes two lines in its widest cells before the panel grows further
+            f0, h0 = font("Medium", floor_sz), font("SemiBold", floor_sz)
+            two = fixed + sum(max([_min2(r[c], f0) for r in body] + [_min2(hdr[c].upper(), h0, trh * floor_sz)]) for c in range(nc))
+            lines = len(body) + (1 if self.header else 0)
+            if self.title_h + lines * (2.3 * floor_sz + 2 * self.pady) <= PANEL_ROOM * self.share_max[1] * self.job.height:
+                one = max(0.4 * self.job.width, two)
+        self.need_w(one)
         if deficit > 0:
             self.ok = False
         extra = avail - sum(widths)
@@ -539,6 +778,8 @@ class Table(DataComp):
         block = self.hh + sum(self.rh)
         self.need[1] = self.title_h + block
         self.y0 = top
+        ends = np.cumsum([top + self.hh, *self.rh])[1:]
+        self.steps = [(c.appear, float(b)) for (_r, c), b in zip(self.rows, ends)]
         self.used_h = self.title_h + block
         self.used_w = max(self.table_w, self.title_spr.w if self.title_spr is not None else 0)
         self.line_h = max(2, self.fs(2, 2))
@@ -582,9 +823,13 @@ class Table(DataComp):
 @register(LayoutKind.timeline)
 class Timeline(DataComp):
     """A line that gains each event as it is spoken: it extends, a dot pops, date and label settle in.
-    job.extra["history"] holds earlier event texts of the same timeline id, shown from the first frame."""
+    job.extra["history"] holds earlier event texts of the same timeline id, shown from the first frame.
+    In a panel with long labels or many events it runs downward, dates left and labels right of the line: the
+    same words across the page would need a panel too wide to leave any picture."""
 
-    share_start = (0.46, 0.26)
+    share_start = (0.28, 0.26)
+    full_zoom = 1.35
+    DOWN_FROM = 0.42  # a panel that would need more than this share of the frame's width runs downward
 
     def pre_build(self) -> None:
         new = [(e.text, c) for _i, e, c in self.job.els("event") if _live(c)]
@@ -618,7 +863,57 @@ class Timeline(DataComp):
         wmin = max(max(text_width(ev["date"].upper(), fd, 0.06 * fd.size), _min2(ev["lab"], fl)) for ev in evs)
         wnat = max(max(text_width(ev["date"].upper(), fd, 0.06 * fd.size), text_width(ev["lab"], fl)) for ev in evs)
         wone = wnat if wnat < 0.42 * 1180 else wmin  # short labels stay on one line: the panel widens for them
-        self.need_w(max(wone / 0.42, m * wone + gap * (m - 1)))
+        across = max(wone / 0.42, m * wone + gap * (m - 1))
+        self.stem, self.r, self.th = self.fs(22, 16), self.fs(11, 8), max(2, self.fs(4, 3))
+        self.tail = self.fs(60, 30)
+        self.new = [ev for ev in evs if ev["cue"] is not None]
+        self.down = self.panel and across > self.DOWN_FROM * self.job.width
+        if self.down:
+            self._build_down(order, fd, fl)
+        else:
+            self.need_w(across)
+            self._build_across(evs, order, dated, wl, gap)
+        self.last = order[-1]
+        self.hist_ext = max((self.a1 if ev is self.last else ev["x"] + self.tail for ev in evs if ev["cue"] is None),
+                            default=None)
+
+    def _build_down(self, order: list[dict[str, Any]], fd: Any, fl: Any) -> None:
+        """One row per event: date, dot on the line, label (two lines at most). ev["x"] is the place on the line."""
+        W, gx = self.job.width, self.fs(20, 14)
+        dated = max(text_width(ev["date"].upper(), fd, 0.06 * fd.size) for ev in order)
+        fixed = dated + 2 * gx + 2 * self.r
+        one = fixed + max(text_width(ev["lab"], fl) for ev in order)
+        mingap = self.fs(14, 8)
+        two = self.title_h + len(order) * (2.3 * fl.size + mingap)  # tall with every label on two lines
+        self.need_w(one if one <= 0.34 * W or two > PANEL_ROOM * self.share_max[1] * self.job.height else
+                    max(0.34 * W, fixed + max(_min2(ev["lab"], fl) for ev in order)))
+        for ev in order:
+            hist = ev["cue"] is None
+            ev["d_acc"] = ev["d_pap"] = None
+            if ev["date"]:
+                ev["d_acc"], ev["d_pap"] = (self.txt(ev["date"], 60, MIN_BODY_PX, "SemiBold", True, 0.5 * self.bw, 1, col, 0.06)
+                                            for col in ("accent", "muted" if hist else "paper"))
+        self.dw = max((ev["d_pap"].w for ev in order if ev["d_pap"] is not None), default=0)
+        self.axis_x = self.box[0] + (self.dw + gx if self.dw else 0) + self.r
+        self.lab_x = self.axis_x + self.r + gx
+        for ev in order:
+            ev["ls"] = self.txt(ev["lab"], 54, MIN_BODY_PX, "Medium", False, max(1.0, self.box[2] - self.lab_x), 2,
+                                "muted" if ev["cue"] is None else "paper") if ev["lab"] else None
+            ev["one"] = ev["ls"].h / (2 if ev["ls"].h > 1.6 * fl.size * self.fs(54, MIN_BODY_PX) / fl.size else 1) if ev["ls"] else 0
+            ev["bh"] = max(ev["d_pap"].h if ev["d_pap"] is not None else 0, ev["ls"].h if ev["ls"] is not None else 0)
+        n, rows = len(order), sum(ev["bh"] for ev in order)
+        gap = min(self.fs(60, 30), max(mingap, (self.bh - self.title_h - rows) / max(1, n - 1)))
+        self.need[1] = self.title_h + rows + mingap * (n - 1)
+        self.used_h = self.title_h + rows + gap * (n - 1)
+        y = self.a0 = self.box[1] + self.title_h
+        for ev in order:
+            self.steps.append((0.0 if ev["cue"] is None else ev["cue"].appear, y + ev["bh"]))
+            ev["x"] = y + max(ev["one"], ev["d_pap"].h if ev["d_pap"] is not None else 0) / 2
+            y += ev["bh"] + gap
+        self.a1 = y - gap
+
+    def _build_across(self, evs: list[dict[str, Any]], order: list[dict[str, Any]], dated: bool, wl: float, gap: float) -> None:
+        n = len(evs)
         for ev in evs:
             hist = ev["cue"] is None
             if ev["date"]:
@@ -634,7 +929,6 @@ class Timeline(DataComp):
             ev["bh"] = dh + ev["dl"] + (ev["ls"].h if ev["ls"] is not None else 0)
         for rank, ev in enumerate(order):
             ev["above"] = rank % 2 == 0
-        self.stem, self.r = self.fs(22, 16), self.fs(11, 8)
         above = max((ev["bh"] for ev in evs if ev["above"]), default=0)
         below = max((ev["bh"] for ev in evs if not ev["above"]), default=0)
         content = above + self.stem + 2 * self.r + (self.stem + below if below else 0)
@@ -642,30 +936,13 @@ class Timeline(DataComp):
         self.need[1] = self.title_h + content
         self.axis_y = top + above + self.stem + self.r
         self.used_h = self.title_h + content
-        lo, hi = self.box[0] + wl / 2, self.box[2] - wl / 2
-        years = [ev["year"] for ev in order]
-        if n == 1:
-            xs = [(lo + hi) / 2]
-        elif dated and len(set(years)) > 1:
-            xs = [lo + (y - years[0]) / (years[-1] - years[0]) * (hi - lo) for y in years]
-        else:
-            xs = [lo + (hi - lo) * i / (n - 1) for i in range(n)]
-        mind = (wl + gap) / 2  # alternate sides: a neighbour on the same side is two steps away
-        for i in range(1, n):
-            xs[i] = max(xs[i], xs[i - 1] + mind)
-        if n > 1 and xs[-1] > hi:
-            xs[-1] = hi
-            for i in range(n - 2, -1, -1):
-                xs[i] = min(xs[i], xs[i + 1] - mind)
-            if xs[0] < lo:
-                xs = [lo + (hi - lo) * i / (n - 1) for i in range(n)]
-        for ev, x in zip(order, xs):
+        wide = [max(ev["d_pap"].w if ev["d_pap"] is not None else 0, ev["ls"].w if ev["ls"] is not None else 0) for ev in order]
+        lo, hi = self.box[0] + wide[0] / 2, self.box[2] - wide[-1] / 2  # the end labels touch the margins
+        # alternate sides: a neighbour on the same side is two steps away
+        gaps = [(max(wide) + gap) / 2] * (n - 1)
+        for ev, x in zip(order, spread(by_year([ev["year"] if dated else None for ev in order], lo, hi), gaps, lo, hi)):
             ev["x"] = x
-        self.tail = self.fs(60, 30)
-        self.left = self.box[0]
-        self.hist_ext = max((ev["x"] + self.tail for ev in evs if ev["cue"] is None), default=None)
-        self.new = [ev for ev in evs if ev["cue"] is not None]
-        self.th = max(2, self.fs(4, 3))
+        self.a0, self.a1 = self.box[0], self.box[2]
 
     def _extent(self, t: float) -> Optional[float]:
         e = self.hist_ext
@@ -674,15 +951,29 @@ class Timeline(DataComp):
             c = ev["cue"]
             if t < c.appear:
                 break
-            start = e if e is not None else self.left
-            tgt = max(start, ev["x"] + self.tail)
+            start = e if e is not None else self.a0
+            tgt = max(start, self.a1 if ev is self.last else ev["x"] + self.tail)
             e = ez.lerp(start, tgt, ez.ease_out_cubic(ez.progress(t, c.appear, c.word + 0.1)))
             last = c.word + 0.1
         if e is None:
             return None
-        return min(self.box[2], e + self.fs(8, 4) * max(0.0, t - last))  # keeps creeping on toward the future
+        return min(self.a1, e + self.fs(8, 4) * max(0.0, t - last))  # keeps creeping on toward the future
+
+    def _event_down(self, frame: np.ndarray, ev: dict[str, Any], o: float, pop: float, hot: float, ox: float, oy: float) -> None:
+        x, y = self.axis_x + ox, ev["x"] + oy
+        if pop > 0:
+            disc(frame, x, y, self.r * (1 + 0.3 * hot) * pop,
+                 _mix(self.c_muted if ev["cue"] is None else self.c_paper, self.c_accent, hot))
+        if ev["d_pap"] is not None:
+            d = ev["d_pap"]
+            blit(frame, ev["d_acc"], self.box[0] + self.dw - d.w + ox, y - d.h / 2, o * hot)
+            blit(frame, d, self.box[0] + self.dw - d.w + ox, y - d.h / 2, o * (1 - hot))
+        if ev["ls"] is not None:
+            blit(frame, ev["ls"], self.lab_x + self.fs(12, 8) * (1 - o) + ox, y - ev["one"] / 2, o)
 
     def _event(self, frame: np.ndarray, ev: dict[str, Any], o: float, pop: float, hot: float, ox: float, oy: float) -> None:
+        if self.down:
+            return self._event_down(frame, ev, o, pop, hot, ox, oy)
         x, ay = ev["x"] + ox, self.axis_y + oy
         sgn = -1 if ev["above"] else 1
         s0 = ay + sgn * self.r
@@ -714,8 +1005,11 @@ class Timeline(DataComp):
         ext = self._extent(t)
         if ext is None:
             return
-        _fill(frame, self.left + ox, self.axis_y - self.th / 2 + oy, ext + ox, self.axis_y + self.th / 2 + oy,
-              self.c_paper, 0.85)
+        if self.down:
+            _fill(frame, self.axis_x - self.th / 2 + ox, self.a0 + oy, self.axis_x + self.th / 2 + ox, ext + oy, self.c_paper, 0.85)
+        else:
+            _fill(frame, self.a0 + ox, self.axis_y - self.th / 2 + oy, ext + ox, self.axis_y + self.th / 2 + oy,
+                  self.c_paper, 0.85)
         for ev in self.evs:
             if ev["cue"] is None:
                 self._event(frame, ev, 1.0, 1.0, 0.0, ox, oy)
@@ -724,7 +1018,7 @@ class Timeline(DataComp):
             if t < c.appear:
                 continue
             s = max(c.appear, c.word - 0.1)
-            pop = ez.ease_out_back(ez.progress(t, s, c.word + 0.25), 2.0)
+            pop = ez.ease_out_cubic(ez.progress(t, s, c.word + 0.25))
             o = _ease_in(t, max(c.appear, c.word - 0.05))
             nxt = self.new[j + 1]["cue"].appear if j + 1 < len(self.new) else NEVER
             hot = ez.progress(t, s, s + 0.2) * (1 - ez.progress(t, nxt, nxt + 0.3))

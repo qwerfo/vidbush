@@ -151,6 +151,9 @@ def _run_locked(settings: Settings, project_id: str, stages: Optional[dict[str, 
     ctx = build_context(settings, project, echo=echo)
     ctx.extra["forced"] = set(force)
     ctx.extra["edit_render"] = edit_render
+    ctx.extra["resumable"] = True  # finished shots of sourcing and judge are kept until the stage is saved
+    # sourcing may score its candidates meanwhile, but never for a run that was asked to end before the judge
+    ctx.extra["judge_follows"] = until is None or STAGES.index(until) >= STAGES.index("judge")
     ctx.seats.cost_cap = cost_cap
     project.status = "running"
     costcap.reset(ctx)

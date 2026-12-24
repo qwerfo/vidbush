@@ -241,17 +241,25 @@ def trim_effect(x: np.ndarray, floor_db: float = -45.0) -> np.ndarray:
 _PAID: dict[int, list[CostEntry]] = {}  # by thread (one mix each): generated sounds not in a cost report yet
 
 
+def bought(since: int = 0) -> list[CostEntry]:
+    """The sounds this thread has paid for and not yet written to a cost report, from the since-th on."""
+    return _PAID.get(threading.get_ident(), [])[since:]
+
+
 def flush_costs(ctx: Any) -> None:
     """Write the sounds this thread's mix generated into the project's cost report."""
     for entry in _PAID.pop(threading.get_ident(), []):
         ctx.tracker.add(entry)
 
 
-def ensure(settings: Any, category: str, key: str, log: Any = None, variant: int = 0) -> Optional[Sound]:
+def ensure(settings: Any, category: str, key: str, log: Any = None, variant: int = 0,
+           wanted: Optional[Sound] = None) -> Optional[Sound]:
     """The variant-th usable sound for a key (reviewed first); generated, treated and labelled when the
     library holds fewer than variant + 1. None when offline, without a key or when the library cannot be
-    written, so the mix still runs."""
-    if category not in ("bed", "effect") or key not in (PLACES if category == "bed" else EFFECTS):
+    written, so the mix still runs. wanted: the record (name, depicts, prompt, seconds) of a sound with a key
+    of its own, planned for a picture (picture_plan.py)."""
+    if category not in ("bed", "effect") or (
+            wanted is None and key not in (PLACES if category == "bed" else EFFECTS)):
         raise ValueError(f"unknown {category} key {key!r}")
     root = library_root(settings)
     found = candidates(root, category, key)
@@ -267,12 +275,13 @@ def ensure(settings: Any, category: str, key: str, log: Any = None, variant: int
         if log is not None:
             log.warn(f"sound library: cannot write to {root}, no {category} generated for {key}: {e}")
         return None
-    prompt = bed_prompt(key) if category == "bed" else effect_prompt(key)
+    prompt = wanted.prompt if wanted else bed_prompt(key) if category == "bed" else effect_prompt(key)
     try:
         if category == "bed":
             mp3, credits = elevenlabs_sfx.generate(prompt, BED_GEN_SECONDS, 0.3, settings)
         else:
-            seconds = max(1.0, EFFECTS[key]["seconds"] * 1.5)  # room to trim; very short renders come out thin
+            # room to trim; very short renders come out thin
+            seconds = max(1.0, (wanted.seconds if wanted else EFFECTS[key]["seconds"]) * 1.5)
             mp3, credits = elevenlabs_sfx.generate(prompt, seconds, 0.7, settings)
     except elevenlabs_sfx.SoundGenerationError as e:
         if log is not None:
@@ -281,7 +290,9 @@ def ensure(settings: Any, category: str, key: str, log: Any = None, variant: int
     _PAID.setdefault(threading.get_ident(), []).append(CostEntry(
         role="sound", provider="elevenlabs", stage="mix", units=1, unit_kind="sounds", credits=credits,
         cost_usd=credits * elevenlabs_sfx.USD_PER_CREDIT, note=f"{category} {key}"))
-    if category == "bed":
+    if wanted:
+        sound = wanted.model_copy(update={"id": "", "loopable": category == "bed"})
+    elif category == "bed":
         p = PLACES[key]
         sound = Sound(id="", file="", category="bed", place=key, name=p["name"], depicts=p["depicts"],
                       suits=f"{key.replace('_', ' ')} scenes", loopable=True, prompt=prompt)

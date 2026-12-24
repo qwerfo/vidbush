@@ -203,7 +203,10 @@ helpers `ctx.work`, `ctx.root`, `ctx.work_path(key)`, `ctx.out_path(name)`,
 | audio/narration.py | `narrate(script, brand, seats, settings, work_dir, log) -> Narration`, `narration_from_voiceover(audio, script, settings, work_dir, log) -> Narration`, `renarrate_beat(...)` | per-scene TTS, 40 ms crossfade stitch, alignment check, -16 LUFS |
 | shots/director.py | `build_shotlist(project, script, narration, research, profile, brand, seats, rng) -> (ShotList, DirectorPlan)` | ideas per beat (director seat called once per scene or batch of 8 beats, in sequence, shots/seat.py; every call carries the script summary from work/script_summary.json, the previous two chunks' ideas, the visual anchors so far and the next beat), then the pacing engine and assembler (shots/assembler.py) assign slots; at most 2 full screen cards and 16 s in a row, and at most one free full screen card per `pacing.card_spacing_s` (75 s) outside the recap (and a top 10 hook), each held at most `pacing.card_hold_max` (4 s, maps and charts 7 s) and started on the word that speaks it; visual mix measured by shot count from `StyleProfile.shot_mix()` |
 | source/registry.py | `source_all(shotlist, ctx) -> ShotList`, `source_shot(shot, ctx, queries=None) -> list[Candidate]` | parallel adapters, cap 8, sidecars |
+| source/checkpoint.py | `path_for(shot, ctx, queries) -> Path or None`, `load(path)`, `save(path, cands)`, `clear(ctx)` | a finished shot's candidates kept in work/sourced, so a stopped sourcing or judge stage resumes without repeating it |
+| judge/ahead.py | `source_ahead(shotlist, ctx, force) -> ShotList`, `resolve_all(failing, shots, ctx, threshold)` | first scores while other shots are still being sourced; second searches side by side, decisions recorded in shot order |
 | judge/director_loop.py | `judge_and_select(shotlist, ctx) -> ShotList` | score, select, re-query, convert to ai_image, never empty |
+| scripts/timing_model.py | `python scripts/timing_model.py [--check] [--what-if] [--shots N]` | offline time per stage with fake providers and a shared 4 MB/s line; also a manual run of the tests workflow (`model` input) |
 | visuals/prepare.py | `prepare_visuals(shotlist, ctx) -> ShotList` | derived crops, optional DepthFlow and ai_video |
 | visuals/ai_images.py | `generate_ai_candidate(shot, ctx, prompt=None, problem='') -> Candidate`, `scene_brief(shot, ctx) -> dict`, `shot_window_text(shot, ctx)`, `is_stub(shot, title)`, `one_moment(text)` | prompt from a scene brief of the shot's narration window (agent, action, object, place, era, people, one moment); stub intents never become prompts; composed for the letterbox band; named people shown as context and flagged `real_person_photo_wanted`; names removed by the editor seat (`safe_prompt`); brief and prompt stored on the candidate |
 | judge/ai_checks.py | `check_still(shot, cand, ctx) -> dict` | one vision call per AI still, seven fixed ok or not questions (subject, count, setting, one image, no text, no named face, framing) on the still cropped to the letterbox band; a not-ok answer sets `reject_reason` so `director_loop.add_ai` regenerates with the reason as context |
@@ -213,6 +216,9 @@ helpers `ctx.work`, `ctx.root`, `ctx.work_path(key)`, `ctx.out_path(name)`,
 | audio/music.py | `build_mix(narration, script, shotlist, brand, profile, settings, work_dir, log, rng) -> Path` | writes work/mix.wav at -14 LUFS: the planned mix (audio/mixer.py) by default, the single ducked bed when profile.sound.planned is false |
 | audio/sound_plan.py | `scene_infos`, `quiet_spans`, `plan_music`, `music_gain_points`, `quiet_gain_points`, `place_of`, `plan_ambience`, `room_tone_spans`, `plan_effects` | the sound plan as data: music per scene purpose (crossfade on a phrase, changes at quiets), quiet fades, ambience from shot descriptions, word-timed graphic effects |
 | audio/mixer.py | `build_sound(narration, script, shotlist, brand, profile, settings, work_dir, log) -> Path` | renders the plan from eased gain curves (no compressor), beds levelled and de-looped, writes mix.wav, mix.json, sound_plan.json, sound_qa.md, stems/ |
+| audio/picture_sound.py | `view_of(shot, words) -> View`, `subjects(sounds)`, `fits(view, sounds, weights) -> list[Fit]` | what a chosen picture is known to show, matched by rare words with what each library sound depicts (sound.picture_sounds, off by default) |
+| audio/picture_plan.py | `scene_views(shotlist, narration)`, `plan_beds`, `plan_events`, `refused(sound, view)` | beds shared by a scene, rare event effects, the period, season and loss guards, and sounds planned to be made |
+| audio/own_sound.py | `plan_own(views, settings, folder, quiets)`, `why_not_clean(samples)` | an archive clip's own sound, kept only when measured clean |
 | audio/sound_qa.py | `measure_mix(work_dir, plan, speech, quiets, words)`, `qa_markdown(plan)`, `qa_section(work_dir)` | levels against the narration and faults: gap, cut, fast ramp, loud bed, effect on a word, loudness |
 | audio/library.py | `ensure(settings, category, key, log, variant) -> Sound or None`, `pick`, `candidates`, `load_catalogue` | labelled ambience beds and effects at settings.sound_library; reviewed first, refused never; generates and labels what is missing |
 | audio/elevenlabs_sfx.py | `generate(text, seconds, prompt_influence, settings) -> (mp3 bytes, credits)` | ElevenLabs sound effects (ported from RadioPlay) |
@@ -389,6 +395,12 @@ to one shot changes only that shot's hash, so only that segment re-renders.
 `work/render_stats.json` records how many segments were rendered and how
 many came from cache on the last assembly.
 
+Old segments stay until `python -m vidbush cleanup [project ...] --delete`
+(`vidbush/jobs/cleanup.py`; without `--delete` it only lists them). It frees
+the segments and prepared stills (`segments/_stills`) of finished films that
+no shot list, kept snapshot, recorded edit (`segments` in `work/edits.jsonl`)
+or other project refers to.
+
 ### Reply cache
 
 Every LLM and vision reply (`Seats.llm_json`, `llm_text`, `vision_json`) is
@@ -408,6 +420,9 @@ prompts costs nothing and returns the same decisions.
   never loops on one cached answer. A failed occurrence leaves a gap, and a
   replay asks live for it. `fresh=True` (the judge retry after an unusable
   reply) asks live and overwrites that occurrence.
+- A reply its caller refuses for good is dropped (`Seats.refuse_json`), so the
+  next run asks live: the writer does this with the replies behind a script it
+  fails as too short. Replies behind an accepted script stay.
 - Only real, non-empty replies are stored, never mock output. A hit is free
   and skips the cost cap check.
 - Switch: on by default. Off with the global flag `--no-reply-cache` (before

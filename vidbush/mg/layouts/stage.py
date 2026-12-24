@@ -12,13 +12,14 @@ For every shot carrying a LayoutSpec (Shot.layout, written by the planner):
   alpha overlay entering on its first words over the shot's own picture, so no bare ground is ever held;
 - a panel presentation is placed from the shot's own picture (placement.py) and renders to an alpha
   overlay that starts when its first element is spoken (Shot.layout_at) and ends when its content stops
-  being relevant (last element plus PANEL_HOLD_S), not at the cut. With no clear position it is shown full
+  being relevant (_panel_window), not at the cut. With no clear position it is shown full
   frame instead (whole beats not at all), under the full layout's own timing rules.
 A dropped layout is logged as a warning and flags the shot (GRAPHIC_DROPPED) for the QA report.
 Every decision goes into Shot.layout_notes. Clips are cached by a hash of everything that changes pixels.
 """
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any, Optional
 
@@ -27,15 +28,18 @@ import numpy as np
 from ...models import (GENERATED_SOURCES, PANEL_LAYOUT_KINDS, Candidate, LayoutKind, Narration, Shot, ShotList,
                        ShotType, SourceKind, StyleProfile)
 from ...util import stable_hash
-from ..house import house_style
+from ..house import SETTLE_S, house_style
+from ..places import film_of
+from ..spelling import shown_of, written, written_layout
 from . import comp_class, render_full, render_panel
 from .base import FrameProfile, LayoutJob
+from .data import ROWS
 from .jobs import make_job
-from .panel import DOCK_S, NEVER, PanelPlan, change_time, large_rect
+from .panel import DOCK_S, NEVER, OUT_S, PanelPlan, change_time, large_rect
 from .timing import anchor_span
 
-LAYOUT_RENDER_VERSION = "layouts-12"  # bump when drawing code changes pixels
-PANEL_HOLD_S = 2.5  # a panel stays this long after its last element is spoken, then leaves
+LAYOUT_RENDER_VERSION = "layouts-13"  # bump when drawing code changes pixels
+PANEL_READ_S = 0.8  # a panel stays at least this long after the last word it shows, whole for COMPLETE_MIN_S, then leaves
 PANEL_MIN_S = 3.0  # a panel is on screen at least this long from its first word, else it is not shown
 FULL_MIN_S, FULL_MAX_S = 3.0, 7.0  # a full layout lasts at least FULL_MIN_S from its first word to the cut
 FULL_LATE_S = 0.75  # first words later than this after the cut: the layout enters on them, over the picture
@@ -85,15 +89,27 @@ def first_word(job: LayoutJob) -> float:
     return max(0.0, min((c.word for c in job.cues if c.found), default=0.0))
 
 
+def enters(job: LayoutJob) -> float:
+    """Seconds into the clip the layout enters: with its first element, a document early enough that the page is
+    seen before its first passage is read."""
+    at = min((c.appear for c in job.cues if c.found), default=0.0)
+    if job.spec.kind == LayoutKind.document_focus:
+        from .document import PAGE_LEAD_S
+        said = [c.word for _, e, c in job.els("quote") + job.els("mark") if c.found]
+        at = min(at, min(said, default=at) - PAGE_LEAD_S)
+    return max(0.0, at)
+
+
 def _panel_window(job: LayoutJob, presentation: str, shot_dur: float) -> Optional[tuple[float, float]]:
-    """(start, end) of a panel inside the shot: first element (lead included) to last element + hold, and at
+    """(start, end) of a panel inside the shot: from its first element (lead included) until it has stood whole for
+    COMPLETE_MIN_S and its last word is PANEL_READ_S old (longer only hides the picture), and at
     least PANEL_MIN_S from the first word; None when the cut comes sooner (never clipped short)."""
     found = [c for c in job.cues if c.found]
-    start = max(0.0, min((c.appear for c in found), default=0.0))
+    start = enters(job)
     first = first_word(job)
     if shot_dur - first < PANEL_MIN_S - 1e-6:
         return None
-    end = max((c.word_end for c in found), default=start) + PANEL_HOLD_S
+    end = max((max(c.appear + SETTLE_S + COMPLETE_MIN_S, c.word_end + PANEL_READ_S) for c in found), default=start) + OUT_S
     if presentation in ("full_then_dock", "panel_then_expand"):
         end = max(end, start + 2 * DOCK_S + 4.0)
     return start, min(shot_dur, max(end, first + PANEL_MIN_S))
@@ -154,7 +170,7 @@ def _shift(job: LayoutJob, by: float) -> None:
 # ---------------------------------------------------------------- underlying picture
 
 def underlying_frames(shot: Shot, profile: StyleProfile, settings: Any, times: list[float],
-                      width: int = 480) -> list[np.ndarray]:
+                      width: int = 960) -> list[np.ndarray]:
     """RGB frames of the shot's own picture at times (seconds into the shot), as it moves on screen."""
     from ...render.cache import is_still, kenburns_for, resolve_media
     cand = shot.selected_candidate()
@@ -268,15 +284,25 @@ def _pool(shotlist: ShotList) -> dict[str, Candidate]:
 COMPLETE_MIN_S = 3.0  # ruling E: every layout is on screen whole for at least this long before its cut
 
 
-def complete_early(job: LayoutJob) -> None:
-    """No element enters later than leaves the whole layout COMPLETE_MIN_S on screen: a chart's second bar
-    arrived 2 s before the cut and the viewer saw the comparison for an instant (night 4). Elements keep their
-    words when there is time; only late ones come forward."""
-    from ..house import SETTLE_S
-    latest = max(0.0, job.duration - COMPLETE_MIN_S - SETTLE_S)
-    for c in job.cues:
-        if c.appear > latest:
+LATE_GAP_S = 0.2  # elements brought forward together still enter one after the other
+
+
+def complete_early(job: LayoutJob, tail: float = 0.0) -> None:
+    """No element enters later than leaves the whole layout COMPLETE_MIN_S on screen (before its last `tail`
+    seconds, a panel's fade): a chart's second bar arrived 2 s before the cut and the viewer saw the comparison
+    for an instant (night 4). Elements keep their words when there is time; only late ones come forward, still
+    in the order they are spoken, and their word times with them (what counts up or lights on the word)."""
+    latest = max(0.0, job.duration - tail - COMPLETE_MIN_S - SETTLE_S)
+    later = None  # (appear before, appear now) of the element spoken after this one
+    for c in sorted((c for c in job.cues if c.appear < NEVER), key=lambda c: c.appear, reverse=True):
+        was = c.appear
+        if later is not None:
+            latest = max(0.0, min(latest, later[1] - min(LATE_GAP_S, later[0] - was)))
+        if was > latest:
             c.appear = latest
+            if job.spec.kind != LayoutKind.document_focus:  # its highlight follows the words themselves
+                c.word, c.word_end = c.word - (was - latest), c.word_end - (was - latest)
+        later = (was, c.appear)
 
 
 def _key(job: LayoutJob, plan: Optional[PanelPlan]) -> str:
@@ -324,6 +350,7 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
     house = house_style(getattr(ctx.brand, "house_style", None))
     r = ctx.settings.render
     pool = _pool(shotlist)
+    shown = shown_of(ctx)
     out_dir = ctx.work / "mg"
     out_dir.mkdir(parents=True, exist_ok=True)
     seconds: dict[str, float] = {}
@@ -335,17 +362,22 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
         _reset(shot)
         extra: dict[str, Any] = {}
         if spec.kind == LayoutKind.timeline:
-            extra["history"] = _history(shotlist.shots, idx, spec)
-        if spec.kind == LayoutKind.route_map:  # the art lane's registered painted bases for this project
+            extra["history"] = [written(x, shown) for x in _history(shotlist.shots, idx, spec)]
+        if spec.kind == LayoutKind.route_map:
+            film = film_of(written(" ".join(w.text for w in words), shown))  # settles a name with namesakes ("Santa Monica")
+            extra["film"] = [sorted(film.regions), [list(p) for p in film.points]]
+            # the art lane's registered painted bases for this project
             art = ctx.work / "art" / "maps"
             if art.is_dir():
                 extra["art_bases"] = [str(art)]
                 # which paintings exist (and when they changed) is part of the cache key
                 extra["art_fp"] = sorted((f.name, int(f.stat().st_mtime)) for f in art.glob("*_base.*"))
+        if spec.kind == LayoutKind.document_focus:
+            extra["behind"] = _behind(shot, spec, ctx, out_dir)
         pres = presentation_of(shot)
 
         def build() -> LayoutJob:
-            return make_job(spec, words, shot.start, shot.duration, pool, frame, house, r.width, r.height, r.fps,
+            return make_job(written_layout(spec, shown), words, shot.start, shot.duration, pool, frame, house, r.width, r.height, r.fps,
                             dict(extra))
         job = build()
         why = incomplete(job, shot.duration)
@@ -359,6 +391,9 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
                 _drop(shot, spec, "a panel needs the shot's own picture beneath it", ctx)
                 continue
             plan, why = _plan_panel(shot, job, pres, previous, ctx)
+            if plan is None and sum(e.role in ROWS for e in spec.elements) + len(extra.get("history") or []) == 1:
+                _drop(shot, spec, f"one line alone would be an almost empty full frame, and as a panel: {why[:120]}", ctx)
+                continue
             if plan is None:  # whole beats not at all: full frame, under the full layout's timing rules
                 spec.presentation = "full"
                 shot.layout_notes.append(f"panel not placed ({why[:120]}); shown full frame instead")
@@ -366,7 +401,7 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
                 shot.type = ShotType.motion_graphic
             else:
                 previous = plan.position
-                shot.layout_notes.append(f"panel {pres} at {why}")
+                shot.layout_notes.append(f"panel {plan.presentation} at {why}")
         if pres == "full":
             if shot.duration - first < FULL_MIN_S:
                 _drop(shot, spec, f"{shot.duration - first:.1f} s from its first words to the cut, under "
@@ -377,7 +412,7 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
                     _drop(shot, spec, f"its first words come {first:.1f} s after the cut and the shot has no "
                                       "real picture to show until then", ctx)
                     continue
-                start = min(c.appear for c in job.cues if c.found)
+                start = enters(job)
                 _shift(job, start)
                 job.duration = shot.duration - start
                 job.extra["_start"] = start
@@ -392,7 +427,7 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
             top = DOC_MAX_S if spec.kind == LayoutKind.document_focus else FULL_MAX_S
             if shot.duration > top:
                 shot.layout_notes.append(f"full layout held {shot.duration:.1f} s, over {top:g} s")
-        complete_early(job)
+        complete_early(job, OUT_S if plan else 0.0)
         key = _key(job, plan)
         out = out_dir / f"layout_{key}.{'mov' if plan or overlay else 'mp4'}"
         if not out.exists():
@@ -433,6 +468,19 @@ def _reset(shot: Shot) -> None:
         shot.candidates = [c for c in shot.candidates if c.id != lay.id]
         if shot.selected == lay.id:
             shot.selected = prev if any(c.id == prev for c in shot.candidates) else None
+
+
+def _behind(shot: Shot, spec: Any, ctx: Any, out_dir: Path) -> Optional[str]:
+    """A frame of the shot's own picture for the ground under a document page (blurred there), as a file named by
+    its content; None when the shot has none."""
+    frames = underlying_frames(shot, ctx.profile, ctx.settings, [shot.duration / 2], 480)
+    if not frames:
+        return None
+    from PIL import Image
+    path = out_dir / f"behind_{hashlib.sha1(frames[0].tobytes()).hexdigest()[:16]}.png"
+    if not path.exists():
+        Image.fromarray(frames[0]).save(path)
+    return str(path)
 
 
 def plan_start(shot: Shot, job: LayoutJob) -> float:
@@ -477,11 +525,20 @@ def _plan_panel(shot: Shot, job: LayoutJob, pres: str, previous: str, ctx: Any) 
     _shift(job, start)
     job.duration = max(0.5, end - start)
     job.extra["_start"] = start
+    if pres == "panel_then_expand" and any(c.stage == 2 for c in job.cues) and \
+            job.duration < 1.5 + DOCK_S + SETTLE_S + COMPLETE_MIN_S:  # it would grow and be gone before it is read
+        pres = "panel"
+        job.spec = job.spec.model_copy(update={"presentation": pres})
+        job.notes.append(f"{job.duration:.1f} s is too short to grow and be read: every element in the panel")
     W, H = job.width, job.height
     # a document's panel size comes from its page (OCR line heights), so the sizing sees the pictures too
     share = panel_share(job.spec, dict(job.extra, pictures={i: r.path for i, r in job.pictures.items()}))
     size = (share[0] * W, share[1] * H)
+    complete_early(job, OUT_S)
+    if pres != "panel_then_expand" and not _fits(job, size):  # (an expanding panel hides what it has no room for yet)
+        return None, "its content does not fit a panel at a readable size"
     change = change_time(job, pres)
+    page = size if job.spec.kind == LayoutKind.document_focus else None  # a page has no use for room beside it
     if pres == "full_then_dock":  # the panel rests only after the dock; read the picture over that time
         lo = min(job.duration, change + DOCK_S)
     else:
@@ -493,24 +550,31 @@ def _plan_panel(shot: Shot, job: LayoutJob, pres: str, previous: str, ctx: Any) 
     if not frames:
         from .placement import rect_for
         pos = "upper_right" if previous != "upper_right" else "upper_left"
-        return PanelPlan(pres, rect_for(pos, size, visible, W), large_rect(job, pres == "panel_then_expand"),
+        return PanelPlan(pres, rect_for(pos, size, visible, W), large_rect(job, pres == "panel_then_expand", page),
                          change, pos), f"{pos}: no picture to read beneath, default corner"
-    from .placement import analyse, choose
+    from .placement import THING_LOOSE, THING_OVERLAP, analyse, choose
     samples = [analyse(f) for f in frames]
     framed = _framed_rect(shot, ctx, W, H)
     if framed is not None:  # a framed narrow still: the whole framed picture is the subject
         for a in samples:
             a.protect.append(framed)
-    pl = choose(samples, size, visible, W, H, previous)
-    for k in PANEL_SHRINK:  # a smaller panel (content relaid out at the type floors) before giving up
+    sizes = [(1.0, size)]
+    for most in (THING_OVERLAP, THING_LOOSE):  # clear of people and things, else over part of one, never of a face
+        for i, k in enumerate((1.0, *PANEL_SHRINK)):  # a smaller panel (content relaid out at the type floors) before giving up
+            if i == len(sizes):
+                small = (size[0] * k, size[1] * k)
+                if not _fits(job, small):
+                    break  # smaller would cut or shrink text under the floors
+                sizes.append((k, small))
+            pl = choose(samples, sizes[i][1], visible, W, H, previous, most=most)
+            if pl.position is not None:
+                break
         if pl.position is not None:
+            if k < 1:
+                pl.reason += f"; panel at {k:.0%} of its preferred size to clear the subject"
+            if most == THING_LOOSE:
+                pl.reason += "; no place is wholly clear: it covers part of a person or thing"
             break
-        small = (size[0] * k, size[1] * k)
-        if not _fits(job, small):
-            break  # smaller would cut or shrink text under the floors
-        pl = choose(samples, small, visible, W, H, previous)
-        if pl.position is not None:
-            pl.reason += f"; panel at {k:.0%} of its preferred size to clear the subject"
     if pl.position is None:
         return None, pl.reason
-    return PanelPlan(pres, pl.rect, large_rect(job, pres == "panel_then_expand"), change, pl.position), pl.reason
+    return PanelPlan(pres, pl.rect, large_rect(job, pres == "panel_then_expand", page), change, pl.position), pl.reason

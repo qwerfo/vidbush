@@ -9,7 +9,7 @@ from vidbush.mg.layouts import placement as P
 from vidbush.mg.layouts.base import FrameProfile, LayoutJob
 from vidbush.mg.layouts.panel import NEVER, change_time
 from vidbush.mg.layouts.timing import Cue, anchor_span, cue_times, tokens
-from vidbush.models import LayoutElement, LayoutSpec
+from vidbush.models import LayoutElement, LayoutKind, LayoutSpec
 
 WORDS = [{"text": t, "start": i * 0.5, "end": i * 0.5 + 0.4} for i, t in enumerate(
     "If Manhattan were as empty as Alaska, the island would hold about twenty-nine people. Alaska again".split())]
@@ -81,10 +81,10 @@ def test_dock_after_stage1_read_and_expand_before_stage2():
 
 
 def test_panel_window_ends_with_content_not_at_cut():
-    from vidbush.mg.layouts.stage import PANEL_HOLD_S, _panel_window
+    from vidbush.mg.layouts.stage import COMPLETE_MIN_S, OUT_S, SETTLE_S, _panel_window
     j = _job([1, 1], [1.0, 2.0], dur=12.0)
     start, end = _panel_window(j, "panel", 12.0)
-    assert start == pytest.approx(0.75) and end == pytest.approx(2.6 + PANEL_HOLD_S)
+    assert start == pytest.approx(0.75) and end == pytest.approx(j.cues[1].appear + SETTLE_S + COMPLETE_MIN_S + OUT_S)
 
 
 def test_matched_look_moves_toward_target_and_leaves_bw_colour_alone():
@@ -162,6 +162,60 @@ def test_a_late_element_comes_forward_so_the_layout_is_whole_for_three_seconds()
     from vidbush.mg.house import SETTLE_S
     from vidbush.mg.layouts.stage import COMPLETE_MIN_S, complete_early
     from vidbush.mg.layouts.timing import Cue
-    job = SimpleNamespace(duration=6.0, cues=[Cue(0, 0.2, 0.2, 0.6, True), Cue(1, 4.0, 4.0, 4.5, True)])
+    spec = SimpleNamespace(kind=LayoutKind.chart)
+    job = SimpleNamespace(duration=6.0, spec=spec, cues=[Cue(0, 0.2, 0.2, 0.6, True), Cue(1, 4.0, 4.0, 4.5, True)])
     complete_early(job)
     assert job.cues[0].appear == 0.2 and job.cues[1].appear == 6.0 - COMPLETE_MIN_S - SETTLE_S
+    # several late ones keep their order, one after the other, and count up when they appear, not later
+    job = SimpleNamespace(duration=6.0, spec=spec, cues=[Cue(i, w, w, w + 0.4, True) for i, w in enumerate((0.2, 4.6, 3.0, 5.4))])
+    complete_early(job)
+    a = [c.appear for c in job.cues]
+    assert a[0] == 0.2 and a[0] < a[2] < a[1] < a[3] == pytest.approx(6.0 - COMPLETE_MIN_S - SETTLE_S)
+    assert all(c.word == pytest.approx(c.appear) for c in job.cues)
+
+
+def test_a_plain_panel_shows_every_element_in_a_whole_frame():
+    from vidbush.mg.layouts import comp_class
+    from vidbush.mg.layouts.panel import PanelComp, PanelPlan, large_rect
+    els = [LayoutElement(role="bar", text="Coal: 40", anchor="a"), LayoutElement(role="bar", text="Oil: 80", anchor="b", stage=2)]
+    job = LayoutJob(spec=LayoutSpec(kind="chart", elements=els), duration=6.0, width=960, height=540,
+                    cues=[Cue(i, 0.1, 0.2, 0.5, True, s) for i, s in enumerate((1, 2))], frame=FrameProfile(letterbox=False))
+    cls = comp_class(job.spec.kind)
+    pc = PanelComp(job, lambda j, w, h, p: cls(j, w, h, p), PanelPlan("panel", (100, 100, 400, 240), (0, 0, 1, 1)))
+    assert all(c.appear < NEVER for c in pc.small.job.cues)
+    f = pc.render(90)
+    mid = f[100 + 120, 100, :3].astype(int), f[100 + 239, 300, :3].astype(int)  # the paper line on a side and the foot
+    assert min(int(m.min()) for m in mid) > 150
+    # expanding fills the whole frame when there are no bars: no strip of picture under the captions
+    assert large_rect(job, True) == (0, 0, 960, 540)
+
+
+def test_a_panel_never_touches_burned_in_text_and_prefers_the_place_beside_the_subject():
+    flat = np.zeros((270, 480), np.float32)
+    text = P.Analysis([], [(0.05, 0.08, 0.45, 0.16)], flat, None)
+    vis = (0.0, 0.0, 1920.0, 1080.0)
+    got = P.choose([text], (1100, 400), vis, 1920, 1080, allowed=("upper_right",))  # over its last letter only
+    assert got.position is None and "covers text" in got.reason
+    # a subject whose edge reaches into the left third: the calmer left side loses to the clear right side
+    sal, detail = flat.copy(), flat.copy()
+    sal[60:210, 120:290] = 1.0
+    detail[:, 300:] = 0.3
+    got = P.choose([P.Analysis([], [], detail, sal)], (620, 600), vis, 1920, 1080, allowed=("left_centre", "right_centre"))
+    assert got.position == "right_centre"
+
+
+def test_a_size_that_is_only_tried_paints_no_background(monkeypatch):
+    """Placing a panel tries several sizes; only a drawn frame pays for the ground."""
+    from vidbush.mg.layouts import base
+    made = []
+    monkeypatch.setattr(base.LayoutComp, "make_ground", lambda self: made.append(1) or np.zeros((self.H, self.W, 3), np.uint8))
+
+    class Bare(base.LayoutComp):
+        def draw(self, frame, t):
+            pass
+    from types import SimpleNamespace as NS
+    job = NS(spec=None, house=None, fps=30, duration=1.0, height=1080, frame=FrameProfile())
+    c = Bare(job, 640, 360, True)
+    assert not made
+    c.render(0), c.render(1)
+    assert made == [1]
