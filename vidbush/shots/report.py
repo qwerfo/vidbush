@@ -95,14 +95,14 @@ def graphic_time(s: Shot, words: list[Word]) -> tuple[str, float]:
     full screen card, or 'text' for a callout, name or title over the picture."""
     from ..mg.inset import INSET_KINDS
     if s.layout is not None:
-        from ..mg.layouts.stage import PANEL_HOLD_S, PANEL_MIN_S
+        from ..mg.layouts.stage import COMPLETE_MIN_S, OUT_S, PANEL_MIN_S, PANEL_READ_S, SETTLE_S
         from ..mg.layouts.timing import anchor_span
         spans = [x for e in s.layout.elements if e.anchor
                  and (x := anchor_span(e.anchor, words, near=s.start, lo=s.start - 1.0, hi=s.end)) is not None]
         if s.layout.presentation in (None, "full") or not spans:
             return s.layout.kind.value, s.duration
         first = min(x[0] for x in spans)
-        end = max(max(x[1] for x in spans) + PANEL_HOLD_S, first + PANEL_MIN_S,
+        end = max(max(max(x[0] + SETTLE_S + COMPLETE_MIN_S, x[1] + PANEL_READ_S) for x in spans) + OUT_S, first + PANEL_MIN_S,
                   first + 5.4 if s.layout.presentation != "panel" else 0.0)
         return s.layout.kind.value, max(0.0, min(s.end, end) - max(s.start, first - 0.3))
     if s.type == ShotType.motion_graphic:
