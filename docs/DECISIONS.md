@@ -1129,6 +1129,9 @@ One line each: the decision and why.
 - Viewer of film two: 49 percent fits, 27 weak, 24 misfit, 25 noticeable, would not publish. Main fault: AI stills of American troops of 1944. Cause: with no editor seat the fallback took German, British, French and Royal Navy for people's names and deleted them from every still prompt. Fixed with tests (142af85, c575973): peoples, sides, services and places stay, people go, and a shot that names no place takes the film's main place.
 - Film two's AI stills are drawn again with the fixed prompts on Elevate credits only (no USD). The judge is not asked, because the session's money is spent; they are checked by eye instead and flagged redrawn_unjudged.
 - The Dunkirk script spells Lille as "Leel" for the voice. The written form `{Leel|Lille}` exists for this; it is set in this film's data, the script file itself is not changed.
+- Film two, repaired: 43 shots with a redrawn or reused still (four German tank pictures were refused by Elevate's filter; one of those shots took another tank picture). Same viewer: 68.3 percent fits, 26.4 weak, 5.3 misfit, 6.6 noticeable (before 49, 27, 24 and 25). Its one condition for a yes, the American landing at 5:18, was then replaced too; that last picture was checked by eye, not by the viewer.
+- The audit numbers, thumbnails, titles and description of film two belong to its first render; a new audit would cost money.
+- Left open in film two: about 27 percent of it is a picture shown before, Goering's face is cut at 1:30, and two script lines look wrong ("six weeks" by 24 May, and "cut off from the sea").
 
 ## Judge that means it (parallel1, 2026-12-24, branch judge/fit)
 
