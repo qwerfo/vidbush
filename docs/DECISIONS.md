@@ -1122,6 +1122,9 @@ One line each: the decision and why.
 - Film two runs from the worktree main; resume with `python -m vidbush resume dunkirk_prod2 --cost-cap 3.6` there.
 - Fourth render dropped the tiles (their first word came 1.1 s after the cut, the limit is 0.75 s). The first tile now stands from the shot's first word; the fifth render (09:28) shows them and is the film in WATCH. Render gate and sound gate pass, no black or frozen stretch.
 - The new layout kind had slipped into the clause planner's prompt; a pinned prompt test caught it, and the prompt is unchanged again. 1,289 affected tests passed, that one failed and passes after the fix.
+- Film two, dunkirk_prod2, ran through without a stop (08:37 to 10:25) on trunk-3. Render and sound gates pass. Audit: 46.3 percent real, 48.0 AI, 64.8 on words, 16.7 noticeable.
+- Mistake: film two inherited film one's saving settings (two candidates per shot, no paid web image search) through the copied config. It found 172 candidates for 94 shots, and 57 of its 110 final shots became AI stills.
+- The tile audit (1.27 USD) is booked outside the cost cap, so film two really cost 3.68 USD and the session about 8.06 USD, 0.06 over its limit of 8. No paid call was made after this was seen.
 
 ## Judge that means it (parallel1, 2026-12-24, branch judge/fit)
 

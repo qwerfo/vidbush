@@ -13,17 +13,21 @@ you are marked clearly. A report lists every video with its numbers.
 
 Measured on the night of 24 December 2026 on the laptop, everything on C:, classic planner.
 
-| Stage | Alaska (alaska_prod4, 11.5 minutes, 136 shots) |
-|---|---|
-| Narration | 30 min (Elevate timed out after 7 minutes, Algrow spoke it) |
-| Shot plan | 8 min, 0.77 USD |
-| Finding and downloading pictures | 74 min, 6.4 GB, 633 candidates, 1.29 USD |
-| Judging pictures, first pass | 33 min |
-| Judging pictures, second search and stills | 67 min; both judge passes together 1.77 USD |
-| Render (motion, sound mix, assembly) | 16 min the first time, 5 to 7 min when little changed |
-| Final checks (packaging) | stopped at the cost cap, 0.20 USD spent |
-| Total | about 3 h 50 min of work, 4.01 USD |
+| Stage | Alaska (alaska_prod4, 11.5 minutes, 136 shots) | Dunkirk (dunkirk_prod2, 7.6 minutes, 94 shots) |
+|---|---|---|
+| Narration | 30 min (Elevate timed out after 7 minutes, Algrow spoke it) | 23 min (the same) |
+| Shot plan | 8 min, 0.77 USD | 5 min, 0.47 USD |
+| Finding and downloading pictures | 74 min, 6.4 GB, 633 candidates, 1.29 USD | 30 min, 1.4 GB, 172 candidates, 0.60 USD |
+| Judging pictures | 33 min first pass, 67 min second search and stills, 1.77 USD | 28 min, 0.80 USD |
+| Render (motion, sound mix, assembly) | 16 min the first time, 5 to 7 min when little changed | 6 min |
+| Final checks (packaging) | stopped at the cost cap, 0.20 USD spent | 16 min, 0.55 USD |
+| Tile audit (inside packaging) | not run | 1.27 USD, not counted by the cost cap |
+| Total | about 3 h 50 min of work, 4.01 USD | 1 h 47 min, 3.68 USD |
 
+- **The cost cap does not include the tile audit.** Its cost is only in `audit/audit_cost_report.json`; allow about
+  1.30 USD on top of the cap for a 7.5 minute film.
+- Dunkirk was made with `max_candidates: 2` (the default is 8) and no paid web image search. That is why it was fast
+  and small, and very likely why 47 percent of it is AI pictures. Use the default for a film you want to publish.
 - The film itself needs about 11 GB while it is made: 6.4 GB downloaded, the rest pictures, clips and the video.
 - Cost is almost all vision calls. With CloseRouter empty the picture judge ran on Wellflow, which cost about three
   times as much per call; a film then reaches the 4 USD cap before its thumbnails, titles and description are made.
