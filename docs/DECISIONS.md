@@ -1109,6 +1109,12 @@ One line each: the decision and why.
 - The judge was replayed from stored scores with no search and no download; only the stills were made again (0.10 USD, 9 minutes). Result: 110 of 135 pass, AI pictures 60 s.
 - The pause rule was broken once: the judge's second search kept downloading from 07:06 to 07:20 while C: was under 15 GB, because the runner only watched the sourcing stage. It now watches the judge stage too.
 - C: fell to 8.7 GB at 07:38 as the Windows page file grew. Deleted 41 unused originals from tonight's own source cache (5.65 GB). Rendering may run under 15 GB because it downloads nothing; it stops under 3 GB.
+- Film one, first render, was finished at 07:57 and copied to WATCH. A fresh viewer marked 61 percent of it as fitting, 24 as weak and 15 as misfit, about 141 s noticeable, and would not publish it.
+- The viewer's worst faults had general causes, each fixed with a test: a number took its unit from another count in the sentence (mushers, dogs and degrees in one chart); a callout stayed over a picture that shows none of it; a landscape whose own record says 2020 stood in a 1925 scene; a real picture scored 0 to 15 shipped when nothing fitted; stand-ins are now checked for green land in winter, near black frames and the US state in their title.
+- Correction: the 110 of 135 passing shots noted above was too high. The replay script had fed back pictures borrowed from other scenes as if judged for these. Without them 102 of 135 pass, and AI pictures cover 76 s.
+- The film stands at 4.014 USD: one reply in the packaging step landed after the cap check. The second render sets the stop at the amount already spent (4.014) and halts before packaging, the only paid step left, so it spends nothing more. Titles, description and thumbnails of film one are therefore missing.
+- Trunk-3 (ddf9abe) holds all four lanes and these fixes. Full suite: 2598 passed, 17 skipped, 1 failed. The failure was a real clash (the planner's report used a panel constant the graphics lane had replaced) and is fixed. After the fixes 139 affected test files ran again: 2147 passed, 1 failed under load (test_the_clock_shares_the_line_and_keeps_order), which passed 3 of 3 times alone and in the last check.
+- Film two is dunkirk_prod2: the queue was empty, so it takes the Dunkirk script. Its cap is 3.6 USD, what is left of the session's 8.
 
 ## Judge that means it (parallel1, 2026-12-24, branch judge/fit)
 
