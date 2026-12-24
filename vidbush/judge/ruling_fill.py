@@ -624,9 +624,9 @@ def size_grid(film: Film, shots: Sequence[Shot], s: Shot) -> Optional[tuple[Layo
                 or not 2 <= int(digits) <= GRID_MAX or not _FILLS & {_clean(t) for t in toks[max(0, a - 3):a]}:
             continue
         one = next((k for k in range(a) if len(_clean(toks[k])) > 2 and rest[2] in (_clean(toks[k]) + "s", _clean(toks[k]) + "es")), None)
-        if one is not None:
+        if one is not None:  # the one stands from the shot's first word: a graphic may not enter late
             return LayoutSpec(kind=LayoutKind.size_grid, elements=[
-                LayoutElement(role="one", text=f"1 {_clean(toks[one])}", anchor=toks[one]),
+                LayoutElement(role="one", text=f"1 {_clean(toks[one])}", anchor=" ".join(toks[:one + 1])),
                 LayoutElement(role="many", text=f"{digits} {rest[2]}", anchor=" ".join(toks[a:b + 1]))]), ws[a].start
     return None
 

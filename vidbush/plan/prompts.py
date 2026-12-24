@@ -284,7 +284,8 @@ def full_script_text(script) -> str:
 
 
 # The layouts renderer reads these roles per kind (models.LAYOUT_ROLES) and these text formats.
-ELEMENT_ROLES = {k.value: list(r) for k, r in LAYOUT_ROLES.items() if k.value not in ("document_focus",)}
+ELEMENT_ROLES = {k.value: list(r) for k, r in LAYOUT_ROLES.items()  # a kind the planner does not choose is not named
+                 if k.value in V.LAYOUT_KINDS and k.value != "document_focus"}
 ELEMENT_ROLES["document_focus"] = ["mark (a passage to mark: text is the words on the page)",
                                    "quote (the quoted words, shown alone when the page is not found)"]
 ELEMENT_ROLES["formats"] = ["chart bar or point: '<label>: <value><unit>' (invented: 'Region A: 82%')",

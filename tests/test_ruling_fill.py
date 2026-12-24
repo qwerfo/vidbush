@@ -247,4 +247,5 @@ def test_a_spoken_size_ratio_is_drawn_as_tiles_and_stays_3_s(text, grid, monkeyp
     if grid:
         said = next(w.start for w in words if w.text == "nine")
         assert [e.text for e in out[0].layout.elements] == ["1 box", "9 boxes"]
+        assert out[0].layout.elements[0].anchor == "Blow its box"  # on screen from the first word, else the stage drops it
         assert out[0].end == pytest.approx(said + 3.0, abs=0.01) and out[1].start == out[0].end
