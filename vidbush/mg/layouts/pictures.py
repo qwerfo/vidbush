@@ -78,7 +78,7 @@ class NumberOverFootage(PictureGround):
         self.nf = f
         self.num = text_sprite(head, f, self.house.rgb("paper"), -0.02 * f.size, shadow=0.5)
         self.unit = self.label(unit, 72, "accent", max_w=self.bw * 0.8, floor=MIN_BODY_PX, tracking_em=0.22,
-                               shadow=0.5) if unit else None
+                               shadow=0.5, align="center") if unit else None
         lab = self.job.first("label")
         self.lab = (self.label(lab[1].text, 44, "paper", "Medium", caps=False, max_w=self.bw * 0.7, lines=2,
                                floor=MIN_BODY_PX, shadow=0.5, align="center"), lab[2]) if lab and lab[1].text else None
@@ -107,7 +107,7 @@ class NumberOverFootage(PictureGround):
                 blit(frame, rolling, cx - rolling.w / 2, y - self.px(30) * (1 - ez.progress(t, c.word - ROLL_S, c.word)),
                      0.4)
             else:  # landed: the true value only, settling in
-                p = ez.ease_out_back(ez.progress(t, c.word, c.word + 0.35), 1.3)
+                p = ez.ease_out_cubic(ez.progress(t, c.word, c.word + 0.35))
                 s = 0.92 + 0.08 * p
                 from ..textdraw import scaled
                 sp = scaled(self.num, s)
@@ -173,22 +173,25 @@ class PictureComp(LayoutComp):
 
     def balanced(self, text: str, base: float, color: str, max_w: float, floor: float, tracking_em: float,
                  weight: str = "SemiBold", caps: bool = True) -> Sprite:
-        """A label of at most two lines; when it must wrap, the narrowest width that keeps the same size and
-        two lines, so the lines are balanced (no orphan word on line two)."""
+        """A label of two lines (three rather than cut a word); when it must wrap, the narrowest width that
+        keeps the same size and line count, so the lines are balanced (no orphan word on the last line)."""
         t = text.upper() if caps else text
         size, fl, tr = self.fs(base, floor), self.fs(floor, floor), tracking_em if caps else 0.0
-        f, ln = fit_text(t, weight, size, max_w, 2, fl, tr)
-        if len(ln) == 2 and ELLIPSIS not in ln[-1]:
+        for n in (2, 3):
+            f, ln = fit_text(t, weight, size, max_w, n, fl, tr)
+            if ELLIPSIS not in ln[-1]:
+                break
+        if len(ln) == n and ELLIPSIS not in ln[-1]:
             lo, hi = max_w / 2, max_w
             for _ in range(12):
                 mid = (lo + hi) / 2
-                f2, ln2 = fit_text(t, weight, size, mid, 2, fl, tr)
-                if f2.size == f.size and len(ln2) == 2 and ELLIPSIS not in ln2[-1]:
+                f2, ln2 = fit_text(t, weight, size, mid, n, fl, tr)
+                if f2.size == f.size and len(ln2) == n and ELLIPSIS not in ln2[-1]:
                     hi = mid
                 else:
                     lo = mid
             max_w = hi + 1
-        return self.label(text, base, color, weight, caps, max_w, 2, floor, tracking_em)
+        return self.label(text, base, color, weight, caps, max_w, n, floor, tracking_em)
 
 
 # ---------------------------------------------------------------- split comparison
@@ -353,7 +356,7 @@ class ListSlideshow(PictureComp):
         self.m = m
         col = self.bw * 0.27 if m else 0.0
         gap = self.px(56) if m else 0.0
-        caps = [self.label(el.text, 52, max_w=self.bw - col - gap, floor=MIN_BODY_PX) if el.text else None
+        caps = [self.label(el.text, 52, max_w=self.bw - col - gap, floor=MIN_BODY_PX, align="center") if el.text else None
                 for _, el, _ in items]
         ch = max((c.h for c in caps if c is not None), default=0)
         self.cgap = self.px(22)
@@ -364,7 +367,8 @@ class ListSlideshow(PictureComp):
         x0 = self.box[0] + (self.bw - col - gap - hw) / 2  # column and hero centred as one group
         self.hero = (x0 + col + gap, self.box[1] + (self.bh - hh - ch - self.cgap) / 2)
         self.hw, self.hh = hw, hh
-        smalls = [self.label(el.text, MIN_LABEL_PX, max_w=col, floor=MIN_LABEL_PX) if el.text and m else None
+        smalls = [self.label(el.text, MIN_LABEL_PX, max_w=col, floor=MIN_LABEL_PX, align="center",
+                             most=2) if el.text and m else None
                   for _, el, _ in items]
         sch = max((c.h for c in smalls if c is not None), default=0)
         self.sgap = self.px(10)
@@ -463,8 +467,8 @@ class DateTitle(PictureGround):
             c = lab[2]
             if self.cue_d is not None:  # the label follows the date, never leads it
                 c = replace(c, appear=max(c.appear, self.cue_d.appear + 0.5))
-            self.lab = (self.label(lab[1].text, 38, "muted", max_w=self.bw * 0.8, floor=MIN_LABEL_PX,
-                                   tracking_em=0.16, shadow=0.5), c)
+            self.lab = (self.label(lab[1].text, 46, "paper", max_w=self.bw * 0.8, lines=2, floor=MIN_LABEL_PX,
+                                   tracking_em=0.12, shadow=0.5, align="center"), c)
         self.rule_h = max(3, self.px(5))
         self.rgap = self.px(30)
         parts = [s.h for s in (self.head, self.year) if s is not None]

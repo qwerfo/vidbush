@@ -108,7 +108,8 @@ class FrameSink:
         cmd = ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba" if alpha else "rgb24",
                "-s", f"{w}x{h}", "-r", str(fps), "-i", "-"]
         if alpha:
-            cmd += ["-c:v", "qtrle", "-pix_fmt", "argb"]
+            # one full picture per clip: ffmpeg's default stores a whole one every 12 frames of a still panel
+            cmd += ["-c:v", "qtrle", "-g", "9999", "-pix_fmt", "argb"]
         else:
             cmd += ["-vf", "scale=out_color_matrix=bt709:out_range=tv", "-c:v", "libx264", "-preset", preset,
                     "-crf", "18", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709",

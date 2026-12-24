@@ -113,6 +113,6 @@ def test_text_overlay_under_3_s_before_the_cut_is_not_shown(tmp_path):
     from vidbush.mg.renderer import _plan
     ov = MotionSpec(kind=MotionKind.lower_third, duration=4.0, start_at=1.5, payload={"title": "Bertram Ramsay"})
     shot = Shot(id="s", beat_id="b", start=0, end=4, duration=4.0, type="footage_overlay", intent="x", overlay=ov)
-    ctx = SimpleNamespace(log=SimpleNamespace(warn=lambda m, **k: None), settings=None)
+    ctx = SimpleNamespace(maybe_load=lambda *a: None, log=SimpleNamespace(warn=lambda m, **k: None), settings=None)
     assert _plan(ShotList(project_id="p", duration=4, shots=[shot]), ctx, tmp_path) == []
     assert GRAPHIC_DROPPED in shot.flags and shot.overlay_path == ""

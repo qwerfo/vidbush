@@ -412,7 +412,7 @@ class MapComp(CompBase):
 
     def _build_sprites(self) -> None:
         pal = self.pal
-        f = font("SemiBold", self.px(28))
+        f = font("SemiBold", self.type_px(28))
         self.marker_pills = [pill(m.label, f, pal.rgb("panel_text"), pal.rgb("panel"), self.px(14), self.px(8),
                                   accent=pal.rgb("accent")) if m.label else None for m, _ in self.markers]
         halo = mix(pal.rgb("land"), pal.rgb("bg"), 0.3)
@@ -422,9 +422,9 @@ class MapComp(CompBase):
             size, weight, tr = sizes.get(lb.size, sizes["medium"])
             text = lb.text.upper() if lb.size == "large" else lb.text
             self.label_sprites.append((lb, self.proj.uv(np.array([[lb.lat, lb.lon]], np.float64)),
-                                       halo_text(text, self.px(size), weight, pal.rgb("text"), halo, tr,
+                                       halo_text(text, self.type_px(size), weight, pal.rgb("text"), halo, tr,
                                                  max(2, self.px(4)))))
-        rf = font("SemiBold", self.px(26))
+        rf = font("SemiBold", self.type_px(26))
         self.route_pills = [pill(r.label, rf, pal.rgb("panel_text"), pal.rgb("panel"), self.px(12), self.px(7))
                             if r.label else None for r, _ in self.routes]
         self.arrow_pills = [pill(a.label, rf, pal.rgb("panel_text"), pal.rgb("panel"), self.px(12), self.px(7))
@@ -436,7 +436,7 @@ class MapComp(CompBase):
     def _title_sprite(self) -> Optional[Sprite]:
         if not self.p.title:
             return None
-        f, ln = fit_text(self.p.title.upper(), "Bold", self.px(40), self.W * 0.55, 1, self.px(22), 0.08)
+        f, ln = fit_text(self.p.title.upper(), "Bold", self.type_px(40), self.W * 0.55, 1, self.type_px(22), 0.08)
         return pill(ln[0], f, self.pal.rgb("panel_text"), self.pal.rgb("panel"), self.px(24), self.px(14),
                     0.08 * f.size, accent=self.pal.rgb("accent"))
 
@@ -506,8 +506,9 @@ class MapComp(CompBase):
             self.note_xy = (self.W - self.margin * 0.55 - self._note.w, self.safe_bottom - self._note.h - self.px(14))
             self._take([_box(self.note_xy, self._note)] * len(self.zs))
         r = self.px(16)
-        for _, uv in self.markers:
-            self._take([(x - r, y - r, x + r, y + r) for x, y in self._at(uv)])
+        dots = [[(x - r, y - r, x + r, y + r) for x, y in self._at(uv)] for _, uv in self.markers]
+        for boxes in dots:
+            self._take(boxes)
         # route and arrow chips go in with the marker chips, which then route around them: reserved after every
         # marker chip, a route chip covered the chip of a place near the route's midpoint
         self.route_offs = [self._chip(path_prefix(uv, 0.5)[-1:], spr)
@@ -521,12 +522,15 @@ class MapComp(CompBase):
                 continue
             options = [(r, -spr.h / 2), (-r - spr.w, -spr.h / 2), (-spr.w / 2, -r - spr.h), (-spr.w / 2, r),
                        # below or above, hanging to one side: room near a frame edge
-                       (r - spr.w, r), (-r, r), (r - spr.w, -r - spr.h), (-r, -r - spr.h)]
+                       (r - spr.w, r), (-r, r), (r - spr.w, -r - spr.h), (-r, -r - spr.h),
+                       (-spr.w / 4, r), (-spr.w * 0.75, r), (-spr.w / 4, -r - spr.h), (-spr.w * 0.75, -r - spr.h)]
             off = self._place(uv, spr, options)
-            if off is None:  # crowded: forced, but on a side that keeps the whole chip inside the frame
+            if off is None:  # crowded: forced, but whole inside the frame and over no place's dot if it can be
                 inside = [o for o in options if all(b[0] >= 0 and b[1] >= 0 and b[2] <= self.W and b[3] <= self.H
                                                     for b in self._boxes(uv, spr, *o))] or options[:1]
-                off = min(inside, key=lambda o: self._overlap_area(self._boxes(uv, spr, *o)))
+                off = min(inside, key=lambda o: (
+                    sum(_overlap(b, d) for dot in dots for b, d in zip(self._boxes(uv, spr, *o), dot)),
+                    self._overlap_area(self._boxes(uv, spr, *o))))
                 self._take(self._boxes(uv, spr, *off))
             self.offsets.append(off)
         # the place names and the line they explain are the content, so the title and the locator take a corner
@@ -720,7 +724,7 @@ class MapComp(CompBase):
             polyline(self.glow.buf, pts / self.glow.f, (0, 0, 0), max(1, th // 2 + 1))
             self.glow.dirty = True
             polyline(frame, pts, col, th)
-            head = ez.ease_out_back(ez.progress(t, a.appear_at + 0.8, a.appear_at + 1.1), 2.0)
+            head = ez.ease_out_cubic(ez.progress(t, a.appear_at + 0.8, a.appear_at + 1.1))
             if head > 0.01:
                 fill_poly(frame, [arrow_head(full, self.px(30) * head)], col)
             spr = self.arrow_pills[k]
@@ -735,7 +739,7 @@ class MapComp(CompBase):
         acc = pal.rgb("accent")
         ring = (255, 255, 255) if pal.dark else pal.rgb("panel")
         for k, (m, uv) in enumerate(self.markers):
-            pop = ez.ease_out_back(ez.progress(t, m.appear_at, m.appear_at + 0.45), 2.2)
+            pop = ez.ease_out_cubic(ez.progress(t, m.appear_at, m.appear_at + 0.45))
             if pop <= 0.001:
                 continue
             x, y = self.proj.px(uv, z)[0]
