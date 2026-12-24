@@ -1120,3 +1120,4 @@ One line each: the decision and why.
 - When a canal would shorten a sea route by less than a fifth and the words do not mention it, the way without the canal is drawn (New York to Cape Horn).
 - A ring round several lines of a document is a fuller shape than an oval, so its corners never cut the first or last word, and it stays off the line below.
 - Blind comparison, old sheets against new, by two helpers who had not seen the code: 52 pairs, new better in 46, tie in 6, old better in none; the 10 document pairs changed after that were judged again, new better in all.
+- Final state: 2,468 tests passed, 17 skipped, none failed. Drawing all measured clips costs half of what it did; the worst single graphic 1.22 times (limit 1.5).
