@@ -128,6 +128,29 @@ def test_brief_falls_back_to_must_show_and_the_narration(make_ctx, monkeypatch, 
     assert real["moment"] == "Musher driving a dog team across sea ice" and real["stub"] is False
 
 
+@pytest.mark.parametrize("intent, kept, gone, place, era", [
+    ("Portrait of a Yup'ik woman, Lizzie Chimiugak, beside a census worker", "Yup'ik woman", "Chimiugak", None, ""),
+    ("Aerial over Minnesota's lake country in summer", "Minnesota", None, "Minnesota", ""),
+    ("A doctor and children in Nome, 1920s", "Nome", None, "Nome", "1920s"),
+    ("Maori elders greet visitors near Auckland in 1905", "Maori elders", None, "Auckland", "1905"),
+    ("Harold Finch crouched beside his lead dog Togo", "lead dog", "Togo", None, ""),
+])
+def test_without_an_editor_places_peoples_and_period_stay_and_personal_names_go(
+        make_ctx, monkeypatch, intent, kept, gone, place, era):
+    """The film of 24 December: with no editor seat every capitalised word was deleted from the still's prompt."""
+    ctx = with_story(make_ctx())
+    monkeypatch.setattr(ctx.seats, "llm_json", lambda *a, **k: None)
+    b = A.scene_brief(shot(intent=intent, must_show=[]), ctx)
+    out = A.safe_prompt(A._brief_prompt(b, []), ctx, names=b["people"])
+    assert kept in out and (gone is None or gone not in out)
+    assert b["era"] == era and (place is None or b["place"] == place)
+
+
+def test_a_printed_wall_or_country_map_is_text_to_read():
+    for intent in ("A finger on a printed US map", "Wide view of a school wall map"):
+        assert A.needs_readable_text(shot(intent=intent, must_show=[]))
+
+
 def test_brief_user_text_puts_the_shot_narration_first_and_drops_a_stub_intent(make_ctx, monkeypatch):
     ctx = with_story(make_ctx())
     calls = fake_llm(ctx, monkeypatch, BRIEF)

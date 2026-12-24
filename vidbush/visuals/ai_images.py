@@ -192,7 +192,7 @@ SAFE_SYSTEM_FABLE1 = (
 # scenes, while 'a newspaper headline' or 'a map of the trail' are text an image model would invent.
 TEXT_SUBJECT_RE = re.compile(
     r"\b(?:headlines?|front pages?|newspaper (?:pages?|articles?|clippings?|columns?)|"
-    r"(?:labell?ed|annotated|lettered|printed|road|street|survey) maps?|maps? (?:of|showing|with|marking|labell?ed)|"
+    r"(?:labell?ed|annotated|lettered|printed|road|street|survey|wall|world|US|U\.S\.|atlas) maps?|maps? (?:of|showing|with|marking|labell?ed)|"
     r"(?:text|wording|words|pages?) of (?:an? |the )?(?:letter|telegram|document|report|diary|treaty|law|song|book)|"
     r"document pages?|web ?pages?|websites?|sheet music|musical scores?|(?:bar|line|pie|data) (?:charts?|graphs?)|"
     r"(?:charts?|graphs?) (?:of|showing))\b", re.I)
@@ -334,6 +334,34 @@ def guess_names(text: str, keep: Optional[list[str]] = None) -> list[str]:
     return list(dict.fromkeys(base(n) for n in names))
 
 
+# Only nouns that rarely follow a surname: "Yup'ik woman" is a people, "Kennedy family" is a name.
+_PEOPLE_NOUN = r"(?:wom[ae]n|m[ae]n|people|elders?|villagers?|hunters?|fishermen|settlers?|schoolchildren)"
+
+
+def places_named(text: str, story: str = "") -> list[str]:
+    """Place names in text as the text writes them; a name the text or the story gives a person or an animal
+    (a dog called Togo) is no place."""
+    from ..mg import geo
+    plain = re.sub(r"'s\b", "", text.translate(_APOS))  # "Minnesota's lake country"
+    creatures = geo.creature_names(f"{plain}. {story}")
+    hits = [n for n, _, _ in geo.find_places(plain, creatures)]
+    hits += [n for n in guess_names(plain) if geo.region_name(n)  # states and provinces the gazetteer lacks
+             and n.lower() not in geo.AMBIGUOUS and geo.norm(n) not in creatures]
+    # Togo, Chad and Jordan are also given names: a country counts only where the text goes to it or is in it
+    where = "|".join(sorted(geo.LOCATIVE - {"of", "and", "between"}) + ["over", "across", "northern", "southern"])
+    return [n for n in dict.fromkeys(hits) if _contains(plain, n) and (
+        not geo.is_country(n) or re.search(rf"\b(?:{where}) (?:the )?{re.escape(n)}\b", plain, re.I))]
+
+
+def guess_private_names(text: str, keep: Optional[list[str]] = None, story: str = "") -> list[str]:
+    """guess_names less the places and peoples in it: those are facts the picture needs (without them a Yup'ik
+    woman was drawn as any woman and Minnesota as any lake country), not likenesses."""
+    plain = text.translate(_APOS)
+    places = {p.casefold() for p in places_named(text, story)}
+    return [n for n in guess_names(text, keep) if n.casefold() not in places
+            and not ((len(n.split()) == 1 or n.split()[0].casefold() in places) and re.search(rf"(?<!\w){re.escape(n)} {_PEOPLE_NOUN}\b", plain))]
+
+
 _DANGLING = r"(?:and|or|with|of|by|beside|from|to|for|as|near)"
 
 
@@ -378,6 +406,11 @@ def setting_words(brief: str) -> list[str]:
     low = brief.lower()
     return ([w for w in _SEASONS if re.search(rf"\b{w}\b", low)]
             + re.findall(r"\b(?:1[5-9]|20)\d0s\b|\b(?:1[5-9]|20)\d\d\b", brief))
+
+
+def _story(ctx: Any) -> str:
+    from ..judge.judge import narration_by_beat
+    return " ".join(narration_by_beat(ctx).values())
 
 
 def safe_prompt(text: str, ctx: Any, keep: Optional[list[str]] = None, narration: str = "",
@@ -425,7 +458,7 @@ def safe_prompt(text: str, ctx: Any, keep: Optional[list[str]] = None, narration
         if not leaked:
             clean = new
     if not new:
-        names = _name_forms(seed + guess_names(text, keep))
+        names = _name_forms(seed + guess_private_names(text, keep, _story(ctx)))
         ctx.log.warn("ai prompt rewrite gave no answer, names guessed by heuristic", names=names)
     out = no_em_dash(without_names(text, names))
     if clean and _content_count(out) < 3:
@@ -678,8 +711,12 @@ def scene_brief(shot: Shot, ctx: Any, problem: str = "") -> dict[str, Any]:
         brief = {"agent": shown[0] if shown else "", "action": "", "object": ", ".join(shown[1:]),
                  "place": "", "era": "", "people": [],
                  "moment": no_em_dash(window or beat or intent if stub else intent)}
-        if plan.get("place"):
-            brief["place"] = plan["place"]
+        said = " ".join([intent, *shown])
+        texts = [] if stub else [said, window, beat]
+        near = next(filter(None, (places_named(t, _story(ctx)) for t in texts[:2] + ([title] if texts else []))), [])
+        years = next(filter(None, (list(dict.fromkeys(re.findall(r"\b(?:1[5-9]|20)\d\ds?\b", t))) for t in texts)), [])
+        brief["place"] = plan.get("place") or ", ".join(near[:2])
+        brief["era"] = plan.get("period") or (years[0] if len(years) == 1 else "")  # two years: no guess
     brief["moment"] = one_moment(brief["moment"])
     brief["stub"] = stub
     if fable:
