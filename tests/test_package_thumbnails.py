@@ -30,6 +30,18 @@ def test_best_frames_ranked_by_score_motion_last(make_ctx) -> None:
     assert len(frames) == 3 and frames[-1].suffix == ".png", "motion clip frame grabbed and ranked last"
 
 
+def test_best_frames_skips_pictures_without_reuse_licence(make_ctx) -> None:
+    ctx = make_ctx(mode="brief")
+    shotlist = build_shotlist(ctx.work / "media")
+    best = best_frames(shotlist, ctx, 5)[0]
+    for flag in ("standard_youtube_licence", "licence_unknown", "nc_nd"):
+        for s in shotlist.shots:
+            c = s.selected_candidate()
+            c.flags = [flag] if best.name in str(c.keyframes) + str(c.local_path) else []
+        frames = best_frames(shotlist, ctx, 5)
+        assert frames and best not in frames, flag
+
+
 def test_no_frames_falls_back_to_ai_image(make_ctx) -> None:
     ctx = make_ctx(mode="script")
     shotlist = build_shotlist(ctx.work / "media")

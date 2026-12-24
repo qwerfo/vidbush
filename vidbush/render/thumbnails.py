@@ -90,6 +90,8 @@ def font_path(settings: Any) -> Path:
 # ---------------------------------------------------------------- frames
 
 SCORE_MAX = 12  # frames scored by the judge for thumbnail candidates
+# a thumbnail is a new work on the channel page: pictures with no reuse licence never become one
+NO_REUSE_FLAGS = {"standard_youtube_licence", "licence_unknown", "nc_nd"}
 
 def best_frames(shotlist: ShotList, ctx: Any, k: int, title: str = "") -> list[Path]:
     """Up to k distinct frame images from selected candidates, best judge score first (motion graphics last).
@@ -102,7 +104,7 @@ def best_frames(shotlist: ShotList, ctx: Any, k: int, title: str = "") -> list[P
     asked = 0
     for n, shot in enumerate(shots):
         c = shot.selected_candidate()
-        if c.id in seen:
+        if c.id in seen or NO_REUSE_FLAGS & set(c.flags):
             continue
         seen.add(c.id)
         score = c.score if c.score is not None else shot.judge_score

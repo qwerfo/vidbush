@@ -176,7 +176,7 @@ def test_fable1_period_examples_are_readable_by_the_period_check(fable1):
 
 def test_thumbnail_judge_reads_the_project_only_under_fable1(monkeypatch):
     monkeypatch.setattr(T, "_frame_for", lambda shot, c, ctx, grab_dir: Path("frame.png"))
-    cand = NS(id="c1", score=None, source=SourceKind.youtube)
+    cand = NS(id="c1", score=None, source=SourceKind.youtube, flags=[])
     shot = NS(id="s1", intent="a lone lighthouse", judge_score=None, selected_candidate=lambda: cand)
     seats = Seats({"score": 50})
     T.best_frames(NS(shots=[shot]), NS(seats=seats, work=Path(".")), 1)  # no ctx.project: the original read none
