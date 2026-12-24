@@ -790,6 +790,7 @@ class DocumentFocus(LayoutComp):
                 t.t0 = min(max(prev + 0.25, t.t1 - MOVE_S), t.t1 - 0.3)
             prev = max(t.t1, t.start)
         if not self.targets:
+            self.c0 = self._clamp(np.array([iw / 2, 0.0]), self.s0)  # a page cut to its panel shows its head, not its middle
             hb = headline(self.lines)
             to = np.array([(hb[0] + hb[2]) / 2, (hb[1] + hb[3]) / 2]) if hb else np.array([iw / 2, ih * 0.42])
             self.push_c = self._clamp(self.c0 + (to - self.c0) * 0.6, self.s0 * 1.1)
@@ -1033,14 +1034,21 @@ class DocumentFocus(LayoutComp):
         quad = tg.hit["quads"][0]
         ang = math.atan2(quad[1][1] - quad[0][1], quad[1][0] - quad[0][0])
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-        rx, ry = (x1 - x0) / 2 + 0.5 * tg.lh, (y1 - y0) / 2 + (0.3 if crowded_below(self.lines, tg.box, tg.lh) else 0.45) * tg.lh
+        rx, ry = (x1 - x0) / 2 + 0.5 * tg.lh, (y1 - y0) / 2 + 0.45 * tg.lh
+        # round one line an oval; round several a fuller shape, whose shoulders clear the corners of the text
+        full = 2.0 if y1 - y0 < 1.5 * tg.lh else 4.0
+        grow = max(1.0, (((x1 - x0) / 2 / rx) ** full + ((y1 - y0) / 2 / ry) ** full) ** (1 / full)) if full > 2 else 1.0
+        rx, ry = rx * grow, ry * grow
+        if crowded_below(self.lines, tg.box, tg.lh):  # the room goes above: the ring never strikes the next line
+            cy, rx = y1 + 0.17 * tg.lh - 1.08 * ry, rx + 0.3 * tg.lh
         n = 96
         th0 = math.radians(-160)
         sweep = 2 * math.pi * 1.1
         u = np.linspace(0, p, max(2, int(n * p)))
         a = th0 + sweep * u
         r = (1 + 0.035 * np.sin(2 * a + 1.3)) * (1 + 0.06 * u)
-        ex, ey = rx * r * np.cos(a), ry * r * np.sin(a)
+        ca, sa = (np.sign(v) * np.abs(v) ** (2 / full) for v in (np.cos(a), np.sin(a)))
+        ex, ey = rx * r * ca, ry * r * sa
         px = cx + ex * math.cos(ang) - ey * math.sin(ang)
         py = cy + ex * math.sin(ang) + ey * math.cos(ang)
         pts = self._to_frame(np.stack([px, py], -1), s, c)

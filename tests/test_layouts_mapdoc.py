@@ -204,6 +204,12 @@ def test_period_has_no_marks(page):
     assert any("period" in n for n in job.notes)
 
 
+def test_a_page_cut_to_its_panel_shows_its_head(page):
+    comp = DocumentFocus(_marks_job(page, purpose="period"), 700, 480, True)
+    assert comp.s0 * comp.img.shape[0] > comp.vh + 5  # the page is taller than the panel
+    assert comp.camera(0.0)[1][1] == pytest.approx(comp.vh / 2 / comp.s0)
+
+
 def test_small_panel_is_look_only(page):
     job = _marks_job(page, presentation="panel")
     comp = DocumentFocus(job, 240, 160, True)
