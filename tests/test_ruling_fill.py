@@ -188,3 +188,23 @@ def test_a_real_picture_judged_as_junk_gives_way_to_a_fitting_one_of_the_film(sc
     s.intent, s.must_show = "Fishing boats leaving a harbour at dawn", ["fishing boats", "harbour"]
     out = run([s, far_shot("Fishing boats in a harbour")], say("the boats left the harbour", 30, 34), monkeypatch)
     assert out[0].selected_candidate().title == title
+
+
+def test_a_green_picture_never_stands_in_winter_nor_a_black_one_anywhere(tmp_path):
+    from PIL import Image
+    s = shot(0, 30.0, 4.0, [ai("shot_000", 1, 1)])
+    s.intent, s.must_show = "A river valley under snow", ["river", "valley"]
+    for name, rgb, winter, summer in (("green", (70, 120, 50), False, True), ("black", (8, 4, 6), False, False),
+                                      ("white", (225, 230, 240), True, True)):
+        Image.new("RGB", (64, 36), rgb).save(tmp_path / f"{name}.png")
+        c = far_shot("River valley", "A wide river valley")
+        c.candidates[0].local_path = str(tmp_path / f"{name}.png")
+        for words, ok in (("deep snow lay in the river valley", winter), ("they walked the river valley", summer)):
+            s.intent = words
+            film = F.film_of([c], say(words, 30, 34))
+            assert (F.film_pick(film, [s], s, 30.0, 34.0) is not None) is ok, (name, words)
+
+
+def test_a_picture_that_names_another_state_is_known_to_be_there():
+    film = F.film_of([far_shot("Visit Maine: rocky coast at sunrise", "A rocky coast")], say("the river froze", 30, 34))
+    assert "maine" in next(iter(film.assets.values())).places
