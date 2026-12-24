@@ -99,6 +99,7 @@ class Asset:
     portrait: bool = False
     text: str = ""
     staged: Optional[bool] = None  # read from a frame when first needed
+    dated: Optional[int] = None  # the year its own record gives, not the year of the shot it was found for
 
 
 @dataclass
@@ -174,6 +175,7 @@ def film_of(shots: Sequence[Shot], words: Sequence[Any] = ()) -> Film:
             still = timeless({"shows": text, "people": {"count": 0}}) and not _MADE.search(text)
             film.scenery[k] = Asset(c, s, _stems(text), _middle(named) or _middle(shot_years(s)), still,
                                    _stems(own), places_in(own), bool(_PORTRAIT.search(text)), text)
+            film.scenery[k].dated = _middle(named)
     for a in film.scenery.values():
         a.places |= {p for p in film.setting if f" {p} " in _flat(a.cand.title)}  # 'river alaska drone'
     film.assets = {k: a for k, a in film.scenery.items() if (a.cand.score or 0.0) >= FILM_MIN}
@@ -221,7 +223,9 @@ def period_ok(s: Shot, a: Asset, scene_years: Sequence[int] = ()) -> bool:
     shot with no period is the present: a dated historical picture never stands for it."""
     want = _middle(shot_years(s))
     if a.timeless:
-        return True
+        old = want or _middle(scene_years)
+        # a landscape does not age, but a record that gives today's year is news of today ('The 2020 census in ...')
+        return not (old and old < 1990 and a.dated and a.dated - old > PERIOD_YEARS)
     if want is None and scene_years and _MADE.search(a.text):
         want = _middle(scene_years)  # an old scene shows no machine or street of today
     if want is None or want >= 1990:

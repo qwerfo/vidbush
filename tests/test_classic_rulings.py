@@ -289,8 +289,17 @@ def test_clause_text_dropped_and_shot_plays_plain(text: str) -> None:
 
 @pytest.mark.parametrize("text", ["May 24, 1940", "Guns and vehicles left behind"])
 def test_numbers_dates_and_short_labels_stay(text: str) -> None:
-    s = _texted(B.callout_spec(text), real("shot_001", 0, 0))
+    s = _texted(B.callout_spec(text), real("shot_001", 0, 0, title="Abandoned guns and vehicles"))
     assert R.text_ruling(ShotList(project_id="t", duration=5.0, shots=[s])) == [] and s.overlay is not None
+
+
+@pytest.mark.parametrize("text,title,why", [
+    ("Largest US national park", "Geyser, old-faithful, yellowstone", "label_not_shown"),
+    ("Real Manhattan: 1.6 million people", "Lighthouse on a rocky coast", "label_not_shown"),
+    ("Largest US national park", "Wrangell St Elias National Park", ""),
+    ("47,300 mi vs 24,900 mi", "Sunrise over a plain", "")])
+def test_a_label_leaves_a_picture_that_shows_none_of_it(text: str, title: str, why: str) -> None:
+    assert R.text_break(_texted(B.callout_spec(text), real("shot_001", 0, 0, title=title))) == why
 
 
 def test_name_stays_only_when_the_picture_names_it() -> None:
