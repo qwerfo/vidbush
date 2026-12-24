@@ -1104,6 +1104,11 @@ One line each: the decision and why.
 - 68 of 135 shots (341 s) had no passing picture after the first pass. The run was stopped there, so the second search could be sized to the 0.99 USD left under the cap of 4 USD.
 - For the rest of this film: two new pictures per weak shot (max_candidates 2), no paid web image search, no AI still retries, quality check every 6 s. These are settings of the film worktree only and are not committed.
 - The direct Sonnet stand-in for the editor role is taken out again: AI prompts are built by the code fallback, which still removes names of real people.
+- Judge result one: 102 of 135 shots passed, AI pictures 104 s. A helper who had not seen the work marked 100 shots as fitting, 22 weak and 25 misfits (93 s).
+- Worst group, 13 of the 25 misfits: AI stills whose prompt had lost its place, people and period. With no editor seat the code fallback deleted every capitalised word. Fixed once in the fallback (a12af91): only personal and brand names go, place and period are read from the shot and its words, and a printed wall or country map is never generated.
+- The judge was replayed from stored scores with no search and no download; only the stills were made again (0.10 USD, 9 minutes). Result: 110 of 135 pass, AI pictures 60 s.
+- The pause rule was broken once: the judge's second search kept downloading from 07:06 to 07:20 while C: was under 15 GB, because the runner only watched the sourcing stage. It now watches the judge stage too.
+- C: fell to 8.7 GB at 07:38 as the Windows page file grew. Deleted 41 unused originals from tonight's own source cache (5.65 GB). Rendering may run under 15 GB because it downloads nothing; it stops under 3 GB.
 
 ## Judge that means it (parallel1, 2026-12-24, branch judge/fit)
 
