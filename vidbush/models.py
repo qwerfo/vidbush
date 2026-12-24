@@ -472,17 +472,24 @@ class LayoutKind(str, Enum):
     table = "table"
     timeline = "timeline"
     document_focus = "document_focus"
+    fact_tile = "fact_tile"
+    share = "share"
+    step_chain = "step_chain"
 
 
 # The kinds that may be shown as a panel over the shot's picture; every other kind is always full frame.
 PANEL_LAYOUT_KINDS = frozenset({LayoutKind.route_map, LayoutKind.chart, LayoutKind.table, LayoutKind.timeline,
-                                LayoutKind.document_focus})
+                                LayoutKind.document_focus, LayoutKind.fact_tile, LayoutKind.share, LayoutKind.step_chain,
+                                LayoutKind.equals_card, LayoutKind.size_grid, LayoutKind.name_card})
 LayoutPresentation = Literal["full", "panel", "full_then_dock", "panel_then_expand"]
 
 # Element roles each kind reads, in the order a viewer meets them. Unknown roles are ignored by the renderer.
 # Text formats: chart "bar" or "point" elements are "<label>: <value><unit>" ("Alaska: 82%"); table "header"
 # and "row" cells are separated by " | "; timeline "event" is "<date>: <label>" ("1925: Serum run"); route_map
-# "route" is "<from place> to <to place>" (optional " by <road|rail|river|sea|air|trail>").
+# "route" is "<from place> to <to place>" (optional " by <road|rail|river|sea|air|trail>"). share "group" is
+# "<label>: <N%|N of M|?>" ("?" is a part asked about, drawn unfilled), "rest" the label of what is left (drawn,
+# its size never written), "mark" "<label>: <N%>"; step_chain "step" is a numbered step of a process, "cause" a
+# plain node of a cause and its effects, "tag" a figure on the node before it; fact_tile "value" is a figure or a term.
 LAYOUT_ROLES: dict[LayoutKind, tuple[str, ...]] = {
     LayoutKind.split_comparison: ("left", "right"),
     LayoutKind.number_over_footage: ("background", "number", "label"),
@@ -496,6 +503,9 @@ LAYOUT_ROLES: dict[LayoutKind, tuple[str, ...]] = {
     LayoutKind.table: ("header", "row"),
     LayoutKind.timeline: ("event",),
     LayoutKind.document_focus: ("document", "quote", "mark", "source"),
+    LayoutKind.fact_tile: ("value", "label", "source"),
+    LayoutKind.share: ("group", "rest", "mark"),
+    LayoutKind.step_chain: ("step", "cause", "tag"),
 }
 
 
