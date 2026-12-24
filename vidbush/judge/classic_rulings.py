@@ -249,7 +249,8 @@ def _held(shots: list[Shot], i: int, tag: str, least: float = 0.0) -> str:
 def fill_order(shots: list[Shot], i: int, film: F.Film) -> str:
     """Adam's fill order for a shot with no fitting real picture (its pick is an AI still, or a real picture under
     REAL_BAR): a complete layout, else a fitting neighbour held over it. A real picture the judge scored as junk
-    (JUNK_MAX or less) gives way to one of the film that fits or shows its setting. "" keeps the pick."""
+    (JUNK_MAX or less), or an AI still under FILM_MIN (it shows the wrong people or place), gives way to one of the
+    film that fits or shows its setting. "" keeps the pick."""
     from .director_loop import REAL_BAR
     c = _pick(shots[i])
     if c is None or shots[i].layout is not None or not (is_ai(c) or (is_real(c) and (c.score or 0.0) < REAL_BAR)) \
@@ -257,7 +258,7 @@ def fill_order(shots: list[Shot], i: int, film: F.Film) -> str:
         return ""
     made = F.layout(film, shots, shots[i])
     done = _lay_out(shots[i], *made, "fill_order") if made is not None else _held(shots, i, "fill_order", REAL_BAR)
-    if done or is_ai(c) or c.score is None or c.score > F.JUNK_MAX:
+    if done or c.score is None or (c.score >= F.FILM_MIN if is_ai(c) else c.score > F.JUNK_MAX):
         return done
     s = shots[i]
     return _from_film(shots, i, F.cover(film, shots, s) or F.cover(film, shots, s, setting=True), "fill_order")

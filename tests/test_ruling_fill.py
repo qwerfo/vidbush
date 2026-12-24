@@ -208,3 +208,18 @@ def test_a_green_picture_never_stands_in_winter_nor_a_black_one_anywhere(tmp_pat
 def test_a_picture_that_names_another_state_is_known_to_be_there():
     film = F.film_of([far_shot("Visit Maine: rocky coast at sunrise", "A rocky coast")], say("the river froze", 30, 34))
     assert "maine" in next(iter(film.assets.values())).places
+
+
+@pytest.mark.parametrize("score, kept", [(38.0, False), (60.0, True)])
+def test_an_ai_still_that_failed_the_judge_gives_way_to_a_picture_of_the_film(score, kept, monkeypatch):
+    s = shot(0, 30.0, 4.0, [ai("shot_000", 1, 1, score=score)])
+    s.intent, s.must_show = "Fishing boats leaving a harbour at dawn", ["fishing boats", "harbour"]
+    out = run([s, far_shot("Fishing boats in a harbour")], say("the boats left the harbour", 30, 34), monkeypatch)
+    assert R.is_ai(out[0].selected_candidate()) is kept
+
+
+def test_one_word_of_a_name_is_no_place():
+    s = shot(0, 30.0, 4.0, [ai("shot_000", 1, 1)])
+    s.intent, s.must_show = "Photo of a fullback at the Pro Football Hall of Fame", ["fullback"]
+    film = F.film_of([far_shot("Stuffed dog, Visitor Hall Display", "A stuffed dog in a museum hall")], say("he ran the ball", 30, 34))
+    assert F.fit(film, s, next(iter(film.assets.values())), 30.0, 34.0) == 0.0

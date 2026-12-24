@@ -323,7 +323,10 @@ def fit(film: Film, s: Shot, a: Asset, start: float, end: float, last: bool = Fa
     shared = want & a.words
     share = sum(film.weight[w] for w in shared) / total if total else 0.0
     # its own title says where it is; the judge's words name the place it was wanted for
-    place = bool(here & _stems(a.cand.title))
+    # ('Visitor Hall Display' is not in the Pro Football Hall of Fame: a name counts only as a whole place)
+    named = places_in(" . ".join([s.intent, *s.must_show, *s.queries]), film.creatures)
+    place = bool({w[:5] for p in film.setting | named for w in p.split()} & _stems(a.cand.title)) or bool(
+        _proper(s) & _stems(a.cand.title) and a.donor.scene_id == s.scene_id)
     near = 0.15 if a.donor.beat_id == s.beat_id else 0.08 if a.donor.scene_id == s.scene_id else 0.0
     value = share + near + (0.1 if place else 0.0) + (a.cand.score or 0.0) / 400
     common = (shared - here) & a.title & brief_words
