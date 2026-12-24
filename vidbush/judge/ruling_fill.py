@@ -52,7 +52,7 @@ _UNREAL = re.compile(r"\b(cartoon|animat\w+|illustrat\w+|styli[sz]ed|drawing|dra
 _MODERN = re.compile(r"\b(modern|contemporary|present[- ]day|smartphones?|drone|holiday|vlog)\b", re.I)
 _PORTRAIT = re.compile(r"\b(portrait|headshot|mugshot|poses|posing)\b", re.I)
 _MADE = re.compile(r"\b(ships?|cutters?|tankers?|USCGC|coast guard|escort\w*|icebreakers?|boats?|vessels?|planes?|aircraft|cars?|trucks?|roads?|streets?|"
-                   r"buildings?|houses|bridges?|trains?|ferry|ferries|barges?|soldiers?|crowds?)\b", re.I)
+                   r"buildings?|houses|lighthouses?|stadiums?|football|bridges?|trains?|ferry|ferries|barges?|soldiers?|crowds?)\b", re.I)
 _PEOPLE = re.compile(r"\b(man|men|woman|women|people|person|soldiers?|troops|officers?|crew\w*|sailors?|crowds?|child|"
                      r"children|figures?|faces?|actors?)\b", re.I)
 _COLD = re.compile(r"\b(snow\w*|ice|icy|frozen|freez\w+|frost\w*|winter\w*|blizzard|below zero|fifty below|sub-?zero)\b", re.I)
@@ -253,8 +253,8 @@ def period_ok(s: Shot, a: Asset, scene_years: Sequence[int] = ()) -> bool:
         old = want or _middle(scene_years)
         # a landscape does not age, but a record that gives today's year is news of today ('The 2020 census in ...')
         return not (old and old < 1990 and a.dated and a.dated - old > PERIOD_YEARS)
-    if want is None and scene_years and _MADE.search(a.text):
-        want = _middle(scene_years)  # an old scene shows no machine or street of today
+    if want is None and scene_years and (_MADE.search(a.text) or _middle(scene_years) < 1990):
+        want = _middle(scene_years)  # an old scene shows nothing of today but a landscape
     if want is None or want >= 1990:
         return a.year is None or a.year >= 1990
     if _MODERN.search(_NOT_SHOWN.sub(" ", a.cand.judge_reason)):

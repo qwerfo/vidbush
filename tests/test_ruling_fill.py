@@ -223,3 +223,11 @@ def test_one_word_of_a_name_is_no_place():
     s.intent, s.must_show = "Photo of a fullback at the Pro Football Hall of Fame", ["fullback"]
     film = F.film_of([far_shot("Stuffed dog, Visitor Hall Display", "A stuffed dog in a museum hall")], say("he ran the ball", 30, 34))
     assert F.fit(film, s, next(iter(film.assets.values())), 30.0, 34.0) == 0.0
+
+
+def test_an_undated_picture_of_people_or_things_never_stands_in_an_old_scene():
+    s = shot(0, 30.0, 4.0, [ai("shot_000", 1, 1)])
+    s.intent, s.must_show = "A crowd waits", []
+    for title, ok in (("Football field in the snow", False), ("Snowy mountain range", True)):
+        a = next(iter(F.film_of([far_shot(title, title)], []).assets.values()))
+        assert F.period_ok(s, a, [1925]) is ok, title
