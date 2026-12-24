@@ -467,6 +467,7 @@ class LayoutKind(str, Enum):
     date_title = "date_title"
     route_map = "route_map"
     equals_card = "equals_card"
+    size_grid = "size_grid"
     chart = "chart"
     table = "table"
     timeline = "timeline"
@@ -490,6 +491,7 @@ LAYOUT_ROLES: dict[LayoutKind, tuple[str, ...]] = {
     LayoutKind.date_title: ("background", "date", "label"),
     LayoutKind.route_map: ("place", "route", "distance"),
     LayoutKind.equals_card: ("left", "right"),
+    LayoutKind.size_grid: ("one", "many"),
     LayoutKind.chart: ("bar", "point"),
     LayoutKind.table: ("header", "row"),
     LayoutKind.timeline: ("event",),

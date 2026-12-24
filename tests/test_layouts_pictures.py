@@ -39,6 +39,7 @@ def _cases(tmp_path):
                                      dict(role="item", text="Dog sled")], [1.0, 1.5, 2.0], {0: a, 1: b, 2: c}),
         LayoutKind.date_title: ([dict(role="background"), dict(role="date", text="January 2020"),
                                  dict(role="label", text="Toksook Bay")], [1.0, 1.0, 1.8], {0: a}),
+        LayoutKind.size_grid: ([dict(role="one", text="1 box"), dict(role="many", text="9 boxes")], [1.0, 2.0], {}),
         LayoutKind.equals_card: ([dict(role="left", text="240 miles"), dict(role="right", text="about 1 inch")],
                                  [1.0, 2.0], {}),
     }

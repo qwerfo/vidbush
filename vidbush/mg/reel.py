@@ -108,6 +108,15 @@ CASES: dict[str, dict[str, tuple[str, str, list[tuple]]]] = {
             ("label", "The provisional harbour government resigns for the third time in eleven weeks",
              "provisional harbour government had resigned")]),
     },
+    "size_grid": {
+        "short": ("", "one crate fills four of those crates", [
+            ("one", "1 crate", "one crate"), ("many", "4 crates", "four")]),
+        "typical": ("", "blow its box up and you would need nine of those boxes", [
+            ("one", "1 box", "box"), ("many", "9 boxes", "nine")]),
+        "long": ("", "a container ship needs twenty four of those refrigerated containers for one container of fruit", [
+            ("one", "1 container", "container"),
+            ("many", "24 containers", "twenty four")]),
+    },
     "equals_card": {
         "short": ("", "one ton equals ten men", [("left", "1 ton", "one ton"), ("right", "10 men", "ten men")]),
         "typical": ("", "one barge carries as much as sixty trucks", [

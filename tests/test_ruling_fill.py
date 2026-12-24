@@ -231,3 +231,20 @@ def test_an_undated_picture_of_people_or_things_never_stands_in_an_old_scene():
     for title, ok in (("Football field in the snow", False), ("Snowy mountain range", True)):
         a = next(iter(F.film_of([far_shot(title, title)], []).assets.values()))
         assert F.period_ok(s, a, [1925]) is ok, title
+
+
+@pytest.mark.parametrize("text, grid", [
+    ("Blow its box up to match the rest and you'd need nine of those boxes as", True),
+    ("Then the men came back and nine of those men were never seen again there", False),  # a part, not a ratio
+    ("Alaska is large and in the end you'd need nine of those boxes to cover it", False),  # the box was never named
+])
+def test_a_spoken_size_ratio_is_drawn_as_tiles_and_stays_3_s(text, grid, monkeypatch):
+    s = shot(0, 30.0, 5.0, [real("shot_000", 1, 1, score=10.0)])
+    nxt = shot(1, 35.0, 6.0, [real("shot_001", 2, 2, score=80.0)])
+    words = say(text, 30, 35)
+    out = run([s, nxt], words, monkeypatch)
+    assert (out[0].layout is not None and out[0].layout.kind == LayoutKind.size_grid) == grid
+    if grid:
+        said = next(w.start for w in words if w.text == "nine")
+        assert [e.text for e in out[0].layout.elements] == ["1 box", "9 boxes"]
+        assert out[0].end == pytest.approx(said + 3.0, abs=0.01) and out[1].start == out[0].end

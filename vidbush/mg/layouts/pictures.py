@@ -549,3 +549,49 @@ class EqualsCard(LayoutComp):
                 if self.eqw * u > 1:
                     blit(frame, rect(self.eqw * u, self.bar_h, amber), cx - self.eqw / 2,
                          self.cy + yoff * self.px(20) - self.bar_h / 2)
+
+
+# ---------------------------------------------------------------- size grid
+
+@register(LayoutKind.size_grid)
+class SizeGrid(LayoutComp):
+    """One tile beside the many of the same size it takes to match: the ratio is seen, not only read."""
+
+    TILES_S = 0.8  # all tiles are in this long after their words
+
+    def setup(self) -> None:
+        one, many = self.job.first("one"), self.job.first("many")
+        n = int(re.sub(r"[^0-9]", "", split_number(many[1].text)[0]) or 1) if many else 1
+        cols = int(np.ceil(np.sqrt(n)))
+        rows = int(np.ceil(n / cols))
+        gap, lab_h = self.px(14), self.px(130)
+        mid = self.px(130)  # between the one and the many
+        side = min((self.bh - lab_h - gap * (rows - 1)) / rows, (self.bw - mid - gap * (cols - 1)) / (cols + 1),
+                   self.px(210))
+        many_w, many_h = cols * side + (cols - 1) * gap, rows * side + (rows - 1) * gap
+        x0 = self.box[0] + (self.bw - side - mid - many_w) / 2
+        top = self.box[1] + (self.bh - many_h - lab_h) / 2
+        base = top + many_h
+        self.side = side
+        self.parts = []
+        for e, col, x, w, at in ((one, "paper", x0, side, [(x0, base - side)]),
+                                 (many, "accent2", x0 + side + mid, many_w,
+                                  [(x0 + side + mid + (k % cols) * (side + gap), base - side - (k // cols) * (side + gap))
+                                   for k in range(n)])):
+            if e is None:
+                continue
+            lab = self.label(e[1].text, 56, col, "Bold", max_w=max(w, side + mid * 0.8), lines=2, floor=MIN_BODY_PX,
+                             align="center")
+            self.parts.append((e[2], self.house.rgb(col), at, lab, x + w / 2, base + self.px(26)))
+
+    def draw(self, frame: np.ndarray, t: float) -> None:
+        for c, col, at, lab, cx, ly in self.parts:
+            if t < c.appear:
+                continue
+            for k, (x, y) in enumerate(at):
+                start = c.appear + (self.TILES_S - 0.3) * k / max(1, len(at))
+                p = ez.ease_out_cubic(ez.progress(t, start, start + 0.3))
+                w = self.side * (0.7 + 0.3 * p)
+                if p > 0:
+                    blit(frame, rect(w, w, col), x + (self.side - w) / 2, y + (self.side - w) / 2, p)
+            blit(frame, lab, cx - lab.w / 2, ly, self.settle(t, c))

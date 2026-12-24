@@ -256,6 +256,9 @@ def fill_order(shots: list[Shot], i: int, film: F.Film) -> str:
     if c is None or shots[i].layout is not None or not (is_ai(c) or (is_real(c) and (c.score or 0.0) < REAL_BAR)) \
             or c.source == SourceKind.upload:
         return ""
+    grid = F.size_grid(film, shots, shots[i])
+    if grid is not None and _room(shots, i, grid[1] + V.LAYOUT_MIN_S):
+        return _lay_out(shots[i], grid[0], None, "fill_order")
     made = F.layout(film, shots, shots[i])
     done = _lay_out(shots[i], *made, "fill_order") if made is not None else _held(shots, i, "fill_order", REAL_BAR)
     if done or c.score is None or (c.score >= F.FILM_MIN if is_ai(c) else c.score > F.JUNK_MAX):
@@ -380,6 +383,22 @@ def _two_stills(shots: list[Shot], i: int, tag: str, film: F.Film, ctx: Any) -> 
     s.flags.append(f"ruling:{tag}:split")
     shots.insert(i + 1, second)
     return f"{s.id}: {tag}; {c.id} takes {cut} to {second.end}"
+
+
+def _room(shots: list[Shot], i: int, until: float) -> bool:
+    """shots[i] is on screen until then: when it ends sooner, the next plain picture of its scene starts later."""
+    s = shots[i]
+    cut = round(until, 3)
+    if cut <= s.end:
+        return s.duration <= V.HOLD_FILL_MAX_S
+    nxt = shots[i + 1] if i + 1 < len(shots) else None
+    nc = _holder(nxt, s)
+    if nc is None or nxt.overlay is not None or nxt.end - cut < F.PIECE_MIN_S or cut - s.start > V.HOLD_FILL_MAX_S:
+        return False
+    s.end = cut
+    _retime(s)
+    _start_at(nxt, nc, cut)
+    return True
 
 
 def _lay_out(s: Shot, spec: Any, c: Optional[Candidate], tag: str) -> str:

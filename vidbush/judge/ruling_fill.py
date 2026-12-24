@@ -40,6 +40,7 @@ GREEN_MIN = 0.18  # share of leaf green in a frame that says summer
 COLOUR_MIN = 6.0  # mean colour difference (0 to 255) left after the overall tint is removed
 MIN_FIT = 0.12  # share of the shot's subject words a borrowed picture must carry
 SETTING_DEG = 12.0  # a place this near the setting belongs to it
+GRID_MAX = 24  # more tiles than this are too small to count
 SEASON_S = 30.0  # narration either side that tells the season
 SUBJECT_WORDS = 2  # one shared noun ('school') is not a shared subject
 TITLE_SHARE = 0.4  # of its title's words: two words of a long title are chance ('... with the Low Fuel Light')
@@ -66,6 +67,7 @@ _VERDICT = {w[:5] for w in ("authentic archival archive footage photo photograph
                             "showing visible frame keyframes real world war").split()}
 _MODIFIED = {"fewer", "less", "under", "over", "than", "least", "most", "to", "nearly", "almost", "every", "per"}
 _PLURAL_UNITS = {"men", "women", "people", "children", "feet", "percent", "aircraft"}
+_FILLS = {"need", "needs", "take", "takes", "fit", "fits", "fill", "fills", "equal", "equals", "hold", "holds"}
 _MONTHS = {"january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
            "november", "december"}
 
@@ -607,6 +609,26 @@ def _said_before(shots: Sequence[Shot], text: str) -> bool:
         if any(head in x.split() for x in texts):
             return True
     return False
+
+
+def size_grid(film: Film, shots: Sequence[Shot], s: Shot) -> Optional[tuple[LayoutSpec, float]]:
+    """(one tile against many, when the many are said) for a spoken size ratio: 'blow its box up and you'd need nine
+    of those boxes'. The thing must be named on its own first, else 'nine of those boxes' only counts a part."""
+    if s.overlay is not None or s.layout is not None or _graphic_near(shots, s):
+        return None
+    ws = spoken(film, s.start, s.end)
+    toks = [w.text for w in ws]
+    for a, b, digits in spoken_numbers(toks):
+        rest = [_clean(t) for t in toks[b + 1:b + 4]]
+        if len(rest) < 3 or rest[0] != "of" or rest[1] not in ("those", "these") or not digits.isdigit() \
+                or not 2 <= int(digits) <= GRID_MAX or not _FILLS & {_clean(t) for t in toks[max(0, a - 3):a]}:
+            continue
+        one = next((k for k in range(a) if len(_clean(toks[k])) > 2 and rest[2] in (_clean(toks[k]) + "s", _clean(toks[k]) + "es")), None)
+        if one is not None:
+            return LayoutSpec(kind=LayoutKind.size_grid, elements=[
+                LayoutElement(role="one", text=f"1 {_clean(toks[one])}", anchor=toks[one]),
+                LayoutElement(role="many", text=f"{digits} {rest[2]}", anchor=" ".join(toks[a:b + 1]))]), ws[a].start
+    return None
 
 
 def layout(film: Film, shots: Sequence[Shot], s: Shot) -> Optional[tuple[LayoutSpec, Optional[Candidate]]]:
