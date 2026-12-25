@@ -189,6 +189,125 @@ CASES: dict[str, dict[str, tuple[str, str, list[tuple]]]] = {
             ("place", "Kingman", "Kingman", None, 2),
             ("route", "San Bernardino to Needles by rail", "then Barstow")]),
     },
+    "fact_tile": {
+        "short": ("", "it weighs 9 tons", [("value", "9 tons", "9 tons")]),
+        "typical": ("", "they pumped 1.3 million gallons of fuel through the hose in five days", [
+            ("value", "1.3 million gallons", "1.3 million gallons"),
+            ("label", "through one hose in five days", "through the hose in five days")]),
+        "long": ("", "the board spent more than 2,450,000 cubic metres of concrete on the outer harbour wall and its "
+                     "approaches", [
+            ("value", "more than 2,450,000 cubic metres of concrete", "more than 2,450,000 cubic metres of concrete"),
+            ("label", "in the outer harbour wall and approaches", "outer harbour wall"),
+            ("source", "Harbour board annual report, 1931", "")]),
+    },
+    "fact_tile_term": {
+        "short": ("", "sailors call it frazil", [("value", "Frazil", "frazil")]),
+        "typical": ("", "the trade calls it thermal shock when hot glass meets cold water", [
+            ("value", "Thermal shock", "thermal shock"), ("label", "Hot glass meets cold water", "hot glass meets cold water")]),
+        "long": ("", "the law calls this constructive total loss when a repair costs more than the ship", [
+            ("value", "Constructive total loss", "constructive total loss"),
+            ("label", "Repair costs more than the ship", "repair costs more than the ship"),
+            ("source", "Marine Insurance Act, 1906", "")]),
+    },
+    "fact_tile_money": {
+        "short": ("", "it cost $77 million", [("value", "$77 million", "$77 million")]),
+        "typical": ("", "barely 70% of the furnace load is broken glass", [
+            ("value", "70%", "70%"), ("label", "of the load is broken glass", "broken glass")]),
+        "long": ("", "a family pays $18.40 for four litres of milk in the northernmost villages", [
+            ("value", "$18.40", "$18.40"), ("label", "for four litres of milk in winter", "four litres of milk"),
+            ("source", "State price survey, March 2023", "")]),
+    },
+    "share": {
+        "short": ("", "coal gave about 82% of it", [("group", "Coal: about 82%", "coal gave about 82%")]),
+        "typical": ("", "sand makes up 45% and broken glass 38% and soda and lime the rest", [
+            ("group", "Sand: 45%", "sand makes up 45%"), ("group", "Broken glass: 38%", "broken glass 38%"),
+            ("rest", "Soda and lime", "soda and lime")]),
+        "long": ("What the furnace is fed", "clear bottles take 55% and green bottles 25% and amber apothecary bottles 12% "
+                 "and everything else is thrown away though the law asks for half", [
+            ("group", "Clear bottles and jars: 55%", "clear bottles take 55%"),
+            ("group", "Green bottles: 25%", "green bottles 25%"),
+            ("group", "Amber apothecary bottles: 12%", "amber apothecary bottles 12%"),
+            ("rest", "Thrown away", "thrown away"), ("mark", "Legal minimum: 50%", "half")]),
+    },
+    "share_units": {
+        "short": ("", "fewer than 1 in 5 came back", [("group", "Came back: fewer than 1 in 5", "fewer than 1 in 5")]),
+        "typical": ("", "7 of 10 bottles come back and the rest go to landfill", [
+            ("group", "Come back: 7 of 10", "7 of 10 bottles"), ("rest", "Landfill", "landfill")]),
+        "long": ("Where the villages buy fuel", "5 of 12 villages buy from the northern barge and 4 of 12 from the winter "
+                 "road and the others fly it in", [
+            ("group", "Northern summer barge: 5 of 12", "5 of 12 villages"),
+            ("group", "Winter ice road: 4 of 12", "4 of 12"), ("rest", "Flown in by small aircraft", "fly it in")]),
+    },
+    "share_apart": {
+        "short": ("", "Oslo recycles 91% and Houston 18%", [("group", "Oslo: 91%", "Oslo"), ("group", "Houston: 18%", "Houston")]),
+        "typical": ("", "Sweden takes back 88% of its bottles and the United States 33% against a goal of 50%", [
+            ("group", "Sweden: 88%", "Sweden"), ("group", "United States: 33%", "United States"),
+            ("mark", "Goal: 50%", "goal of 50%")]),
+        "long": ("", "households with a deposit scheme return 91% while households with kerbside collection only return 58% and "
+                     "rural households 18%", [
+            ("group", "Households with a deposit scheme: 91%", "deposit scheme return 91%"),
+            ("group", "Households with kerbside collection only: 58%", "kerbside collection only return 58%"),
+            ("group", "Rural households: 18%", "rural households 18%")]),
+    },
+    "share_asked": {
+        "short": ("", "how much of it comes back", [("group", "Comes back: ?", "comes back")]),
+        "typical": ("", "how many of the bottles you put out are melted again", [("group", "Melted again: ?", "melted again")]),
+        "long": ("", "what part of everything collected at the kerb is ever turned into a new bottle", [
+            ("group", "Turned into a new bottle: ?", "turned into a new bottle")]),
+    },
+    "step_chain": {
+        "short": ("", "crush then melt then blow", [("step", "Crush", "crush"), ("step", "Melt", "melt"), ("step", "Blow", "blow")]),
+        "typical": ("", "the glass is sorted then crushed then melted at 1,500 degrees and blown into a mould", [
+            ("step", "Sort", "sorted"), ("step", "Crush", "crushed"), ("step", "Melt", "melted"),
+            ("tag", "1,500 degrees", "1,500 degrees"), ("step", "Blow", "blown")]),
+        "long": ("From kerb to shelf", "lorries collect the bottles then optical sorters split the colours then magnets pull the metal "
+                 "then the furnace melts the cullet and moulds shape new bottles", [
+            ("step", "Collect bottles at the kerb", "collect the bottles"),
+            ("step", "Optical sorters split the colours", "optical sorters"),
+            ("step", "Magnets pull out the metal", "magnets"),
+            ("step", "The furnace melts the cullet", "furnace melts"),
+            ("step", "Moulds shape new bottles", "moulds shape")]),
+    },
+    "cause_chain": {
+        "short": ("", "no road so no trucks so prices rise", [("cause", "No road", "no road"), ("cause", "No trucks", "no trucks"),
+                                                                ("cause", "Prices rise", "prices rise")]),
+        "typical": ("", "the ice comes early so the barge turns back and fuel is flown in at $18 a gallon", [
+            ("cause", "Early ice", "ice comes early"), ("cause", "Barge turns back", "barge turns back"),
+            ("cause", "Fuel is flown in", "fuel is flown in"), ("tag", "$18 a gallon", "$18 a gallon")]),
+        "long": ("", "the frozen ground thaws in summer then the gravel bed sinks and the rails bend out of line and trains "
+                     "slow to walking pace", [
+            ("cause", "Frozen ground thaws in summer", "frozen ground thaws"),
+            ("cause", "The gravel bed sinks unevenly", "gravel bed sinks"),
+            ("cause", "Rails bend out of line", "rails bend"),
+            ("cause", "Trains slow to walking pace", "trains slow"), ("tag", "10 miles an hour", "walking pace")]),
+    },
+    "equals_sum": {
+        "short": ("", "one jar is sand and soda", [("left", "1 jar", "one jar"), ("right", "Sand", "sand"), ("right", "Soda", "soda")]),
+        "typical": ("", "a pound of glass takes 1.2 pounds of sand and soda and lime", [
+            ("left", "1 lb of glass", "pound of glass"), ("right", "Sand", "sand"), ("right", "Soda", "soda"),
+            ("right", "Lime", "lime")]),
+        "long": ("", "the delivered price is the refinery price plus the barge freight plus the storage tanks for winter", [
+            ("left", "Delivered price", "delivered price"), ("right", "Refinery price", "refinery price"),
+            ("right", "Barge freight", "barge freight"), ("right", "Winter storage tanks", "storage tanks")]),
+    },
+    "size_grid_part": {
+        "short": ("", "one of ours is 1.5 of theirs", [("one", "Theirs", "ours"), ("many", "1.5 times", "1.5")]),
+        "typical": ("", "Alaska alone would hold the state of Texas 2.5 times", [
+            ("one", "Texas", "Alaska"), ("many", "2.5 times", "2.5 times")]),
+        "long": ("", "the new container terminal covers the old harbour basin 17.4 times over", [
+            ("one", "Old harbour basin", "new container terminal"),
+            ("many", "17.4 times the old basin", "17.4 times")]),
+    },
+    "name_lower_third": {
+        "short": ("", "her name was Ada Lin", [("name", "Ada Lin", "Ada Lin")]),
+        "typical": ("", "Margaret Holloway chief surveyor and Edwin Marsh harbour master", [
+            ("name", "Margaret Holloway", "Margaret Holloway"), ("role", "Chief surveyor", "chief surveyor"),
+            ("name", "Edwin Marsh", "Edwin Marsh"), ("role", "Harbour master", "harbour master")]),
+        "long": ("", "Wilhelmina Featherstonehaugh Montgomery was the first deputy commissioner for inland waterways", [
+            ("name", "Wilhelmina Featherstonehaugh Montgomery", "Wilhelmina Featherstonehaugh Montgomery"),
+            ("role", "First deputy commissioner for inland waterways and harbour defences",
+             "first deputy commissioner for inland waterways")]),
+    },
     "document_focus": {
         k: ("", f"the paper reported that {v}", [
             ("document", "", "", "page"), ("quote", v, v), ("source", "The Harbour Gazette, 4 March 1902", "")])
@@ -213,7 +332,11 @@ CASES: dict[str, dict[str, tuple[str, str, list[tuple]]]] = {
             ("source", "Letter to the harbour board", "")]),
     },
 }
-KIND_OF = {"line_chart": "chart", "document_period": "document_focus", "document_subject": "document_focus"}
+KIND_OF = {"line_chart": "chart", "document_period": "document_focus", "document_subject": "document_focus",
+           "fact_tile_term": "fact_tile", "fact_tile_money": "fact_tile", "share_units": "share", "share_apart": "share",
+           "share_asked": "share", "cause_chain": "step_chain", "equals_sum": "equals_card", "size_grid_part": "size_grid",
+           "name_lower_third": "name_card"}
+PANEL_ONLY = {"name_lower_third"}  # without a portrait of its own it has no full frame form
 PURPOSE = {"document_focus": "evidence", "document_period": "period", "document_subject": "subject"}
 
 
@@ -340,6 +463,8 @@ def make_pictures(out: Path) -> dict[str, str]:
 # ---------------------------------------------------------------- one case
 
 def presentations(case: str) -> tuple[str, ...]:
+    if case in PANEL_ONLY:
+        return ("panel",)
     return PANEL_PRES if LayoutKind(KIND_OF.get(case, case)) in PANEL_LAYOUT_KINDS else ("full",)
 
 
@@ -578,8 +703,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         parts = 1
     else:
         from .layouts.document import ocr_lines
-        for key in ("page", "letter"):  # before the shards start, so each page is read once
-            ocr_lines(pics[key])
+        if any(KIND_OF.get(c[0], c[0]) == "document_focus" for c in todo):
+            for key in ("page", "letter"):  # before the shards start, so each page is read once
+                ocr_lines(pics[key])
         args = [sys.executable, "-m", "vidbush.mg.reel", *(argv if argv is not None else sys.argv[1:])]
         procs = [subprocess.Popen(args + ["--shard", f"{k}/{a.jobs}"]) for k in range(a.jobs)]
         if any([p.wait() for p in procs]):

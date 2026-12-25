@@ -9,7 +9,7 @@ def test_every_layout_and_presentation_has_a_case():
     kinds = {LayoutKind(reel.KIND_OF.get(c, c)) for c in reel.CASES}
     assert kinds == set(LayoutKind)
     for c in reel.CASES:
-        want = 4 if LayoutKind(reel.KIND_OF.get(c, c)) in PANEL_LAYOUT_KINDS else 1
+        want = 4 if LayoutKind(reel.KIND_OF.get(c, c)) in PANEL_LAYOUT_KINDS and c not in reel.PANEL_ONLY else 1
         assert len(reel.presentations(c)) == want and set(reel.CASES[c]) == set(reel.LENGTHS)
 
 
