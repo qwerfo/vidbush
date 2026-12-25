@@ -30,11 +30,11 @@ subtitles posing as graphics, cards that label two photos and compare nothing.
 | # | Item | What the viewer gains | Effort | Risk | Who | State |
 |---|---|---|---|---|---|---|
 | 1 | Graphics proposed from meaning by the director model, checked by code (shots/propose.py) | comparisons, shares, processes, people and places get shown | high | wrong or dull cards: code checks every figure, name, date | Opus, planner25 | building |
-| 2 | New kinds: fact tile, share of a whole, step chain; panel forms of equals, size grid, name card | variety; a number looks designed, not a one-row table | high | looks: Fable directs | Opus, draw | building |
+| 2 | New kinds: fact tile, share of a whole, step chain; panel forms of equals, size grid, name card | variety; a number looks designed, not a one-row table | high | looks: Fable directs | Opus, draw | merged 08:01; the art director's notes are being built |
 | 3 | Amount and rhythm from the script: 30 to 45 percent when rich in facts, no gap over 25 s, no kind over 30 percent | no dead minutes, room to breathe | medium | too much | Opus, planner25 | building |
 | 4 | Two places drawn as outlines on one scale (shape_compare) | size is seen; the critic's first wish | medium | projection must be equal area | lead | done, `mg/layouts/shapes.py` |
-| 5 | A picture at most twice in a film, and a repeat shows something new | no "seen that" | medium | more AI stills | Opus, fill | building |
-| 6 | Layouts that need pictures are completed after the judge | split cards, numbers over footage, name cards | medium | face covered, wrong person | Opus, fill | building |
+| 5 | A picture at most twice in a film, and a repeat shows something new | no "seen that" | medium | more AI stills | Opus, fill | merged 08:04. Alaska repeats 11.0 to 5.7 percent; Dunkirk 34 to 31, it has only 22 usable real pictures |
+| 6 | Layouts that need pictures are completed after the judge | split cards, numbers over footage, name cards | medium | face covered, wrong person | Opus, fill | merged 08:04, not yet seen on a real film |
 | 7 | A film made again from an earlier one (jobs/remake.py) | prod5 costs little; later films too | low | stale verdicts | lead | done, `remake` |
 | 8 | Weak pictures of prod4 searched again (list in CRITIC.md) | fewer wrong pictures | money | cap | lead, phase 3 | waits |
 | 9 | Frame check paid twice; audit outside the cap; Elevate wait 26 min; settings leak; QA counts no layouts | money and time | medium | tests with fixed values | Opus, faults | building |
