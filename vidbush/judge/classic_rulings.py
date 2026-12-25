@@ -26,7 +26,9 @@ ruling serves, else a new AI still where an AI still is allowed.
 A still that is only too long takes a picture the film has not shown yet first, then a second take of itself, and only
 then a repeat. When nothing serves inside the limits, a third showing gives way first (it comes before a new AI still:
 the strict rule gave a film with few real pictures 6 points more AI time), then the same view again, and only then the
-ruling the shot broke; what gave way stands in the shot's notes and flags (gave_way:<rule>).
+ruling the shot broke. A third AI still in a row that nothing can replace is broken up at one of the two before it. The
+repair of a shot asks for one new AI still at most, however many steps it takes. What gave way stands in the shot's
+notes and flags (gave_way:<rule>).
 Ruling A on on-screen text (text_ruling) runs first, so a dropped overlay never blocks a picture repair, and again
 last, for the pictures the repairs chose: a text overlay that types out a clause, repeats the words spoken over
 the shot (narration typed over the picture), or names a person or place the selected picture's own evidence does
@@ -341,13 +343,14 @@ def fix(shots: list[Shot], i: int, rules: list[str], ctx: Any, film: F.Film) -> 
     s, tag = shots[i], ",".join(rules)
     # (showings allowed, same view allowed, a new AI still allowed for a repeat)
     limits = [(*x, False) for x in REPEATS[:-1]] + [(math.inf, False, True), (math.inf, True, True)]
+    film.may_make = True
     if rules == ["ai_over_4s"]:
         limits.insert(0, (1, False, False))  # a picture not shown yet, or a second take of the still, before any repeat
     try:
         for film.most, film.same_view, stills in limits:
             if rules == ["repeat_too_often"] and not repeat_break(shots, i, most=film.most) and not view_break(shots, i):
                 break  # its own picture with another view fits these words better than another one shown as often
-            done = _repair(shots, i, rules, ctx, film, stills)
+            done = _repair(shots, i, rules, ctx, film, stills) or _break_run(shots, i, rules, ctx, film)
             if done:
                 return done
     finally:
@@ -356,6 +359,21 @@ def fix(shots: list[Shot], i: int, rules: list[str], ctx: Any, film: F.Film) -> 
     s.flags.append(f"{KEPT_FLAG}:{tag}")
     ctx.log.warn("ruling broken, no real picture or neighbour can cover the shot, pick kept", shot=s.id, rules=rules)
     return f"{s.id}: {tag}; nothing else can cover it, kept"
+
+
+def _break_run(shots: list[Shot], i: int, rules: list[str], ctx: Any, film: F.Film) -> str:
+    """A third AI still in a row that nothing can replace here: one of the two before it gives way instead, because a
+    picture shown within a minute of this shot can be free a few seconds earlier. "" when neither can."""
+    if "ai_run_over_two" not in rules:
+        return ""
+    s = shots[i]
+    for j in range(i - 1, i - 1 - V.AI_RUN_MAX, -1):
+        done = _repair(shots, j, ["ai_run_over_two"], ctx, film, False)
+        if done:
+            k = next(k for k, t in enumerate(shots) if t is s)
+            rest = ai_breaks(shots, k)
+            return f"{done} | {fix(shots, k, rest, ctx, film)}" if rest else done
+    return ""
 
 
 def _repair(shots: list[Shot], i: int, rules: list[str], ctx: Any, film: F.Film, stills: bool) -> str:
@@ -405,7 +423,7 @@ def _repair(shots: list[Shot], i: int, rules: list[str], ctx: Any, film: F.Film,
         _select(s, c, f"ruling:{tag}:loose_real", shots)
         return f"{s.id}: {tag}; loosely related real {c.id}"
     if stills and not ai and not got:  # hard: another take, else a new AI still where one may stand
-        done = _other_take(shots, i, tag) or _new_still(shots, i, tag, ctx)
+        done = _other_take(shots, i, tag) or _new_still(shots, i, tag, film, ctx)
         if done:
             return done
     got = got or F.cover(film, shots, s)
@@ -431,19 +449,13 @@ def _split_real(shots: list[Shot], i: int, rules: list[str], film: F.Film, setti
 def _two_stills(shots: list[Shot], i: int, tag: str, film: F.Film, ctx: Any) -> str:
     """A still over AI_HOLD_MAX_S shares its time with another take of the shot (judged earlier, else made now), each
     inside the limit and no AI still beside them; "" when that cannot be."""
-    from .director_loop import _shippable, add_ai
+    from .director_loop import _shippable
     s = shots[i]
     if (s.overlay is not None or s.layout is not None or s.duration > 2 * V.AI_HOLD_MAX_S - 1e-6
             or any(is_ai(_pick(t)) for t in shots[max(0, i - 1):i] + shots[i + 1:i + 2])):
         return ""
     takes = [c for c in s.candidates if is_ai(c) and c.id != s.selected and c.local_path and _shippable(c, s)]
-    try:
-        c = max(takes, key=lambda c: c.score or 0.0) if takes else add_ai(s, ctx)
-    except JudgeOutage:
-        raise
-    except Exception as e:  # noqa: BLE001  no second still: the next fill is tried
-        ctx.log.warn("second AI still for a long shot failed", shot=s.id, error=str(e)[:200])
-        return ""
+    c = max(takes, key=lambda c: c.score or 0.0) if takes else _make_still(s, ctx, film)
     if c is None or not _shippable(c, s):
         return ""
     cut = F.cut_near(film, s.end - V.AI_HOLD_MAX_S, s.start + V.AI_HOLD_MAX_S, (s.start + s.end) / 2)
@@ -549,19 +561,28 @@ def _other_take(shots: list[Shot], i: int, tag: str) -> str:
     return ""
 
 
-def _new_still(shots: list[Shot], i: int, tag: str, ctx: Any) -> str:
+def _make_still(s: Shot, ctx: Any, film: F.Film) -> Optional[Candidate]:
+    """One paid AI still for the shot being repaired, however many steps of the limits ask for it."""
+    from .director_loop import add_ai
+    if not film.may_make:
+        return None
+    film.may_make = False
+    try:
+        return add_ai(s, ctx)
+    except JudgeOutage:
+        raise
+    except Exception as e:  # noqa: BLE001  no still: the next fill is tried, else the pick is kept and flagged
+        ctx.log.warn("AI still for a ruling failed", shot=s.id, error=str(e)[:200])
+        return None
+
+
+def _new_still(shots: list[Shot], i: int, tag: str, film: F.Film, ctx: Any) -> str:
     """A new AI still for the shot (judged and checked by add_ai) where the AI rulings allow one."""
-    from .director_loop import add_ai, in_opening
+    from .director_loop import in_opening
     s = shots[i]
     if in_opening(s) or needs_readable_text(s) or _still_makes_run(shots, i):
         return ""
-    try:
-        c = add_ai(s, ctx)
-    except JudgeOutage:
-        raise
-    except Exception as e:  # noqa: BLE001  no still: the pick is kept and flagged
-        ctx.log.warn("AI still for a repeat ruling failed", shot=s.id, error=str(e)[:200])
-        return ""
+    c = _make_still(s, ctx, film)
     if c is not None and _try_take(shots, i, c, f"ruling:{tag}:new_still"):
         return f"{s.id}: {tag}; new AI still {c.id}"
     return ""

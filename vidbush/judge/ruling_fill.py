@@ -125,6 +125,7 @@ class Film:
     most: float = V.ASSET_SHOWN_MAX  # shots an asset may be on screen in, the one being filled included
     worth: dict[tuple, float] = field(default_factory=dict)  # _worth, asked again at every step a limit loosens
     same_view: bool = False  # a repeat may show the very same seconds or framing
+    may_make: bool = True  # classic_rulings.fix has not asked for a new AI still for its shot yet
 
 
 def usable(c: Candidate, donor: Shot, least: float = LOOSE_MIN) -> bool:
