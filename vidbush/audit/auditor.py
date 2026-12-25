@@ -304,7 +304,7 @@ def build_tiles(video: Path, words: list[core.Word], shots: list[dict[str, Any]]
 
 
 def _fresh_tiles_dir(tiles_dir: Path, identity: dict[str, Any]) -> None:
-    """Drop cached frames extracted from another version of the video."""
+    """Drop the frames, numbers and report made from another version of the video."""
     tiles_dir.mkdir(parents=True, exist_ok=True)
     side = tiles_dir / "video.json"
     try:
@@ -314,6 +314,8 @@ def _fresh_tiles_dir(tiles_dir: Path, identity: dict[str, Any]) -> None:
     if not same:
         for f in tiles_dir.glob("*.jpg"):
             f.unlink()
+        for name in ("audit_summary.json", "audit.md"):
+            (tiles_dir.parent / name).unlink(missing_ok=True)
         side.write_text(json.dumps(identity), encoding="utf-8")
 
 

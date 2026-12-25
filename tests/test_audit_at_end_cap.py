@@ -71,3 +71,12 @@ def test_a_cap_reached_inside_the_audit_ends_it_and_not_the_film(film):
     assert stages.audit_at_end(film) == []  # no exception: packaging of a finished film goes on
     assert 1.15 <= film.tracker.total_usd < 1.5
     assert read_json(film.root / "qa_report.json")["audit"] == {}
+
+
+def test_numbers_of_an_earlier_render_never_open_the_report_of_a_new_one(film):
+    stages.audit_at_end(film)
+    assert qa.load_audit(film.root)["real_share"] == 100.0
+    (film.root / "final.mp4").write_bytes(b"a new render")
+    assert qa.load_audit(film.root) == {}
+    film.seats.cost_cap = film.tracker.total_usd + 0.05  # the new audit starts and meets the cap
+    assert stages.audit_at_end(film) == [] and qa.load_audit(film.root) == {}

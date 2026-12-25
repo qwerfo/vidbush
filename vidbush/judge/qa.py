@@ -93,8 +93,13 @@ def build_qa(shotlist: ShotList, ctx: Any) -> list[Path]:
 
 
 def load_audit(root: Path) -> dict[str, float]:
-    """The six tile audit numbers (percent) from <root>/audit/audit_summary.json; {} when absent or unreadable."""
+    """The six tile audit numbers (percent) from <root>/audit/audit_summary.json; {} when absent, unreadable or
+    made from another render than the final.mp4 there now."""
+    from ..audit.auditor import video_identity
     try:
+        side, final = Path(root) / "audit" / "tiles" / "video.json", Path(root) / "final.mp4"
+        if side.exists() and final.exists() and read_json(side) != video_identity(final):
+            return {}
         data = read_json(Path(root) / AUDIT_SUMMARY)
         return {k: float(data[k]) for k, *_ in AUDIT_ROWS if data.get(k) is not None}
     except (OSError, ValueError, TypeError, AttributeError, KeyError):
