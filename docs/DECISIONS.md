@@ -1303,3 +1303,17 @@ of the fitting time and the original judge 93%.
 - Each edit now records the segments the film showed before it, so an undo after a clean-up needs no new render.
 - A script refused as too short takes its refused replies out of the reply cache. A film that is stuck already needs two resumes: one to drop them, one to ask again.
 - docs/BRANCHES.md lists the branches; nothing was deleted.
+
+## Night 25 December (branch night25/main)
+
+- Opus 5.6 leads and builds, Fable 5.2 judges: critic, designer, attack on the plan, art direction, blind verdict.
+- alaska_prod4's upload folder was made from a copy of the project; the approved film and its folder did not change.
+- A thumbnail background is never a picture without a reuse licence.
+- Pictures without a clear licence are listed for Adam and not removed: what to publish is his decision.
+- Graphics are proposed by the director model from meaning and checked by code; a figure, name or date not in the script or a checked fact drops the card.
+- Causes and effects are drawn only where the narration states the cause in words. Two facts side by side are no cause.
+- The amount of designed material follows the data figures, places and comparisons of a passage, not its named persons: a biography is not a rich script.
+- One panel may go on over cuts (a run, at most four shots of one scene). It is placed clear of every picture beneath it, or not shown at all.
+- Two places are compared as outlines on an equal area projection. A country is shown without its far off parts, and islands within 350 km of a part stay.
+- A film is made again with `remake`: script, voice and director ideas are kept, and a picture keeps its verdict only for the same intent in the same beat. In another moment it is judged again.
+- Of alaska_prod4's weak pictures only those wrong everywhere are refused for the new film; the repeat rule and the judge handle the rest.
