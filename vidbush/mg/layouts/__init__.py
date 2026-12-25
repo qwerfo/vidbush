@@ -75,9 +75,11 @@ def render_full(job: LayoutJob, out: Path, alpha: bool = False) -> float:
     return time.perf_counter() - t0
 
 
-def render_panel(job: LayoutJob, plan: PanelPlan, out: Path) -> float:
+def render_panel(job: LayoutJob, plan: PanelPlan, out: Path,
+                 pieces: "list[tuple[Path, int, int]] | None" = None) -> float:
     """Panel presentation as a premultiplied alpha overlay clip; returns render seconds. Nothing is written
-    when the layout is incomplete (job.missing)."""
+    when the layout is incomplete (job.missing). pieces: the one drawing written as several clips instead, each
+    (file, first frame, frame after its last), for a panel that goes on over cuts."""
     t0 = time.perf_counter()
     cls = comp_class(job.spec.kind)
     pc = PanelComp(job, lambda j, w, h, panel: cls(j, w, h, panel), plan)
@@ -87,9 +89,10 @@ def render_panel(job: LayoutJob, plan: PanelPlan, out: Path) -> float:
     n = max(1, round(job.duration * job.fps))
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     try:
-        with _sink(out, job, True) as sink:
-            for i in range(n):
-                sink.write(pc.render(i))
+        for path, a, b in pieces or [(out, 0, n)]:
+            with _sink(path, job, True) as sink:
+                for i in range(a, b):
+                    sink.write(pc.render(i))
     finally:
         pc.close()
     return time.perf_counter() - t0

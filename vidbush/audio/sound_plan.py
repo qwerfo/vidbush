@@ -469,7 +469,7 @@ class EffectEvent:
     reason: str
 
 
-def _layout_events(shot: Any, words: list[Any]) -> list[tuple[float, str, str]]:
+def _layout_events(shot: Any, words: list[Any], end: float) -> list[tuple[float, str, str]]:
     lay = shot.layout
     kind = lay.kind.value if hasattr(lay.kind, "value") else str(lay.kind)
     effect = LAYOUT_EFFECT.get(kind)
@@ -477,7 +477,7 @@ def _layout_events(shot: Any, words: list[Any]) -> list[tuple[float, str, str]]:
         return []
     try:
         from ..mg.layouts.timing import cue_times
-        cues = cue_times(lay.elements, words, float(shot.start), float(shot.end))
+        cues = cue_times(lay.elements, words, float(shot.start), end)
         found = [(c, lay.elements[c.index]) for c in cues if getattr(c, "found", False)]
     except Exception:  # timing module missing or a malformed element: the graphic simply gets no sound
         return []
@@ -512,10 +512,20 @@ def plan_effects(shotlist: ShotList, narration: Narration, quiets: list[QuietSpa
                                                                                                  list[dict[str, Any]]]:
     """Effect events and the ones skipped (with why)."""
     raw: list[tuple[float, str, str, str]] = []
-    for s in shotlist.shots:
+    run = ""
+    for i, s in enumerate(shotlist.shots):
         evs = []
-        if getattr(s, "layout", None) is not None:
-            evs = _layout_events(s, narration.words)
+        lay = getattr(s, "layout", None)
+        going_on, run = bool(run) and getattr(lay, "run", "") == run, getattr(lay, "run", "")
+        if going_on:  # the panel went on over the cut: it already sounded
+            continue
+        if lay is not None:
+            end = float(s.end)
+            for n in shotlist.shots[i + 1:]:
+                if not run or getattr(getattr(n, "layout", None), "run", "") != run:
+                    break
+                end = float(n.end)
+            evs = _layout_events(s, narration.words, end)
         elif s.overlay is not None:
             evs = _overlay_events(s)
         elif s.motion is not None and s.type.value == "motion_graphic":

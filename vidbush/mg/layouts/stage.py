@@ -38,7 +38,7 @@ from .jobs import make_job
 from .panel import DOCK_S, NEVER, OUT_S, PanelPlan, change_time, large_rect
 from .timing import anchor_span
 
-LAYOUT_RENDER_VERSION = "layouts-13"  # bump when drawing code changes pixels
+LAYOUT_RENDER_VERSION = "layouts-14"  # bump when drawing code changes pixels
 PANEL_READ_S = 0.8  # a panel stays at least this long after the last word it shows, whole for COMPLETE_MIN_S, then leaves
 PANEL_MIN_S = 3.0  # a panel is on screen at least this long from its first word, else it is not shown
 FULL_MIN_S, FULL_MAX_S = 3.0, 7.0  # a full layout lasts at least FULL_MIN_S from its first word to the cut
@@ -158,6 +158,16 @@ def _drop(shot: Shot, spec: Any, why: str, ctx: Any) -> None:
     if GRAPHIC_DROPPED not in shot.flags:
         shot.flags.append(GRAPHIC_DROPPED)
     keep_real_picture(shot, ctx)
+
+
+def run_of(shots: list[Shot], idx: int) -> list[Shot]:
+    """The shot and the ones right after it that carry the same run: one panel that goes on over their cuts."""
+    lay = shots[idx].layout
+    end = idx + 1
+    while (lay is not None and lay.run and end < len(shots) and shots[end].layout is not None
+           and shots[end].layout.run == lay.run):
+        end += 1
+    return shots[idx:end]
 
 
 def _shift(job: LayoutJob, by: float) -> None:
@@ -355,11 +365,16 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
     out_dir.mkdir(parents=True, exist_ok=True)
     seconds: dict[str, float] = {}
     previous = ""
+    going_on: set[str] = set()  # shots whose panel was drawn with the first shot of its run
     for idx, shot in enumerate(shotlist.shots):
-        if shot.layout is None:
+        if shot.layout is None or shot.id in going_on:
             continue
         spec = shot.layout
-        _reset(shot)
+        run = run_of(shotlist.shots, idx)
+        going_on.update(s.id for s in run)
+        for s in run:
+            _reset(s)
+        lasts = run[-1].end - shot.start if len(run) > 1 else shot.duration
         extra: dict[str, Any] = {}
         if spec.kind == LayoutKind.timeline:
             extra["history"] = [written(x, shown) for x in _history(shotlist.shots, idx, spec)]
@@ -375,14 +390,21 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
         if spec.kind == LayoutKind.document_focus:
             extra["behind"] = _behind(shot, spec, ctx, out_dir)
         pres = presentation_of(shot)
+        if len(run) > 1 and pres == "full":  # each shot of a run shows its own picture: always a panel
+            pres = "panel"
 
         def build() -> LayoutJob:
-            return make_job(written_layout(spec, shown), words, shot.start, shot.duration, pool, frame, house, r.width, r.height, r.fps,
+            return make_job(written_layout(spec, shown), words, shot.start, lasts, pool, frame, house, r.width, r.height, r.fps,
                             dict(extra))
         job = build()
-        why = incomplete(job, shot.duration)
+        why = incomplete(job, lasts)
         if why:  # a graphic missing a part, or at the wrong moment, is worse than the shot's own picture
-            _drop(shot, spec, why, ctx)
+            for s in run:
+                _drop(s, spec, why, ctx)
+            continue
+        if len(run) > 1:
+            seconds[spec.kind.value] = seconds.get(spec.kind.value, 0.0) + _render_run(
+                run, job, pres, previous, out_dir, ctx)
             continue
         first = first_word(job)
         plan, overlay = None, False
@@ -390,7 +412,7 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
             if shot.selected_candidate() is None and not keep_real_picture(shot, ctx):
                 _drop(shot, spec, "a panel needs the shot's own picture beneath it", ctx)
                 continue
-            plan, why = _plan_panel(shot, job, pres, previous, ctx)
+            plan, why = _plan_panel([shot], job, pres, previous, ctx)
             if plan is None and sum(e.role in ROWS for e in spec.elements) + len(extra.get("history") or []) == 1:
                 _drop(shot, spec, f"one line alone would be an almost empty full frame, and as a panel: {why[:120]}", ctx)
                 continue
@@ -457,6 +479,42 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
     return seconds
 
 
+def _render_run(run: list[Shot], job: LayoutJob, pres: str, previous: str, out_dir: Path, ctx: Any) -> float:
+    """One panel over the cuts of a run: placed clear of every picture beneath it, drawn once, and each shot gets
+    its own part, so nothing leaves, enters or moves at a cut. Not placeable: the whole run shows its pictures."""
+    spec, start0, fps = run[0].layout, run[0].start, job.fps
+    bare = [s.id for s in run if s.selected_candidate() is None and not keep_real_picture(s, ctx)]
+    plan, why = (None, f"no picture beneath it in {', '.join(bare)}") if bare else \
+        _plan_panel(run, job, pres, previous, ctx)
+    if plan is None:
+        for s in run:
+            _drop(s, spec, why, ctx)
+        return 0.0
+    opens = round(plan_start(run[0], job) * fps)  # frames after the first shot's start
+    total = max(1, round(job.duration * fps))
+    cuts = [round((s.start - start0) * fps) - opens for s in run] + [round((run[-1].end - start0) * fps) - opens]
+    key = _key(job, plan)
+    parts = []
+    for i, s in enumerate(run):
+        a, b = max(0, cuts[i]), min(total, cuts[i + 1])
+        if b > a:  # the panel is on screen in this shot
+            parts.append((s, out_dir / f"layout_{key}_{a}_{b}.mov", a, b, max(0, -cuts[i]) / fps))
+    secs = 0.0
+    if not all(p[1].exists() for p in parts):
+        secs = render_panel(job, plan, parts[0][1], [(f, a, b) for _, f, a, b, _ in parts])
+        ctx.log.info("layout rendered over cuts", shots=[s.id for s in run], kind=spec.kind.value,
+                     presentation=pres, seconds=round(secs, 2), clip_s=round(job.duration, 2))
+    if job.missing or not all(p[1].exists() for p in parts):
+        for s in run:
+            _drop(s, spec, job.missing[0] if job.missing else "no clip was written", ctx)
+        return secs
+    for s, path, _, _, at in parts:
+        s.overlay_path, s.layout_at = str(path), round(at, 3)
+        s.layout_notes.append(f"panel {plan.presentation} over {len(run)} shots at {why}")
+    run[0].layout_notes += list(dict.fromkeys(job.notes))
+    return secs
+
+
 def _reset(shot: Shot) -> None:
     """Undo an earlier render of this shot's layout, so a rerun starts from the shot's own picture."""
     shot.layout_notes = []
@@ -515,10 +573,26 @@ def _fits(job: LayoutJob, size: tuple[float, float]) -> bool:
         job.missing[:] = missing  # a trial size never decides whether the layout is whole
 
 
-def _plan_panel(shot: Shot, job: LayoutJob, pres: str, previous: str, ctx: Any) -> tuple[Optional[PanelPlan], str]:
-    """Place the panel from the picture beneath; trims the job to the panel's visible window. None with the
+def _frames_beneath(shots: list[Shot], times: list[float], ctx: Any) -> list[np.ndarray]:
+    """The pictures beneath a panel at times (seconds after the first shot's start), two at least of each shot
+    it goes on over."""
+    if len(shots) == 1:
+        return underlying_frames(shots[0], ctx.profile, ctx.settings, times)
+    lo, hi, t0 = times[0], times[-1], shots[0].start
+    out: list[np.ndarray] = []
+    for s in shots:
+        a, b = max(lo, s.start - t0), min(hi, s.end - t0)
+        if b > a:
+            out += underlying_frames(s, ctx.profile, ctx.settings,
+                                     [a + (b - a) * f - (s.start - t0) for f in (0.2, 0.8)])
+    return out
+
+
+def _plan_panel(shots: list[Shot], job: LayoutJob, pres: str, previous: str,
+                ctx: Any) -> tuple[Optional[PanelPlan], str]:
+    """Place the panel from the picture beneath (of every shot of a run); trims the job to the panel's visible window. None with the
     reason when it has under PANEL_MIN_S before the cut or no clear position."""
-    win = _panel_window(job, pres, shot.duration)
+    win = _panel_window(job, pres, shots[0].duration if len(shots) == 1 else shots[-1].end - shots[0].start)
     if win is None:
         return None, f"under {PANEL_MIN_S:g} s from its first words to the cut"
     start, end = win
@@ -545,7 +619,7 @@ def _plan_panel(shot: Shot, job: LayoutJob, pres: str, previous: str, ctx: Any) 
         lo = 0.0
     hi = job.duration if pres != "panel_then_expand" else min(job.duration, change if change < NEVER else job.duration)
     times = [start + lo + (hi - lo) * (k + 0.5) / SAMPLES for k in range(SAMPLES)]
-    frames = underlying_frames(shot, ctx.profile, ctx.settings, times)
+    frames = _frames_beneath(shots, times, ctx)
     visible = job.frame.visible(W, H)
     if not frames:
         from .placement import rect_for
@@ -554,10 +628,11 @@ def _plan_panel(shot: Shot, job: LayoutJob, pres: str, previous: str, ctx: Any) 
                          change, pos), f"{pos}: no picture to read beneath, default corner"
     from .placement import THING_LOOSE, THING_OVERLAP, analyse, choose
     samples = [analyse(f) for f in frames]
-    framed = _framed_rect(shot, ctx, W, H)
-    if framed is not None:  # a framed narrow still: the whole framed picture is the subject
-        for a in samples:
-            a.protect.append(framed)
+    for s in shots:
+        framed = _framed_rect(s, ctx, W, H)
+        if framed is not None:  # a framed narrow still: the whole framed picture is the subject
+            for a in samples:
+                a.protect.append(framed)
     sizes = [(1.0, size)]
     for most in (THING_OVERLAP, THING_LOOSE):  # clear of people and things, else over part of one, never of a face
         for i, k in enumerate((1.0, *PANEL_SHRINK)):  # a smaller panel (content relaid out at the type floors) before giving up
