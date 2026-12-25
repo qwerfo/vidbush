@@ -957,6 +957,7 @@ _OPEN_S, _MINUTE = 10.0, 60.0
 _FORMS = {LayoutKind.name_card: -0.4} | dict.fromkeys((LayoutKind.chart, LayoutKind.share, LayoutKind.equals_card, LayoutKind.size_grid,
                                                        LayoutKind.shape_compare, LayoutKind.step_chain, LayoutKind.timeline), 0.8)
 _TILES = (LayoutKind.fact_tile, LayoutKind.table)
+TILE_SHARE = 0.42  # of all graphics: figures and fact sheets, the forms that only repeat what is said
 
 
 class Film(BaseModel):
@@ -1047,7 +1048,7 @@ class _Score:
             kinds[g.spec.kind] = kinds.get(g.spec.kind, 0) + (not g.motif)
         n = len(gs)
         total -= 1.2 * sum(max(0.0, c - max(2.0, n / 4)) for c in kinds.values())
-        total -= 2.0 * max(0.0, sum(kinds.get(k, 0) for k in _TILES) - max(2.0, n / 3))
+        total -= 2.0 * max(0.0, sum(kinds.get(k, 0) for k in _TILES) - max(2.0, TILE_SHARE * n))
         total -= 2.5 * max(0.0, kinds.get(LayoutKind.fact_tile, 0) - max(1.0, film.duration / _MINUTE))
         if film.high > BANDS[-1][2]:  # per sentence, so one more graphic in a long silence never costs
             total -= 1.2 * sum(all(t < g.on - SILENCE_S / 2 or t > g.off + SILENCE_S / 2 for g in gs) for t in film.data)

@@ -231,18 +231,77 @@ def propose(script: Script, research: Optional[Research], seats: Any, log: Any, 
                     log.warn("graphic proposals: no usable answer, only graphics read in the words", beats=chunk[0].id)
         if path is not None and path.parent.is_dir() and have:
             write_json(path, {"script_hash": key, "answers": have})
-    return merged([have[c[0].id] for c in chunks if c[0].id in have])
+    return merged([have[c[0].id] for c in chunks if c[0].id in have] + [v for k, v in have.items() if k.startswith(MENDED)])
+
+
+MENDED = "mended"  # the answers of the second round, kept beside the first ones
+MEND = """A check refused the proposals listed under "refused", each for the reason beside it. For each beat send a new one \
+that passes: correct the text, the anchor or the role, take the kind that fits what the words really say, or show another \
+fact of the same beat. "more than X" is no bar of X: write the bound in a fact_tile or an equals sign's place in words. \
+Leave out what can only be shown by breaking a rule. "beats" gives the words. Answer in the same JSON form."""
+
+
+def mend(raw: Proposed, script: Script, narration: Any, research: Optional[Research], ideas: Sequence[VisualIdea],
+         spans: dict[str, tuple[float, float]], seats: Any, log: Any, work: Optional[Path] = None) -> Proposed:
+    """One second round: what the checks refused goes back to the seat with the reasons, once a film. The new answers
+    pass the same checks. Without a seat, or on a failure, raw as it is."""
+    ask = getattr(seats, "llm_json", None)
+    path = Path(work) / FILE if work is not None else None
+    if not callable(ask) or not raw.graphics or path is None or not path.exists():
+        return raw
+    data = read_json(path)
+    if any(k.startswith(MENDED) for k in data["answers"]):
+        return raw
+    ck = _Checker(G._Reader(narration, ideas), script, research)
+    refused = []
+    for item in _joined(raw.graphics, list(ck.beats)):
+        notes: list[str] = []
+        try:
+            g, why = _one(item, ck, ck.rd, spans, notes)
+        except (TypeError, ValueError, KeyError, AttributeError):
+            continue
+        if g is None and why != "a call to action":
+            refused.append({"proposal": item, "reason": "; ".join([why, *notes])})
+    if not refused:
+        return raw
+    order = list(ck.beats)
+    from .seat import _params
+    extra = {"timeout": TIMEOUT_S} if "timeout" in _params(ask) else {}
+    n = max(1, round(len(refused) / CHUNK_BEATS))
+    size = -(-len(refused) // n)
+
+    def one(part: list[dict[str, Any]]) -> Any:
+        at = {order.index(str(r["proposal"].get("beat"))) for r in part if str(r["proposal"].get("beat")) in order}
+        near = sorted({k for i in at for k in range(max(0, i - 1), min(len(order), i + 2))})
+        body = {"task": MEND, "refused": part, "beats": [{"id": order[k], "text": ck.beats[order[k]].text} for k in near],
+                "output": {"graphics": OUTPUT["graphics"]}}
+        try:
+            return ask("director", TASK, SYSTEM, json.dumps(body, ensure_ascii=False), "shotlist", **extra)
+        except Exception as e:  # noqa: BLE001 - the first round stands
+            log.warn("graphic proposals: second round failed", error=str(e)[:300])
+            return None
+
+    with ThreadPoolExecutor(WORKERS) as pool:
+        new = [a for a in pool.map(one, [refused[k:k + size] for k in range(0, len(refused), size)]) if _usable(a)]
+    if not new:
+        return raw
+    data["answers"].update({f"{MENDED}{k}": {"graphics": a["graphics"]} for k, a in enumerate(new)})
+    write_json(path, data)
+    got = merged(new)
+    log.info("graphic proposals: second round", refused=len(refused), new=len(got.graphics))
+    return raw.model_copy(update={"graphics": raw.graphics + got.graphics})
 
 
 def merged(answers: Sequence[Any]) -> Proposed:
     out, person = Proposed(), 0
+    told = [a for a in answers if isinstance(a, dict) and "one_person_story" in a]
     for raw in answers:
         if not _usable(raw):
             continue
         out.graphics += [g for g in raw["graphics"] if isinstance(g, dict)]
         out.emotional += [str(b) for b in raw.get("emotional_beats") or [] if isinstance(b, (str, int))]
         person += str(raw.get("one_person_story")).lower() == "true"
-    out.person = bool(answers) and 2 * person > len(answers)
+    out.person = bool(told) and 2 * person > len(told)
     return out
 
 

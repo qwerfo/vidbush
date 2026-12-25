@@ -28,7 +28,7 @@ from .assembler import map_conflict, picture_anchor_misses, shown_graphics
 from .graphics import attach, cuts_between, holds, plan_graphics, spoken_values, unproven_number
 from .pacing import EPS, Anchor, plan_slots
 from .placing import Claims, word_slots
-from .propose import propose
+from .propose import mend, propose
 from .rules import CUE_EARLY_S, CUE_LATE_S, MG_HOLD_MAX_S
 from .seat import (OVERLAY_KINDS, SYSTEM, check_chart, director_ideas,  # noqa: F401 re-exported
                    director_prompt, validate_idea, verify_map)
@@ -63,6 +63,8 @@ def build_shotlist(project: Project, script: Script, narration: Narration, resea
     if narration.words and spans:
         cuts = scene_starts(script, spans)
         proposed = propose(script, research, seats, log, work if work is not None and work.is_dir() else None)
+        proposed = mend(proposed, script, narration, research, ideas, spans, seats, log,
+                        work if work is not None and work.is_dir() else None)
         not_shown: list[str] = []
         graphics = plan_graphics(script, narration, spans, ideas, [(a.start, a.start + a.duration) for a in anchors], cuts,
                                  proposed, research, not_shown)

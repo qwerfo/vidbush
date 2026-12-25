@@ -163,3 +163,16 @@ def test_two_halves_under_one_heading_are_one_graphic() -> None:
     half = [{"beat": b, "kind": "bar_chart", "heading": "Crop", "worth": w, "elements": [{"text": b}]} for b, w in (("b1", 3), ("b2", 4))]
     got = P._joined([*half, {**half[1], "kind": "list"}], ["b1", "b2"])
     assert [len(g["elements"]) for g in got] == [2, 1] and got[0]["worth"] == 4
+
+
+def test_what_the_checks_refuse_goes_back_once_with_the_reason(tmp_path) -> None:  # noqa: ANN001
+    script, nar, spans = film([HIVE])
+    wrong = {"beat": "b001", "kind": "cause", "worth": 4, "purpose": "Links them", "elements": [
+        {"role": "cause", "text": "Summer hive", "anchor": "summer"}]}
+    seat = Seat({"graphics": [wrong], "emotional_beats": [], "one_person_story": "true"})
+    raw = P.propose(script, None, seat, NullLogger(), tmp_path)
+    seat.reply = {"graphics": [{"beat": "b001", "kind": "fact_tile"}]}
+    assert len(P.mend(raw, script, nar, None, [], spans, seat, NullLogger(), tmp_path).graphics) == 2
+    P.mend(P.stored(tmp_path), script, nar, None, [], spans, seat, NullLogger(), tmp_path)  # a rerun asks nothing
+    assert seat.asked == 2 and len(P.stored(tmp_path).graphics) == 2 and P.stored(tmp_path).person
+    assert P.mend(raw, script, nar, None, [], spans, None, NullLogger(), tmp_path) == raw
