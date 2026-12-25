@@ -19,7 +19,7 @@ from ..house import MIN_BODY_PX, MIN_HEAD_PX, MIN_HERO_PX, MIN_LABEL_PX
 from ..textdraw import ELLIPSIS, Sprite, blit, fit_text, font, rect, scaled, text_sprite, text_width
 from . import register
 from .base import Footage, LayoutComp, LayoutJob, darken, framed, ink_ground
-from .data import FIGURE_PX, LABEL_PX, DataComp, _ease_in, _fill, _live, _min2, smear
+from .data import PhoneComp, _ease_in, _fill, _live, _min2, smear
 
 NUMBER_RE = re.compile(r"^\s*(?P<pre>[$£€]?)(?P<num>\d[\d,]*(?:\.\d+)?)\s*(?P<suf>%|[a-zA-Z]{0,2}\b)?\s*(?P<unit>.*)$")
 ROLL_S = 0.25  # within the 0.3 s lead rule  # the digits roll only in the last moments before the spoken number, blurred: never readable
@@ -261,14 +261,13 @@ class SplitComparison(PictureComp):
 # ---------------------------------------------------------------- name card
 
 @register(LayoutKind.name_card)
-class NameCard(DataComp, PictureComp):
+class NameCard(PhoneComp, PictureComp):
     """A real portrait with the person's name and role beside it. Full frame, a name stands only beside a picture
     that really shows that person: with no real portrait, or one whose face no crop of the card's shape keeps
     whole, the card is incomplete (job.missing) and dropped. As a panel it is a lower third over the shot's own
     picture: one or more names, each with the role that follows it."""
 
     share_start = (0.2, 0.1)
-    strict = True
 
     def build(self) -> None:
         self.people: list[dict] = []
@@ -285,15 +284,15 @@ class NameCard(DataComp, PictureComp):
         self.bar, gap = max(4, self.fs(10, 7)), self.fs(40, 26)
         side = self.bar + gap
         lim = 0.3 * self.job.width
-        fn, fr = font("Bold", self.fs(FIGURE_PX, FIGURE_PX)), font("Medium", self.fs(LABEL_PX, LABEL_PX))
+        fn, fr = font("Bold", self.fs(self.vp, self.vp)), font("Medium", self.fs(self.lp, self.lp))
         y, g, between = 0.0, self.fs(34, 22), self.fs(64, 36)
         for p in self.people:
             for text, f in ((p["name"], fn), (p["role"], fr)):
                 if text:
                     one = text_width(text, f)
                     self.need_w(side + 4 + (one if one <= lim else max(_min2(text, f), one / 1.8)))
-            p["np"] = self.piece(p["name"], 110, FIGURE_PX, "Bold", max_w=self.bw - side, lines=2)
-            p["rp"] = self.piece(p["role"], 56, LABEL_PX, "Medium", "muted", self.bw - side, 2) if p["role"] else None
+            p["np"] = self.piece(p["name"], 76, self.vp, "Bold", max_w=self.bw - side, lines=2)
+            p["rp"] = self.piece(p["role"], 52, self.lp, "Medium", "soft", self.bw - side, 2) if p["role"] else None
             p["y"] = y
             y += p["np"].h
             if p["rp"] is not None:
@@ -569,13 +568,12 @@ class DateTitle(PictureGround):
 # ---------------------------------------------------------------- equals card
 
 @register(LayoutKind.equals_card)
-class EqualsCard(DataComp):
+class EqualsCard(PhoneComp):
     """Two quantities joined by an equals sign on the ink ground: the left on its words, the equals sign
     drawing on just before the right, the right (in the comparison teal) on its own words. A panel, or a right side
     of several parts (a sum), is set as an equation: in one row when that is not too wide, else line under line."""
 
     share_start = (0.22, 0.16)
-    strict = True
     ACROSS_MAX = 0.44  # of the frame's width; a wider equation is set line under line
 
     def build(self) -> None:
@@ -588,7 +586,7 @@ class EqualsCard(DataComp):
             if left is None:
                 return
         many = len(rights) > 1
-        floor = FIGURE_PX
+        floor = self.vp
         base = 100 if many else 130
         f = font("Black", self.fs(floor, floor))
         self.sw, self.sg = self.fs(70, 38), self.fs(44, 24)  # a sign and the gap beside it
@@ -706,12 +704,11 @@ class EqualsCard(DataComp):
 # ---------------------------------------------------------------- size grid
 
 @register(LayoutKind.size_grid)
-class SizeGrid(DataComp):
+class SizeGrid(PhoneComp):
     """One tile beside the many of the same size it takes to match: the ratio is seen, not only read. Of a
     fraction (2.5 times) the last tile is drawn in part."""
 
     share_start = (0.26, 0.22)
-    strict = True
     TILES_S = 0.8  # all tiles are in this long after their words
 
     def count(self, many: Optional[tuple]) -> tuple[int, float]:
@@ -731,7 +728,7 @@ class SizeGrid(DataComp):
         rows = int(np.ceil(n / cols))
         gap, mid, lg = self.fs(12, 6), self.fs(110, 56), self.fs(40, 26)
         least = 104 if n <= 4 else 62 if rows <= 2 else 46 if rows <= 4 else 26 if rows <= 8 else 14
-        f, fb = font("SemiBold", self.fs(LABEL_PX, LABEL_PX)), font("Black", self.fs(FIGURE_PX, FIGURE_PX))
+        f, fb = font("SemiBold", self.fs(self.lp, self.lp)), font("Black", self.fs(self.vp, self.vp))
         num, unit = split_number(many[1].text) if many else ("", "")
         texts, ng = (one[1].text.strip() if one else "", unit), self.fs(24, 14)
         words = [max((text_width(w, f) for w in x.split()), default=0.0) for x in texts]
@@ -743,9 +740,9 @@ class SizeGrid(DataComp):
         self.need_w(need[0] + mid + max(need[1], text_width(num, fb) + ng + _min2(unit, f)) + 6)
         room = self.bw - mid
         lw = max(words[0] + 4, room / (cols + 1) if cols <= 4 else 0.0, room * 0.24)
-        self.num = self.piece(num, 110, FIGURE_PX, "Black", "accent2", room - lw) if num else None
+        self.num = self.piece(num, 110, self.vp, "Black", "accent2", room - lw) if num else None
         self.nw = self.num.w + ng if num else 0
-        labs = [self.piece(x, 56, LABEL_PX, "SemiBold", col, w, 2) if x else None
+        labs = [self.piece(x, 56, self.lp, "SemiBold", col, w, 2) if x else None
                 for x, col, w in ((texts[0], "paper", lw), (unit, "accent2", max(1.0, room - lw - self.nw)))]
         cap = self.num.h if num else 0  # the unit stands on the figure's baseline
         self.drop = [max(0, cap - (p.f.getbbox("H")[3] - p.f.getbbox("H")[1])) if p else 0 for p in labs]

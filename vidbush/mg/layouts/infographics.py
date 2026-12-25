@@ -1,6 +1,6 @@
 """Fact graphics: one figure or term (fact_tile), parts of a whole (share), steps or cause and effect (step_chain).
 
-All three are DataComps (data.py): type at the house floors, a panel sized to its own content, nothing before its
+All three are PhoneComps (data.py): type at the house floors, a panel sized to its own content, nothing before its
 words. Every number written is the text given; an area may be drawn from it, a remainder's size is never written.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from .. import easing as ez
 from ..house import MIN_LABEL_PX
 from ..textdraw import blit, disc, fill_poly, font, polyline, text_sprite, text_width, wrap
 from . import register
-from .data import FIGURE_PX, LABEL_PX, Chart, DataComp, Piece, _ease_in, _fill, _live, _min2, _mix, draw_roll, parse_value
+from .data import PHONE_PX, Chart, PhoneComp, Piece, _ease_in, _fill, _live, _min2, _mix, draw_roll, parse_value
 from .pictures import wipe
 from .panel import NEVER
 from .timing import Cue
@@ -48,19 +48,11 @@ def landing(c: Cue) -> float:
 
 
 @register(LayoutKind.fact_tile)
-class FactTile(DataComp):
+class FactTile(PhoneComp):
     """One figure or one term as a designed object, in one of three compositions chosen by its own words: over an
     amber rule, beside an amber bar, or (a short figure) left of its label."""
 
     share_start = (0.2, 0.16)
-    strict = True
-
-    def setup(self) -> None:
-        for hero in (1.0, 0.85, 0.7):  # a tile too small for the full figure gets a smaller one, never a cut one
-            self.hero = hero
-            self._fill()
-            if not self.panel or self.job.extra.get("_no_zoom") or self.fits():
-                break
 
     def build(self) -> None:
         got = {r: self.job.first(r) for r in ("value", "label", "source")}
@@ -75,74 +67,147 @@ class FactTile(DataComp):
         qual, head, unit = fig or ("", text, "")
         weight = "Black" if self.fig else "Bold"
         f100 = font(weight, 100)
-        two = not self.fig and text_width(head, f100) * 0.84 > 560
-        em = (_min2(head, f100) if two else text_width(head, f100)) / 100
+        wrapped = not self.fig and text_width(head, f100) * (self.vp if self.panel else 84) / 100 > 560
+        em = (_min2(head, f100) if wrapped else text_width(head, f100)) / 100
         lo, hi = (92, 190) if self.fig else (64, 116)
-        floor = max(FIGURE_PX, int(max(lo, min(hi, 520 / em)) * self.hero))
+        floor = max(self.vp, int(max(lo, min(hi, 520 / em)) * self.vp / PHONE_PX[0][1]))
+        label = lab[1].text.strip() if lab else ""
         pick = int(stable_hash(text, lab[1].text if lab else ""), 16)
         self.form = pick % 3
-        if self.form == 2 and not (self.fig and (unit or lab) and em * min(floor, 168) <= 430):
+        if self.form == 2 and not (self.fig and self._stands_beside(em, qual, unit, label)):
             self.form = pick // 3 % 2
         if self.form == 2:
             floor = int(min(floor, 168))
-        bar, gap = max(4, self.fs(10, 7)), self.fs(44, 28)
-        side = bar + gap if self.form == 1 else 0.0
-        room = self.bw - side
-        self.val = self.piece(head, max(230, min(400, 1150 / em)), floor, weight, max_w=room, lines=2 if two else 1,
+        self.bar_w, self.gap = max(4, self.fs(10, 7)), self.fs(44, 28)
+        side = self.bar_w + self.gap if self.form == 1 else 0.0
+        self.val = self.piece(head, max(230, min(400, 1150 / em)), floor, weight, max_w=self.bw - side, lines=2 if wrapped else 1,
                               tracking_em=-0.02 if self.fig else -0.01)
-        hero_need = max(em * self.fs(floor, floor) * 0.98, 1)
-        col_x = 0.0
-        if self.form == 2:
-            col_x = self.val.w + 2 * gap + self.line_w
-            room = max(1.0, self.bw - col_x)
-        lim = max(hero_need, 0.2 * self.job.width) if self.form != 2 else 0.2 * self.job.width
-        needs = []
-
-        def line(t: str, base: float, fl: float, w: str, color: str, lines: int = 2) -> Optional[Piece]:
-            if not t:
-                return None
-            f = font(w, self.fs(fl, fl))
-            one = text_width(t, f)
-            needs.append((one if one <= lim else max(_min2(t, f), min(lim, one / 1.7))) + 4)
-            return self.piece(t, base, fl, w, color, room, lines)
-        self.qual = line(qual, 64, LABEL_PX, "Medium", "muted", 1)
-        self.unit = line(unit, 92, 52, "SemiBold", "accent")
-        self.lab = (line(lab[1].text.strip(), 64, LABEL_PX, "Medium", "paper"), lab[2]) if lab else None
-        self.src = (line(src[1].text.strip(), 44, MIN_LABEL_PX, "Regular", "muted"), src[2]) if src else None
-        s, m = self.fs(30, 20), self.fs(46, 30)  # gaps inside the value, and between it and what explains it
+        hero = em * self.fs(floor, floor) * 0.98
+        self.col_x = self.val.w + 2 * self.gap + self.line_w if self.form == 2 else 0.0
+        room = max(1.0, self.bw - side - self.col_x)
         self.rule_h2 = max(4, self.fs(9, 6))
-        rows: list[tuple[Any, float]] = []  # (piece or "rule", gap above)
-        if self.qual:
-            rows.append((self.qual, 0))
-        if self.form != 2:
-            rows.append((self.val, s if rows else 0))
-        if self.unit:
-            rows.append((self.unit, s if rows else 0))
-        cut = len(rows)
-        if self.form == 0:
-            rows.append(("rule", m))
-        for p in (self.lab, self.src):
-            if p:
-                rows.append((p[0], m if len(rows) == cut or p is self.lab else s))
-        y, self.at = 0.0, []
-        for p, g in rows:
-            y += g
-            self.at.append((p, y))
-            y += self.rule_h2 if p == "rule" else p.h
+        self.at: list[tuple[Any, float, float, float]] = []  # (piece or "rule", x, y, when it enters)
+        after = landing(self.cue_v) + 0.05
+        soft = [] if lab is None else [(label, "Medium", "paper", lab[2].appear)]
+        named = [] if not unit else [(unit, "SemiBold", "accent", after)]
+        build = self._lines_panel if self.panel else self._lines_full
+        block, least = build(qual, named, soft, src, room, hero, 2 if wrapped else 1)
         desc = self.fs(12, 9)  # room for the last line's descenders
-        block = max(y, self.val.h if self.form == 2 else 0)
-        beside = max(needs, default=0.0)
-        self.need_w(hero_need + 2 * gap + self.line_w + beside if self.form == 2 else side + max(hero_need, beside))
-        self.need[1] = self.title_h + block + desc
-        self.used_h = self.title_h + block + desc
-        wide = max(p.w for p, _ in self.at if p != "rule") if any(p != "rule" for p, _ in self.at) else 0
-        self.used_w = max(col_x + wide if self.form == 2 else side + wide, self.title_spr.w if self.title_spr else 0)
+        self.cut = block
+        self.block = max(block, self.val.h if self.form == 2 else 0)
+        self.need_w(hero + 2 * self.gap + self.line_w + least if self.form == 2 else side + max(hero, least))
+        self.need[1] = self.used_h = self.title_h + self.block + desc
+        wide = max((x + p.w for p, x, _y, _w in self.at if p != "rule"), default=0)
+        self.used_w = max(self.col_x + wide if self.form == 2 else side + wide, self.title_spr.w if self.title_spr else 0)
         self.x0, self.y0 = self.box[0] + side, self.box[1] + self.title_h
-        self.bar_w, self.gap, self.block, self.col_x, self.cut = bar, gap, block, col_x, y
         if self.form != 2:  # opens for the figure, grows for what explains it when that is spoken later
-            for piece, yy in self.at:
-                c = next((q[1] for q in (self.lab, self.src) if q and q[0] is piece), self.cue_v)
-                self.steps.append((c.appear, self.y0 + yy + (self.rule_h2 if piece == "rule" else piece.h) + desc))
+            self.steps = [(when, self.y0 + y + (self.rule_h2 if p == "rule" else p.h) + desc) for p, _x, y, when in self.at]
+
+    def _stands_beside(self, em: float, qual: str, unit: str, label: str) -> bool:
+        """Is there text to stand right of the figure, and is the figure short enough for it? At the wanted panel type,
+        whatever the size laid out, so one text keeps one composition."""
+        words = " ".join(w for w in (qual, unit, label) if w)
+        if not words:
+            return False
+        beside = max(min_width(words, font("SemiBold", PHONE_PX[0][0]), 3), 200)
+        return em * min(168, max(92, 520 / em)) + 80 + beside <= 0.36 * 1920
+
+    def _lines_panel(self, qual: str, unit: list, label: list, src: Any, room: float, hero: float, used: int) -> tuple[float, float]:
+        """The lines of a panel: three at most, the figure's own included; returns their height and least width. The unit
+        runs on into the label when the two do not fit on lines of their own."""
+        if src is not None:
+            self.job.notes.append("a tile in a panel shows no source line")
+        g, m, y, least = self.fs(26, 18), self.fs(40, 26), 0.0, 0.0
+        cue = self.cue_v.appear
+        x = 0.0
+        if qual:
+            q = self.piece(qual, 60, self.lp, "Medium", "soft", max(room, 1.0), 1)
+            if self.form != 2 and q.w + g + self.val.w <= room and used == 1:
+                self.at.append((q, 0.0, self.val.h - q.h, cue))
+                x = q.w + g
+                least = q.w + g + hero
+            else:
+                self.at.append((q, 0.0, 0.0, cue))
+                y, used, least = q.h + g, used + 1, float(q.w)
+        if self.form != 2:
+            self.at.append((self.val, x, y, cue))
+            y += self.val.h
+        else:
+            used -= 1  # the figure stands beside the lines, not among them
+        left = 3 - used
+        size = self.fs(60, self.lp)
+        lines, width = self._set(unit + label, size, room, left) if unit or label else ([], 0.0)
+        if unit and label and not label[0][0][0].islower() and left >= 2:
+            a, wa = self._set(unit, size, room, 1)
+            b, wb = self._set(label, size, room, left - 1)
+            if max(wa, wb) <= max(room, 0.3 * self.job.width):
+                lines, width = a + b, max(wa, wb)
+        if len(lines) > max(left, 0):
+            self.ok = False
+        if lines and self.form == 0:
+            y += m
+            self.at.append(("rule", 0.0, y, cue))
+            y += self.rule_h2
+        for k, line in enumerate(lines):
+            y += (m if k == 0 and self.form != 2 else g) if y else 0
+            for p, px, when in line:
+                self.at.append((p, px, y, when))
+            y += line[0][0].h
+        return y, max(least, width)
+
+    def _set(self, runs: list, size: int, room: float, most: int) -> tuple[list, float]:
+        """Runs of text (text, weight, colour, when) set one after the other and wrapped in the room; also the least
+        width at which they take `most` lines."""
+        words = [(w, font(weight, size), color, when, k) for k, (text, weight, color, when) in enumerate(runs) for w in text.split()]
+        space = text_width(" ", font("Medium", size))
+
+        def wrapped(width: float) -> list[list]:
+            out, used = [[]], 0.0
+            for w in words:
+                ww = text_width(w[0], w[1])
+                if out[-1] and used + space + ww > width:
+                    out.append([])
+                    used = 0.0
+                used += (space if out[-1] else 0) + ww
+                out[-1].append(w)
+            return out
+        lo = max(text_width(w[0], w[1]) for w in words)
+        hi = sum(text_width(w[0], w[1]) + space for w in words)
+        for _ in range(12):
+            mid = (lo + hi) / 2
+            lo, hi = (lo, mid) if len(wrapped(mid)) <= max(1, most) else (mid, hi)
+        lines = []
+        for ws in wrapped(max(room, max(text_width(w[0], w[1]) for w in words))):
+            x, line = 0.0, []
+            for k in dict.fromkeys(w[4] for w in ws):
+                part = [w for w in ws if w[4] == k]
+                p = self.piece(" ".join(w[0] for w in part), size / max(self.k * self.z, 1e-6), self.lp, runs[k][1], part[0][2], 1e5)
+                line.append((p, x, part[0][3]))
+                x += p.w + space
+            lines.append(line)
+        return lines, hi + 4
+
+    def _lines_full(self, qual: str, unit: list, label: list, src: Any, room: float, hero: float, used: int) -> tuple[float, float]:
+        cue, s, m = self.cue_v.appear, self.fs(30, 20), self.fs(46, 30)
+        rows: list[tuple[Any, float, float]] = []  # (piece or "rule", gap above, when)
+        if qual:
+            rows.append((self.piece(qual, 64, self.lp, "Medium", "soft", room), 0, cue))
+        if self.form != 2:
+            rows.append((self.val, s if rows else 0, cue))
+        for text, weight, color, when in unit:
+            rows.append((self.piece(text, 92, self.lp, weight, color, room, 2), s if rows else 0, when))
+        if self.form == 0:
+            rows.append(("rule", m, cue))
+        for text, weight, color, when in label:
+            rows.append((self.piece(text, 64, self.lp, weight, color, room, 2), m, when))
+        if src is not None:
+            rows.append((self.piece(src[1].text.strip(), 44, MIN_LABEL_PX, "Regular", "soft", room, 2), s if label else m, src[2].appear))
+        y = 0.0
+        for p, g, when in rows:
+            y += g
+            self.at.append((p, 0.0, y, when))
+            y += self.rule_h2 if p == "rule" else p.h
+        return y, max((p.w for p, _g, _w in rows if p != "rule"), default=0.0)
 
     @property
     def line_w(self) -> int:
@@ -179,17 +244,15 @@ class FactTile(DataComp):
                 down = max(down, 0.0) + max(0.0, b - self.y0 - down) * _ease_in(t, a, 0.5)
             bx = self.box[0] + ox
             _fill(frame, bx, y, bx + self.bar_w, y + min(down, self.block), self.c_accent)
-        for p, yy in self.at:
+        for p, xx, yy, when in self.at:
             if p == "rule":
-                w = min(self.fs(220, 130), self.val.w) * _ease_in(t, c.appear + 0.1, 0.6)
+                w = min(self.fs(220, 130), self.val.w) * _ease_in(t, when + 0.1, 0.6)
                 _fill(frame, x, y + yy, x + w, y + yy + self.rule_h2, self.c_accent)
             elif p is self.val:
-                self._value(frame, x, y + yy, t)
+                self._value(frame, x + xx, y + yy, t)
             else:
-                at = (c.appear if p is self.qual else landing(c) + 0.05 if p is self.unit else
-                      next(q[1].appear for q in (self.lab, self.src) if q and q[0] is p))
-                o = _ease_in(t, at)
-                p.put(frame, x, y + yy + self.fs(12, 8) * (1 - o), o)
+                o = _ease_in(t, when)
+                p.put(frame, x + xx, y + yy + self.fs(12, 8) * (1 - o), o)
 
 
 # ---------------------------------------------------------------- share of a whole
@@ -211,16 +274,15 @@ def parse_share(text: str) -> tuple[str, str, Optional[float], Optional[int]]:
 
 
 @register(LayoutKind.share)
-class Share(Chart):
+class Share(PhoneComp, Chart):
     """Parts of one whole: N of M as units, a percent as a 10 by 10 grid (large) or a segmented bar (panel). Shares
     that together pass the whole are of different things: each gets its own bar on one scale."""
 
     share_start = (0.27, 0.2)
-    strict = True
-    label_px, value_px = LABEL_PX, FIGURE_PX
 
     def build(self) -> None:
         self.items, self.line = [], False
+        self.label_px, self.value_px = self.lp, self.vp
         for _i, e, c in self.job.els("group"):
             if not _live(c):
                 continue
@@ -260,32 +322,32 @@ class Share(Chart):
         self.stacked = True
         self._build_stacked(top=1.0)
         for it in self.items:  # label and figure on one baseline
-            it["ly"] -= it["vf"].getmetrics()[1] - font("Medium", int(it["vf"].size * LABEL_PX / FIGURE_PX)).getmetrics()[1]
+            it["ly"] -= it["vf"].getmetrics()[1] - font("Medium", int(it["vf"].size * self.lp / self.vp)).getmetrics()[1]
         if self.mark:
-            p = self.mark["p"] = self.piece(self.mark["text"], 50, LABEL_PX, color="muted", max_w=self.bw, lines=1)
+            p = self.mark["p"] = self.piece(self.mark["text"], 50, self.lp, color="soft", max_w=self.bw, lines=1)
             self.under = self.fs(30, 22)
-            self.need_w(text_width(self.mark["text"], font("Medium", self.fs(LABEL_PX, LABEL_PX))) + 4)
+            self.need_w(text_width(self.mark["text"], font("Medium", self.fs(self.lp, self.lp))) + 4)
             self.need[1] += self.under + p.h + self.fs(12, 9)
             self.used_h += self.under + p.h + self.fs(12, 9)
 
     def _rows(self, width: float, stacked: bool, k: float = 1.0) -> float:
         """The figure of every group in its own colour with its label right of it (or under it); returns the height."""
         n = len(self.items)
-        vf = 104 if n == 1 else FIGURE_PX
+        vf = 104 if n == 1 else self.vp
         gx, y, needs, qg = self.fs(34, 22), 0.0, [], self.fs(24, 14)
         for it in self.items:
             qual, head, unit = split_figure(it["shown"]) or ("", it["shown"], "")
-            it["q"] = self.piece(qual, 60, LABEL_PX, color=it["col"], max_w=width) if qual else None
+            it["q"] = self.piece(qual, 60, self.lp, color=it["col"], max_w=width) if qual else None
             it["qw"] = it["q"].w + qg if qual else 0
             it["p"] = self.piece(f"{head} {unit}".strip(), k * {1: 230, 2: 150, 3: 120}.get(n, 100), vf, "Black", it["col"],
                                  max(1.0, width - it["qw"]), 1, tracking_em=-0.01)
             it["fw"] = it["qw"] + it["p"].w
         self.figw = max(it["fw"] for it in self.items)
         vw = 0 if stacked else self.figw + gx
-        fl = font("Medium", self.fs(LABEL_PX, LABEL_PX))
+        fl = font("Medium", self.fs(self.lp, self.lp))
         for it in self.items:
             it["y"] = y
-            it["l"] = self.piece(it["lab"], 60 * k, LABEL_PX, max_w=max(1.0, width - vw), lines=2) if it["lab"] else None
+            it["l"] = self.piece(it["lab"], 60 * k, self.lp, max_w=max(1.0, width - vw), lines=2) if it["lab"] else None
             one = text_width(it["lab"], fl)
             needs.append(one if one <= 0.17 * self.job.width else max(_min2(it["lab"], fl), one / 1.8))
             lh = it["l"].h if it["l"] else 0
@@ -310,13 +372,13 @@ class Share(Chart):
         y = self.cy + self.ch
         g = self.fs(30, 22)
         if self.mark:
-            p = self.mark["p"] = self.piece(self.mark["text"], 50, LABEL_PX, max_w=self.bw, lines=1)
+            p = self.mark["p"] = self.piece(self.mark["text"], 50, self.lp, max_w=self.bw, lines=1)
             self.need_w(p.w)
             self.mark["y"] = y + g
             y += g + p.h
         if rest is not None:
-            p = self.piece(rest[1].text, 56, LABEL_PX, color="muted", max_w=self.bw, lines=2, align="right")
-            self.need_w(_min2(rest[1].text, font("Medium", self.fs(LABEL_PX, LABEL_PX))) + 4)
+            p = self.piece(rest[1].text, 56, self.lp, color="soft", max_w=self.bw, lines=2, align="right")
+            self.need_w(_min2(rest[1].text, font("Medium", self.fs(self.lp, self.lp))) + 4)
             ry = y + g
             if self.mark:  # on one line when the two do not meet
                 mx = self._mark_x(self.mark["p"])
@@ -334,7 +396,7 @@ class Share(Chart):
         side = min(self.bh - self.title_h, 0.46 * self.bw)
         lw = 0.0
         if self.mark:
-            p = self.mark["p"] = self.piece(self.mark["text"], 52, LABEL_PX, max_w=0.2 * self.bw, lines=2, align="right")
+            p = self.mark["p"] = self.piece(self.mark["text"], 52, self.lp, max_w=0.2 * self.bw, lines=2, align="right")
             lw = p.w + self.fs(70, 40)
         gx = self.fs(110, 50)
         self.cells = 100
@@ -344,7 +406,7 @@ class Share(Chart):
         for k in (1.0, 0.85, 0.72):  # the column beside the grid is never taller than the grid
             h = self._rows(min(colw, 0.36 * self.bw), True, k)
             if rest is not None:
-                p = self.piece(rest[1].text, 60 * k, LABEL_PX, color="muted", max_w=min(colw, 0.36 * self.bw), lines=2)
+                p = self.piece(rest[1].text, 60 * k, self.lp, color="soft", max_w=min(colw, 0.36 * self.bw), lines=2)
                 self.rest = {"p": p, "cue": rest[2], "y": h + self.fs(90 * k * k, 30)}
                 h = self.rest["y"] + p.h
             if h <= side:
@@ -469,12 +531,11 @@ def min_width(text: str, f: Any, lines: int) -> float:
 
 
 @register(LayoutKind.step_chain)
-class StepChain(DataComp):
+class StepChain(PhoneComp):
     """Three to five nodes joined by arrows: across the page, or downward in a tall panel or when the labels are too
     long to stand side by side. The node being spoken is lit; the ones before it stay readable."""
 
     share_start = (0.3, 0.2)
-    strict = True
     ACROSS_MAX = 0.46  # of the frame's width: a strip that needs more would leave no place for the picture
 
     def build(self) -> None:
@@ -495,7 +556,7 @@ class StepChain(DataComp):
         self.r = self.fs(34, 28)
         self.pad, self.arrow = self.fs(26, 18), self.fs(84, 46)
         self.numbered = any(nd["no"] for nd in self.nodes)
-        fl, ft = font("Medium", self.fs(LABEL_PX, LABEL_PX)), font("Bold", self.fs(LABEL_PX, LABEL_PX))
+        fl, ft = font("Medium", self.fs(self.lp, self.lp)), font("Bold", self.fs(self.lp, self.lp))
         tag_w = [max((min_width(x, ft, 2) for x, _ in nd["tags"]), default=0.0) for nd in self.nodes]
         card = max(max(min_width(nd["text"], fl, 3), tw) for nd, tw in zip(self.nodes, tag_w)) + 2 * self.pad + 4
         across = n * card + (n - 1) * self.arrow
@@ -509,8 +570,8 @@ class StepChain(DataComp):
 
     def _texts(self, width: float, lines: int) -> None:
         for nd in self.nodes:
-            nd["p"] = self.piece(nd["text"], 58, LABEL_PX, "Medium", max_w=width, lines=lines)
-            nd["t"] = [(self.piece(x, 58, LABEL_PX, "Bold", "accent", width, 2), c) for x, c in nd["tags"]]
+            nd["p"] = self.piece(nd["text"], 58, self.lp, "Medium", max_w=width, lines=lines)
+            nd["t"] = [(self.piece(x, 58, self.lp, "Bold", "accent", width, 2), c) for x, c in nd["tags"]]
 
     def _build_across(self, n: int) -> None:
         cw = min((self.bw - (n - 1) * self.arrow) / n, self.fs(470, 420))

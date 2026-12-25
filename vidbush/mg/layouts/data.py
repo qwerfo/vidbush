@@ -37,7 +37,8 @@ SLACK = 1.08  # panels get this much room over their measured need, so content b
 FEW = {1: 1.5, 2: 1.3}  # a panel with this many lines of content sets them this much larger than the floors
 FEW_MAX_W = 0.5  # unless the panel would become wider than this share of the frame
 GROW_S, GROW_APART_S = 0.35, 0.8  # a panel grows for its next row this fast; rows closer than this come as one
-FIGURE_PX, LABEL_PX = 64, 44  # smallest main figure and label of a graphic made to be read on a phone as a panel
+PHONE_PX = ((52, 76), (44, 64))  # (label, main figure) type in a panel: what is wanted, then the least
+PHONE_W = 0.40, 0.46  # a panel goes down to the least type before it gets wider than the first share of the frame
 ROWS = ("bar", "point", "row", "event")  # the roles that are lines of content
 HIDDEN = NEVER / 2  # a cue at or after this is never shown (stage 2 while a panel): left out of the layout
 _NUM = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
@@ -256,6 +257,13 @@ class DataComp(LayoutComp):
     share_start = (0.32, 0.30)
     share_max = (0.62, 0.62)  # a panel larger than this is a full layout; 0.62 high still fits the letterbox
 
+    @staticmethod
+    def sizing_job(spec: LayoutSpec, extra: Optional[dict[str, Any]] = None) -> LayoutJob:
+        """A job with everything on screen that a panel of this size shows, for measuring only."""
+        hide = spec.presentation == "panel_then_expand"
+        cues = [Cue(i, *[NEVER if hide and e.stage == 2 else 0.0] * 3, True, e.stage) for i, e in enumerate(spec.elements)]
+        return LayoutJob(spec=spec, cues=cues, duration=1.0, width=1920, height=1080, extra={**(extra or {}), "_no_zoom": True})
+
     @classmethod
     def panel_share(cls, spec: LayoutSpec, extra: Optional[dict[str, Any]] = None) -> tuple[float, float]:
         """(width, height) share of a 1920x1080 frame this content needs as a panel, type at the floors.
@@ -264,11 +272,8 @@ class DataComp(LayoutComp):
         height). panel_then_expand sizes the panel for its stage 1 content only. extra carries the job's
         kind inputs (timeline "history")."""
         W, H = 1920, 1080
-        hide = spec.presentation == "panel_then_expand"
-        cues = [Cue(i, NEVER if hide and e.stage == 2 else 0.0, NEVER if hide and e.stage == 2 else 0.0,
-                    NEVER if hide and e.stage == 2 else 0.0, True, e.stage) for i, e in enumerate(spec.elements)]
-        job = LayoutJob(spec=spec, cues=cues, duration=1.0, width=W, height=H, extra={**(extra or {}), "_no_zoom": True})
-        (w, h), (mw, mh) = cls.share_start, cls.share_max
+        job = cls.sizing_job(spec, extra)
+        (w, h), (mw, mh) = cls.share_start, job.extra.get("_max", cls.share_max)
         if sum(e.role in ROWS for e in spec.elements) <= 2:  # little to say: no room beyond what it takes
             w, h = 0.24 if spec.title.strip() else 0.16, 0.12
 
@@ -402,7 +407,8 @@ class DataComp(LayoutComp):
               max_w: Optional[float] = None, lines: int = 1, caps: bool = False, tracking_em: float = 0.0,
               align: str = "left") -> Piece:
         f, ln, tr = self.fitted(text, base, floor, weight, caps, max_w, lines, tracking_em)
-        col = self.house.rgb(color)
+        # "soft" is paper at 70 percent: second to the main line and still read on a phone, which grey is not
+        col = _mix(self.house.rgb("ink"), self.house.rgb("paper"), 0.7) if color == "soft" else self.house.rgb(color)
         spr = text_sprite(ln[0], f, col, tr) if len(ln) == 1 else text_block(ln, f, col, align, 1.12, tr)
         _x0, y0, _x1, y1 = f.getbbox("H")
         return Piece(spr, int(y0), int(y1 - y0) + int(f.size * 1.12) * (len(ln) - 1), f, " ".join(ln), tr)
@@ -450,6 +456,30 @@ class DataComp(LayoutComp):
         rw = min(self.title_spr.w, max(self.fs(140, 60), 0.12 * self.bw)) * o
         ry = y + self.title_spr.h + self.rule_gap
         _fill(frame, x, ry, x + rw, ry + self.rule_h, self.c_accent)
+
+
+class PhoneComp(DataComp):
+    """A DataComp whose panel is read on a phone: PHONE_PX type, tried from the wanted size down before it widens."""
+
+    strict = True
+    lp, vp = PHONE_PX[0]  # label and main figure type of the size being laid out
+
+    @classmethod
+    def panel_share(cls, spec: LayoutSpec, extra: Optional[dict[str, Any]] = None) -> tuple[float, float]:
+        share = cls.share_max
+        for px, wide in ((PHONE_PX[0], PHONE_W[0]), (PHONE_PX[1], PHONE_W[0]), (PHONE_PX[1], PHONE_W[1])):
+            ex = {**(extra or {}), "_px": px, "_max": (wide, cls.share_max[1])}
+            share = super().panel_share(spec, ex)
+            if cls(cls.sizing_job(spec, ex), int(1920 * share[0]) // 2 * 2, int(1080 * share[1]) // 2 * 2, True).fits():
+                break
+        return share
+
+    def setup(self) -> None:
+        asked = self.job.extra.get("_px")
+        for self.lp, self.vp in ((asked,) if asked else PHONE_PX):
+            self._fill()
+            if not self.panel or self.fits():
+                break
 
 
 # ---------------------------------------------------------------- chart
