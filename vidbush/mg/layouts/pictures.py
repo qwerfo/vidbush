@@ -828,6 +828,7 @@ class SizeGrid(PhoneComp):
         rows = int(np.ceil(n / cols))
         gap, lab_h = self.px(14), self.px(130)
         mid = self.px(130)  # between the one and the many
+        wide: list[float] = []
         for _ in range(2):  # again with the labels' own height: a long one takes a third line
             side = min((self.bh - lab_h - gap * (rows - 1)) / rows, (self.bw - mid - gap * (cols - 1)) / (cols + 1),
                        self.px(210))
@@ -837,13 +838,14 @@ class SizeGrid(PhoneComp):
             base = top + many_h
             self.side = side
             self.parts = []
+            wide = wide or [max(w, side + mid * 0.8) for w in (side, many_w)]  # smaller tiles never cut a label's words
             for e, col, x, w, at in ((one, "paper", x0, side, [(x0, base - side)]),
                                      (many, "accent2", x0 + side + mid, many_w,
                                       [(x0 + side + mid + (k % cols) * (side + gap), base - side - (k // cols) * (side + gap))
                                        for k in range(n)])):
                 if e is None:
                     continue
-                lab = self.label(e[1].text, 56, col, "Bold", max_w=max(w, side + mid * 0.8), lines=2, floor=MIN_BODY_PX,
+                lab = self.label(e[1].text, 56, col, "Bold", max_w=wide[e is many], lines=2, floor=MIN_BODY_PX,
                                  align="center")
                 self.parts.append((e[2], self.house.rgb(col), at, lab, x + w / 2, base + self.px(26)))
             lab_h = max([lab_h] + [self.px(26) + p[3].h for p in self.parts])

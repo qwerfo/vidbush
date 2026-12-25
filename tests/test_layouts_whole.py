@@ -156,3 +156,18 @@ def test_a_classic_inset_the_panel_cannot_show_whole_keeps_its_old_path(tmp_path
     assert shot.layout is None and shot.overlay == lost  # the old inset renders at its own lat, lon
     assert shot.selected == "s_pic" and "graphic_dropped" not in shot.flags
     assert any("old inset" in n for n in shot.layout_notes)
+
+
+def test_a_small_card_with_no_clear_position_is_left_out_not_shown_full_frame(tmp_path, monkeypatch):
+    from vidbush.mg.layouts import placement, stage
+    monkeypatch.setattr(stage, "underlying_frames", lambda *a, **k: [np.zeros((90, 160, 3), np.uint8)] * 4)
+    monkeypatch.setattr(placement, "choose", lambda *a, **k: placement.Placement(None, None, "no clear position", {}))
+    own = Candidate(id="s_pic", source="wikimedia", local_path=_still(tmp_path / "own.png"))
+    spec = LayoutSpec(kind="fact_tile", presentation="panel", elements=[
+        LayoutElement(role="value", text="1,000 miles", anchor="sea route"),
+        LayoutElement(role="label", text="Alaska", anchor="Alaska")])
+    shot = Shot(id="s", beat_id="b", start=0, end=7, duration=7.0, type="image", intent="x", layout=spec,
+                candidates=[own], selected="s_pic")
+    ctx = _ctx(tmp_path, Narration(audio_path="", duration=10, words=_words(0.2)))
+    render_shot_layouts(ShotList(project_id="p", duration=7, shots=[shot]), ctx)
+    assert shot.selected == "s_pic" and stage.GRAPHIC_DROPPED in shot.flags

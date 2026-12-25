@@ -38,7 +38,7 @@ from .jobs import make_job
 from .panel import DOCK_S, NEVER, OUT_S, PanelPlan, change_time, large_rect
 from .timing import anchor_span
 
-LAYOUT_RENDER_VERSION = "layouts-16"  # bump when drawing code changes pixels
+LAYOUT_RENDER_VERSION = "layouts-15"  # bump when drawing code changes pixels
 PANEL_READ_S = 0.8  # a panel stays at least this long after the last word it shows, whole for COMPLETE_MIN_S, then leaves
 PANEL_MIN_S = 3.0  # a panel is on screen at least this long from its first word, else it is not shown
 FULL_MIN_S, FULL_MAX_S = 3.0, 7.0  # a full layout lasts at least FULL_MIN_S from its first word to the cut
@@ -46,6 +46,7 @@ FULL_LATE_S = 0.75  # first words later than this after the cut: the layout ente
 DOC_MAX_S = 14.0  # a document read in two or three marked passages needs longer than a card
 GRAPHIC_DROPPED = "graphic_dropped"  # shot flag: a planned graphic could not be shown whole, so it is not shown
 SAMPLES = 4  # frames of the underlying picture read for placement
+PANEL_ONLY = (LayoutKind.fact_tile, LayoutKind.name_card, LayoutKind.equals_card)  # never shown full frame for want of a place
 # where a kind belongs when the picture leaves the choice, so panels do not all sit in one corner
 LIKES = {LayoutKind.name_card: ("lower_left", "lower_right"), LayoutKind.equals_card: ("lower_right", "lower_left"),
          LayoutKind.fact_tile: ("left_centre", "right_centre"), LayoutKind.step_chain: ("right_centre", "upper_right"),
@@ -420,6 +421,9 @@ def _render_layouts(shotlist: ShotList, ctx: Any) -> dict[str, float]:
             plan, why = _plan_panel([shot], job, pres, previous, ctx)
             if plan is None and sum(e.role in ROWS for e in spec.elements) + len(extra.get("history") or []) == 1:
                 _drop(shot, spec, f"one line alone would be an almost empty full frame, and as a panel: {why[:120]}", ctx)
+                continue
+            if plan is None and spec.kind in PANEL_ONLY:
+                _drop(shot, spec, f"a card this small is never a frame of its own, and as a panel: {why[:120]}", ctx)
                 continue
             if plan is None:  # whole beats not at all: full frame, under the full layout's timing rules
                 spec.presentation = "full"

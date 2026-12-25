@@ -171,3 +171,4 @@ def test_a_long_label_under_the_full_grid_stays_in_the_visible_frame():
                     width=1920, height=1080, fps=10, frame=PROFILES[0])
     c = comp_class(spec.kind)(job, 1920, 1080, False)
     assert max(p[5] + p[3].h for p in c.parts) <= PROFILES[0].visible(1920, 1080)[3]
+    assert c.parts[0][3].h > 150  # three lines: no word is cut to make room

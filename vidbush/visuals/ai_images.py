@@ -350,7 +350,7 @@ def _gone_to(name: str, text: str, story: str) -> bool:
     """A town of one word is often a surname too (Montgomery, Wellington, Jackson): it is the town only where the text
     or the story is at, in or from it or names its street, port or cliffs, and nobody of that name has a rank."""
     n, both = re.escape(name), f"{text}. {story}".translate(_APOS)
-    return bool(re.search(rf"\b(?:at|in|into|from|off|outside|occupied|{_SITE} of) {n}\b(?!')|\b{n} {_SITE}\b", both, re.I)) \
+    return bool(re.search(rf"\b(?:at|in|into|from|off|outside|near|over|above|occupied|{_SITE} of) {n}\b(?!')|\b{n} {_SITE}\b", both, re.I)) \
         and not re.search(rf"\b{_RANK}\.? {n}\b", both, re.I)
 
 
