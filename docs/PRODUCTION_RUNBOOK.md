@@ -135,7 +135,7 @@ Without `channel.txt` the default settings and voice are used.
 ## Where things land
 
 - Each finished video: `E:\coding projects\Vidbush\output\<video name>\final.mp4`, with its thumbnails in
-  the `thumbnails` folder next to it and the YouTube description in `description.md`.
+  the `thumbnails` folder next to it, the YouTube description in `description.md` and every footage and image credit in `sources.md`.
 - Each script is moved out of the queue when its video ends:
   - `queue\done`: the video passed every check.
   - `queue\needs_review`: the video needs you (see below).

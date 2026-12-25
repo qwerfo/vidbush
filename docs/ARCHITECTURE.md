@@ -64,7 +64,7 @@ output/<id>/
                             (one StageAttempt per attempt)
   final.mp4                 1920x1080, 30 fps, H.264 high, AAC 192k, -14 LUFS, -1 dBTP
   captions.srt, captions.ass
-  chapters.txt, description.md
+  chapters.txt, description.md (under 5,000 characters), sources.md (every footage and image credit)
   thumbnails/thumb_1.png .. thumb_3.png   (1280x720)
   shotlist.json             ShotList (copy of work/shotlist.json after assembly)
   qa_report.json, qa_report.md

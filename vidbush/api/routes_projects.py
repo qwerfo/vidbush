@@ -120,7 +120,7 @@ def _review_progress(settings: Settings, project_id: str) -> Optional[dict[str, 
 
 
 def _outputs(project_id: str, root: Path) -> dict[str, Any]:
-    names = ["captions.srt", "captions.ass", "chapters.txt", "description.md", "qa_report.md",
+    names = ["captions.srt", "captions.ass", "chapters.txt", "description.md", "sources.md", "qa_report.md",
              "qa_report.json", "cost_report.json", "shotlist.json"]
     files = {n: media_url(project_id, root, root / n) for n in names if (root / n).exists()}
     thumbs = sorted((root / "thumbnails").glob("thumb_*.png"))

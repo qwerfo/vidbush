@@ -75,8 +75,8 @@ def test_package_with_fixtures(make_ctx) -> None:
     shotlist = _prepare(ctx, intro=5.0)
     paths = package(shotlist, ctx)
     names = [p.name for p in paths]
-    assert names[:2] == ["chapters.txt", "description.md"]
-    assert names[2:] == ["thumb_1.png", "thumb_2.png", "thumb_3.png"]
+    assert names[:3] == ["chapters.txt", "description.md", "sources.md"]
+    assert names[3:] == ["thumb_1.png", "thumb_2.png", "thumb_3.png"]
     chapters = _chapters(ctx)
     assert chapters[0] == ("00:00", "Ocean to Ocean")
     assert "The French Dream" not in [t for _, t in chapters], "short hook merged with the next scene"
@@ -86,11 +86,13 @@ def test_package_with_fixtures(make_ctx) -> None:
     md = (ctx.root / "description.md").read_text(encoding="utf-8")
     assert EM_DASH not in md
     assert "The Panama Canal: The Shortcut That Cost a Fortune" in md
-    assert "Canal photo by Photographer" in md and "Footage and image credits" in md
+    sources = (ctx.root / "sources.md").read_text(encoding="utf-8")
+    assert "Canal photo by Photographer" in sources and "Canal photo by Photographer" not in md
+    assert "credits is in sources.md" in md and len(md) < 5000
     assert "00:00 Ocean to Ocean" in md and "panama canal history" in md
     desc = md.split("## Description\n\n")[1].split("\n\n## Chapters")[0]
     assert 150 <= len(desc.split()) <= 250
-    for p in paths[2:]:
+    for p in paths[3:]:
         assert Image.open(p).size == (1280, 720)
 
 
@@ -104,9 +106,16 @@ def test_package_heuristic_fallbacks(make_ctx, monkeypatch) -> None:
     assert len(opts) == 3 and len(set(opts)) == 3 and all(len(t) < 70 for t in opts)
     desc = md.split("## Description\n\n")[1].split("\n\n## Chapters")[0]
     assert 150 <= len(desc.split()) <= 250
-    assert "Canal photo by Photographer, CC BY-SA 4.0" in md, "local credits fallback"
+    assert "Canal photo by Photographer, CC BY-SA 4.0" in (ctx.root / "sources.md").read_text(encoding="utf-8"), "local credits fallback"
     assert EM_DASH not in md
     assert len(list((ctx.root / "thumbnails").glob("thumb_*.png"))) == 3
+
+
+def test_the_description_page_stays_under_youtubes_limit() -> None:
+    from vidbush.render.package import render_markdown
+    chapters = "".join(f"{i:02d}:00 A chapter with quite a long title number {i}\n" for i in range(99))
+    md = render_markdown(["T" * 70] * 3, "word " * 250, chapters, ["tag" * 10] * 14)
+    assert len(md) < 5000 and "00:00 A chapter" in md and "sources.md" in md and "word word" in md
 
 
 def test_chapters_split_when_too_few_scenes() -> None:
