@@ -118,6 +118,20 @@ def test_verdicts_follow_the_subject_and_other_pictures_are_judged_again(setting
     assert len({x.id for s in (a, b) for x in s.candidates}) == 4
 
 
+def test_a_film_planned_again_keeps_what_it_found_itself(settings, old):
+    create(settings, "first", "second")
+    root = project_dir(settings, "second")
+    (root / "sources").mkdir(exist_ok=True)
+    (root / "sources" / "own.jpg").write_bytes(b"x")
+    own = Candidate(id="c", source=SourceKind.pexels, url="https://x/own", local_path=str(root / "sources" / "own.jpg"), score=88.0)
+    write_json(root / "work" / "shotlist.json", ShotList(project_id="second", duration=8.0, shots=[
+        _shot("shot_009", 0.0, 4.0, "A water mill turning", [own])]))
+    new = seed_pictures(ShotList(project_id="second", duration=8.0, shots=[
+        _shot("shot_001", 0.0, 4.0, "A water mill turning")]), root / "work", NullLogger())
+    got = {c.url: c.score for c in new.shots[0].candidates}
+    assert got["https://x/own"] == 88.0 and got["https://x/good"] == 80.0
+
+
 def test_an_ordinary_film_is_untouched(tmp_path):
     sl = ShotList(project_id="p", duration=3.0, shots=[_shot("shot_001", 0.0, 3.0, "x")])
     assert seed_pictures(sl, tmp_path, NullLogger()).shots[0].candidates == []

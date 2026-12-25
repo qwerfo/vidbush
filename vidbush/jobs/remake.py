@@ -89,11 +89,12 @@ def seed_pictures(shotlist: ShotList, work: Path, log: Any) -> ShotList:
         return shotlist
     note = read_json(Path(work) / FILE)
     refuse = set(note.get("refuse") or [])
-    old = ShotList.model_validate(read_json(_shots_of(Path(note["from"]))))
+    films = [Path(work) / "shotlist.json", _shots_of(Path(note["from"]))]  # its own last plan first, when planned again
+    found = [s for f in films if f.exists() for s in ShotList.model_validate(read_json(f)).shots]
     kept = judged = 0
     for s in shotlist.shots:
         seen: set[tuple[str, float]] = {(c.url or c.local_path, round(c.in_point, 1)) for c in s.candidates}
-        for o in sorted(old.shots, key=lambda o: (o.intent != s.intent, abs(o.start - s.start))):
+        for o in sorted(found, key=lambda o: (o.intent != s.intent, abs(o.start - s.start))):
             same = o.intent == s.intent and o.beat_id == s.beat_id
             if not same and min(o.end, s.end) - max(o.start, s.start) < SAME_WORDS * s.duration:
                 continue
