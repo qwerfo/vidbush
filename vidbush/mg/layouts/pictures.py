@@ -290,7 +290,8 @@ class NameCard(PhoneComp, PictureComp):
             for text, f in ((p["name"], fn), (p["role"], fr)):
                 if text:
                     one = text_width(text, f)
-                    self.need_w(side + 4 + (one if one <= lim else max(min_width(text, f, 3), one / 1.8)))
+                    self.need_w(side + 4 + (one if one <= lim else next((w for w in (_min2(text, f), min_width(text, f, 3)) if w <= 1.2 * lim),
+                                                                      min_width(text, f, 3))))
             p["np"] = self.piece(p["name"], 76, self.vp, "Bold", max_w=self.bw - side, lines=3)
             p["rp"] = self.piece(p["role"], 52, self.lp, "Medium", "soft", self.bw - side, 3) if p["role"] else None
             p["y"] = y

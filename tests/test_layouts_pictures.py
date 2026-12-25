@@ -105,6 +105,8 @@ def _panel(kind, elements, title=""):
     ("equals_card", [dict(role="left", text="1 barge"), dict(role="right", text="60 trucks")]),
     ("equals_card", [dict(role="left", text="1 lb of glass")] + [dict(role="right", text=t) for t in ("Sand", "Soda", "Lime")]),
     ("size_grid", [dict(role="one", text="Texas"), dict(role="many", text="2.5 times")]),
+    ("name_card", [dict(role="name", text="Wilhelmina Featherstonehaugh Montgomery"),
+                   dict(role="role", text="First deputy commissioner for inland waterways and harbour defences")]),
     ("name_card", [dict(role="name", text="Ada Lin"), dict(role="role", text="Surveyor"), dict(role="name", text="Edwin Marsh")]),
 ])
 def test_a_panel_holds_its_content_and_every_part_waits_for_its_words(kind, els):
