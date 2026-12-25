@@ -1317,3 +1317,13 @@ of the fitting time and the original judge 93%.
 - Two places are compared as outlines on an equal area projection. A country is shown without its far off parts, and islands within 350 km of a part stay.
 - A film is made again with `remake`: script, voice and director ideas are kept, and a picture keeps its verdict only for the same intent in the same beat. In another moment it is judged again.
 - Of alaska_prod4's weak pictures only those wrong everywhere are refused for the new film; the repeat rule and the judge handle the rest.
+- A picture is shown at most twice, and the second time with other seconds or another framing. A third showing comes before a new AI still, only when nothing else fits; the shot's notes say which limit gave way. On a film with few real pictures (Dunkirk: about 22) this helps little.
+- A graphic planned with pictures (split comparison, name card, slideshow, document) gets them after the judge, or becomes a panel that needs none. A split without pictures becomes a table, never an equation: an equals sign would claim both sides are the same.
+- A stuck Elevate voice job is left after two tries of about four minutes (before: about 26 minutes). This replaces the wait of 400 s per try.
+- The tile audit counts in the film's cost and stops at the cap; the film is still finished. This replaces the separate booking of 24 December.
+- Settings for one film are kept with the film (`--settings`), and limits one film sets are taken back for the next film in the same process.
+- The rule that takes a label for narration when it repeats spoken words (fault A3) stays as decided before.
+- A surname that is also a town is taken out of an image prompt unless its words speak of the place.
+- All credits are in `sources.md`; the description names that file and stays under YouTube's length limit. The owner has to post that list where a licence asks for credit.
+- Kinds of graphic have a place they belong in (names low, lists at a side, shares high), taken only when it is nearly as calm as the calmest place.
+- Panel type: labels 52 px wanted and 44 at least, figures and names 76 px wanted and 64 at least, at 1080p. The art director's 44 px measured on capitals would have pushed good panels to full screen.

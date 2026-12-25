@@ -16,6 +16,8 @@ from .config import Settings, load_settings
 from .models import Brief, InputMode, VideoFormat
 from .review_cli import REVIEW_COMMANDS, add_review_parsers
 
+SETTINGS_HELP = ("JSON or YAML with settings for this film only, laid out as config/vidbush.yaml "
+                 "(sections sources, judge, render, cost); kept for every resume")
 AUDIO_EXT = {".mp3", ".wav", ".m4a", ".flac", ".ogg"}
 
 
@@ -50,6 +52,13 @@ def detect_input(path: Path, script: Optional[str]) -> tuple[InputMode, dict]:
     return InputMode.script, {"script_path": str(path)}
 
 
+def _own_settings(settings: Settings, args: argparse.Namespace) -> Optional[dict]:
+    """The --settings file, checked before a project is made (or an old one of that name deleted)."""
+    from .jobs.context import read_settings_file
+    path = getattr(args, "settings", None)
+    return read_settings_file(settings, Path(path)) if path else None
+
+
 def cmd_run(settings: Settings, args: argparse.Namespace) -> int:
     from .jobs.pipeline import create_project, project_dir, run_project
     path = Path(args.input)
@@ -64,8 +73,13 @@ def cmd_run(settings: Settings, args: argparse.Namespace) -> int:
         print(f"project {pid} already exists at {existing}: use another --id, resume it "
               f"(python -m vidbush resume {pid}), or pass --fresh to delete it and start again", file=sys.stderr)
         return 2
+    try:
+        own = _own_settings(settings, args)
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        return 2
     create_project(settings, pid, mode, brand_id=args.brand, fmt=fmt, target_minutes=args.minutes,
-                   style_profile_id=args.profile, seed=args.seed, fresh=True, **kw)
+                   style_profile_id=args.profile, seed=args.seed, fresh=True, own_settings=own, **kw)
     proj = run_project(settings, pid, echo=not args.quiet, cost_cap=getattr(args, "cost_cap", None))
     return _report(settings, proj)
 
@@ -87,7 +101,16 @@ def cmd_resume(settings: Settings, args: argparse.Namespace) -> int:
 
 def cmd_remake(settings: Settings, args: argparse.Namespace) -> int:
     from .jobs.remake import create
-    proj = create(settings, args.project, args.id, args.refuse or [])
+    from .jobs.context import SETTINGS_OVERRIDE
+    from .jobs.pipeline import project_dir
+    try:
+        own = _own_settings(settings, args)
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    proj = create(settings, args.project, args.id, args.refuse or [], own)
+    if own is None and (project_dir(settings, args.project) / "work" / SETTINGS_OVERRIDE).exists():
+        print(f"{args.project} had its own settings; {proj.id} uses the defaults (--settings FILE sets its own)")
     print(f"{proj.id} is ready: python -m vidbush resume {proj.id} --cost-cap <USD>")
     return 0
 
@@ -298,6 +321,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("input")
     r.add_argument("--script", help="script file to pair with a voiceover")
     run_opts(r)
+    r.add_argument("--settings", metavar="FILE", help=SETTINGS_HELP)
     rs = sub.add_parser("resume", help="resume a project from its first unfinished stage")
     rs.add_argument("project")
     rs.add_argument("--force", nargs="*", help="stages to rerun even if done")
@@ -308,6 +332,7 @@ def build_parser() -> argparse.ArgumentParser:
     rm.add_argument("project", help="the earlier film, which is only read")
     rm.add_argument("id", help="name of the new film")
     rm.add_argument("--refuse", nargs="*", help="urls of pictures not wanted again")
+    rm.add_argument("--settings", metavar="FILE", help=SETTINGS_HELP)
     sv = sub.add_parser("serve", help="start the API and UI")
     sv.add_argument("--host", default="127.0.0.1", help="0.0.0.0 also serves other computers; there is no login")
     sv.add_argument("--port", type=int, default=8080)

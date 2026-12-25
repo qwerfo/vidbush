@@ -351,7 +351,7 @@ def region_bbox(name: str) -> Optional[tuple[float, float, float, float]]:
     return parts_bbox(f["geometry"])
 
 
-MAIN_PART_NAMES = {norm(n) for n in ("lower 48", "the lower 48", "lower 48 states", "lower forty-eight", "contiguous United States",
+MAIN_PART_NAMES = {norm(n) for n in ("lower 48", "lower 48 states", "lower forty-eight states", "lower forty-eight", "contiguous United States",
                                      "continental United States")}  # said for a country without its far off parts
 EARTH_KM = 6371.0
 ISLE_SHARE = 0.0003  # an outline keeps islands of at least this share of the largest part
@@ -362,7 +362,8 @@ ISLE_GAP_KM = 350.0  # that lie this near a part already kept: an island chain s
 def outline_km(name: str) -> Optional[tuple[np.ndarray, ...]]:
     """The outer rings of a country, state or province in kilometres (x east, y south), on an equal area
     projection centred on it, so two outlines at one scale compare truly. None for a name without a shape."""
-    region = region_name(US if norm(name) in MAIN_PART_NAMES else name)
+    said = norm(name).removeprefix("the ")
+    region = region_name(US if said in MAIN_PART_NAMES else name)
     if region is None:
         return None
     feature = admin1().get(norm(region)) if country_name(region) is None else None

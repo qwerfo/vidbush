@@ -59,8 +59,10 @@ def _resolve(settings: Settings, target: str) -> tuple[Path, Optional[Path]]:
     return p / "final.mp4", p
 
 
-def cmd_audit(settings: Settings, args: argparse.Namespace) -> int:
-    from ..providers.base import CheapSeatDown, CostTracker
+def cmd_audit(settings: Settings, args: argparse.Namespace, seats: Any = None) -> int:
+    """seats: those of the project's run, so the audit counts in its cost report and stops at its cap. Without them
+    (the audit command) it has its own seats and its own cost file."""
+    from ..providers.base import CheapSeatDown, CostCapReached, CostTracker
     from ..providers.seats import Seats
     from ..util import media_duration, write_json
     from . import auditor
@@ -80,9 +82,13 @@ def cmd_audit(settings: Settings, args: argparse.Namespace) -> int:
         words = core.shift(words, intro)
     out = Path(args.out) if args.out else (root / "audit" if root else _audit_root(settings) / video.stem)
     out.mkdir(parents=True, exist_ok=True)
-    # the audit's own cost file under its own name, never a project's cost_report.json, whatever --out is
-    tracker = CostTracker(f"audit:{video.stem}", out / COST_FILE)
-    seats = Seats(settings, tracker)
+    own = seats is None
+    if own:  # the audit's own cost file under its own name, never a project's cost_report.json, whatever --out is
+        tracker = CostTracker(f"audit:{video.stem}", out / COST_FILE)
+        seats = Seats(settings, tracker)
+    else:
+        tracker = seats.tracker
+    report = tracker.report
     configured = [p for p in seats.providers_for(auditor.ROLE) if p.configured]
     if not configured:
         print("warning: the auditor seat has no configured provider; replies are mock and every tile fails",
@@ -93,15 +99,17 @@ def cmd_audit(settings: Settings, args: argparse.Namespace) -> int:
         auditor.run_audit(video, words, out, auditor.seats_vision(seats), media_duration(video),
                           shots=core.shift(core.load_shots(root), intro), every=args.every, limit=args.limit,
                           workers=args.workers, model=model)
-    except CheapSeatDown as e:  # never a dearer auditor: stop, keep the rows so far, resume later
-        write_json(out / COST_FILE, tracker.report)
+    except (CheapSeatDown, CostCapReached) as e:  # never a dearer auditor: stop, keep the rows so far, resume later
+        if own:
+            write_json(out / COST_FILE, report)
         print(f"audit stopped: {e}", file=sys.stderr)
         return 1
-    write_json(out / COST_FILE, tracker.report)  # written even when this run made no call
+    if own:
+        write_json(out / COST_FILE, report)  # written even when this run made no call
     # the reports cover every row of the audit, never only this run's slice
     summary = auditor.write_reports(core.latest_rows(out / "audit.jsonl"), out, video,
-                                    auditor.model_used(tracker.report.entries, 0) or model, tracker.total_usd,
-                                    args.every)
+                                    auditor.model_used(report.entries, 0) or model,
+                                    sum(e.cost_usd for e in report.entries if e.role == auditor.ROLE), args.every)
     if summary is None:
         print(f"no tile has a valid verdict; no summary written (see {out / 'audit.jsonl'})", file=sys.stderr)
         return 1

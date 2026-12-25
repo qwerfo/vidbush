@@ -21,10 +21,11 @@ import shutil
 import statistics
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
-from ..models import (DESIGNED_SOURCES, GENERATED_SOURCES, SHOT_TYPES, STATIC_CARD_KINDS, FallbackNote, MotionKind, MotionSpec, Narration, QAReport, QAShot,
+from ..models import (DESIGNED_SOURCES, GENERATED_SOURCES, PANEL_LAYOUT_KINDS, SHOT_TYPES, STATIC_CARD_KINDS, FallbackNote, MotionKind, MotionSpec, Narration, QAReport, QAShot,
                       Script, Shot, ShotList, ShotType, SourceKind, Word)
 from ..shots import ideas as I
 from .. import prompt_set
@@ -70,13 +71,13 @@ def build_qa(shotlist: ShotList, ctx: Any) -> list[Path]:
     offset = intro_offset(ctx)
     notes: list[str] = []
     final = ctx.root / "final.mp4"
-    frames: dict[str, list[str]] = {}
-    if final.exists():
-        frames = sample_frames(final, shotlist, ctx.work / "qa_frames", offset=offset)
-    else:
-        notes.append("final.mp4 not found, post-render pass skipped")
     nar = ctx.maybe_load("narration", Narration)
     words = nar.words if nar else []
+    frames: dict[str, list[str]] = {}
+    if final.exists():
+        frames = sample_frames(final, shotlist, ctx.work / "qa_frames", offset=offset, words=words)
+    else:
+        notes.append("final.mp4 not found, post-render pass skipped")
     post = judge_rendered(shotlist, frames, ctx, words)
     coverage, match = caption_check(ctx)
     report = make_report(shotlist, ctx, threshold, post, coverage, match, notes, words)
@@ -92,8 +93,13 @@ def build_qa(shotlist: ShotList, ctx: Any) -> list[Path]:
 
 
 def load_audit(root: Path) -> dict[str, float]:
-    """The six tile audit numbers (percent) from <root>/audit/audit_summary.json; {} when absent or unreadable."""
+    """The six tile audit numbers (percent) from <root>/audit/audit_summary.json; {} when absent, unreadable or
+    made from another render than the final.mp4 there now."""
+    from ..audit.auditor import video_identity
     try:
+        side, final = Path(root) / "audit" / "tiles" / "video.json", Path(root) / "final.mp4"
+        if side.exists() and final.exists() and read_json(side) != video_identity(final):
+            return {}
         data = read_json(Path(root) / AUDIT_SUMMARY)
         return {k: float(data[k]) for k, *_ in AUDIT_ROWS if data.get(k) is not None}
     except (OSError, ValueError, TypeError, AttributeError, KeyError):
@@ -147,16 +153,26 @@ GRAB_WORKERS = 4
 FRAMES_PER_SHOT = 3
 
 
-def shot_times(shot: Shot) -> list[float]:
+def _whole_layout_time(shot: Shot, lay: Optional[LayoutShown]) -> Optional[float]:
+    """A moment when all of the shot's layout is on screen; None when the shot's middle is one already."""
+    if lay is None:
+        return None
+    whole = max([lay.start] + [t["at"] for t in lay.items])
+    return None if whole <= (shot.start + shot.end) / 2 <= lay.until else (whole + lay.until) / 2
+
+
+def shot_times(shot: Shot, lay: Optional[LayoutShown] = None) -> list[float]:
     """Shot-time seconds to judge the shot at: its middle, plus its quarters on long shots and the middle
-    of the part after its overlay text appears, each kept EDGE_S inside the shot. A frame from a fixed grid
-    lands late or in the next shot on short shots, so every shot is sampled inside its own window."""
+    of the part after its overlay text (or the whole of its layout) appears, each kept EDGE_S inside the shot. A frame
+    from a fixed grid lands late or in the next shot on short shots, so every shot is sampled inside its own window."""
     d = max(shot.end - shot.start, 0.0)
     fracs = [0.5] + ([0.25, 0.75] if d >= LONG_SHOT_S else [])
     times = [shot.start + f * d for f in fracs]
     spec = shot.overlay if shot.type != ShotType.motion_graphic else None
     if spec is not None and spec.start_at > 0 and shot.start + spec.start_at > times[0] - EDGE_S:
         times.append((shot.start + spec.start_at + shot.end) / 2)  # a frame where the text is on screen
+    if (at := _whole_layout_time(shot, lay)) is not None:
+        times.append(at)
     margin = min(EDGE_S, d / 4)
     out: list[float] = []
     for t in sorted(times):
@@ -166,19 +182,24 @@ def shot_times(shot: Shot) -> list[float]:
     return out
 
 
-def sample_frames(video: Path, shotlist: ShotList, out_dir: Path, offset: float = 0.0) -> dict[str, list[str]]:
+def sample_frames(video: Path, shotlist: ShotList, out_dir: Path, offset: float = 0.0,
+                  words: Sequence[Word] = ()) -> dict[str, list[str]]:
     """Frames of each shot from its own window (shot_times), shifted by the intro offset: shot id -> paths,
-    the middle frame first, then one where the overlay text shows."""
+    the middle frame first, then one where the overlay text or the whole layout shows."""
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
     jobs = []
+    layouts = layouts_shown(shotlist, words)
     for s in shotlist.shots:
-        times = shot_times(s)
+        lay = layouts.get(s.id)
+        times = shot_times(s, lay)
         mid = min(times, key=lambda t: abs(t - (s.start + s.end) / 2))
         spec = s.overlay if s.type != ShotType.motion_graphic else None
         shown = s.start + spec.start_at if spec is not None and spec.start_at > 0 else None
         text = next((t for t in reversed(times) if shown is not None and t >= shown and t != mid), None)
+        if (at := _whole_layout_time(s, lay)) is not None:
+            text = min((t for t in times if t != mid), key=lambda t: abs(t - at), default=None)
         # the middle first, then a frame with the overlay text on screen, so both survive FRAMES_PER_SHOT
         order = [mid] + ([text] if text is not None else []) + [t for t in times if t not in (mid, text)]
         jobs += [(s.id, k, t) for k, t in enumerate(order)]
@@ -231,9 +252,73 @@ def is_designed(shot: Shot) -> bool:
     return bool(isinstance(p, dict) and (p.get("art_base") or p.get("art_clip")))
 
 
+def full_layout(shot: Shot) -> bool:
+    """A layout that fills the frame. A panel (always, when it goes on over cuts) leaves the shot's picture on screen."""
+    lay = shot.layout
+    return lay is not None and (lay.kind not in PANEL_LAYOUT_KINDS
+                                or (lay.presentation in (None, "full") and not lay.run))
+
+
+@dataclass
+class LayoutShown:
+    """A layout during one shot, in shot timeline seconds."""
+    kind: str
+    start: float
+    until: float
+    goes_on: bool  # begun in an earlier shot of its run: one graphic, reported once
+    items: list[dict[str, Any]]  # as screen_texts, plus "ends": when the graphic leaves, maybe some shots later
+
+
+UNWRITTEN_ROLES = ("route", "background", "document")  # drawn, but their text is not written on screen
+
+
+def layouts_shown(shotlist: ShotList, words: Sequence[Word]) -> dict[str, LayoutShown]:
+    """Shot id -> the layout on screen in it, timed as the renderer times it. Consecutive shots of one run show one
+    graphic; a shot of the run without a moment of it is left out."""
+    from ..mg.layouts.stage import FULL_LATE_S, run_of
+    from ..mg.layouts.timing import cue_times
+    from ..shots.report import graphic_time
+    out: dict[str, LayoutShown] = {}
+    done: set[str] = set()
+    for idx, s in enumerate(shotlist.shots):
+        if s.layout is None or s.id in done:
+            continue
+        run, spec, full = run_of(shotlist.shots, idx), s.layout, full_layout(s)
+        done.update(x.id for x in run)
+        end = run[-1].end
+        cues = [(s.start + c.appear, e) for c, e in zip(cue_times(spec.elements, words, s.start, end), spec.elements)
+                if not c.outside]
+        opens = min((t for t, _ in cues), default=s.start)
+        if full and opens - s.start <= FULL_LATE_S:
+            opens = s.start
+        shape = "full" if full else spec.presentation if spec.presentation not in (None, "full") else "panel"
+        whole = s.model_copy(update={"end": end, "duration": end - s.start,
+                                     "layout": spec.model_copy(update={"presentation": shape})})
+        ends = end if full else min(end, opens + graphic_time(whole, words)[1])
+        said = next((e.anchor for _, e in cues if e.anchor), "")
+        texts = [("title", spec.title, opens, said)] + [(e.role, e.text, max(t, opens), e.anchor) for t, e in cues
+                                                        if e.role not in UNWRITTEN_ROLES]
+        begun = False
+        for x in run:
+            a, b = max(opens, x.start), min(ends, x.end)
+            if b - a <= 1e-3:
+                continue
+            out[x.id] = LayoutShown(spec.kind.value, a, b, begun, [
+                {"kind": spec.kind.value, "role": role, "text": " ".join(text.split()), "at": round(max(at, a), 2),
+                 "until": round(b, 2), "anchor": anchor, "card": full, "ends": round(ends, 2)}
+                for role, text, at, anchor in texts if text.strip() and at < b])
+            begun = True
+    return out
+
+
 def on_screen(shot: Shot) -> str:
     """What the viewer really sees, decided by the selected candidate and never by the planned shot type,
-    because a footage or image shot converted to an AI still keeps its old type."""
+    because a footage or image shot converted to an AI still keeps its old type. A panel over the picture does not
+    change it (screen_time counts the panel's seconds)."""
+    return "graphic" if full_layout(shot) else _picture_class(shot)
+
+
+def _picture_class(shot: Shot) -> str:
     c = shot.selected_candidate()
     if is_designed(shot):
         return "designed"
@@ -253,6 +338,8 @@ def on_screen(shot: Shot) -> str:
 
 def effective_type(shot: Shot) -> str:
     """Shot type as rendered: a shot whose pick is an AI still or AI clip counts as ai_image or ai_video."""
+    if full_layout(shot):
+        return ShotType.motion_graphic.value
     seen = on_screen(shot)
     if seen == "designed" and shot.type != ShotType.motion_graphic:
         return DESIGNED_TYPE
@@ -263,11 +350,16 @@ def effective_type(shot: Shot) -> str:
     return shot.type.value
 
 
-def screen_time(shotlist: ShotList) -> tuple[dict[str, float], dict[str, float]]:
-    """(percent of the runtime, seconds) per ON_SCREEN class."""
+def screen_time(shotlist: ShotList, words: Sequence[Word] = ()) -> tuple[dict[str, float], dict[str, float]]:
+    """(percent of the runtime, seconds) per ON_SCREEN class. While a layout is on screen, also as a panel over the
+    picture, the time is graphic; words time it."""
     secs = {k: 0.0 for k in ON_SCREEN}
+    layouts = layouts_shown(shotlist, words)
     for s in shotlist.shots:
-        secs[on_screen(s)] += max(s.end - s.start, 0.0)
+        lay = layouts.get(s.id)
+        drawn = lay.until - lay.start if lay else 0.0
+        secs["graphic"] += drawn
+        secs[_picture_class(s)] += max(s.end - s.start - drawn, 0.0)
     total = sum(secs.values()) or 1.0
     return ({k: round(100.0 * v / total, 1) for k, v in secs.items()}, {k: round(v, 1) for k, v in secs.items()})
 
@@ -312,10 +404,11 @@ def spec_texts(spec: Optional[MotionSpec]) -> list[tuple[str, str]]:
     return out
 
 
-def screen_texts(shot: Shot) -> list[dict[str, Any]]:
+def screen_texts(shot: Shot, lay: Optional[LayoutShown] = None) -> list[dict[str, Any]]:
     """Every text item the edit puts on screen in this shot: {kind, role, text, at (shot timeline time it
-    appears), until (time it leaves), anchor, card}. A full screen card's text shows from the shot start."""
-    items: list[dict[str, Any]] = []
+    appears), until (time it leaves), anchor, card}. A full screen card's text shows from the shot start.
+    lay: the shot's entry in layouts_shown."""
+    items: list[dict[str, Any]] = list(lay.items) if lay else []
     card = shot.type == ShotType.motion_graphic
     spec = shot.motion if card else shot.overlay
     if spec is None:
@@ -441,7 +534,8 @@ QA_SYSTEM_FABLE1 = (
 NEIGHBOUR_S = 6.0  # narration this long before and after the shot, so a picture of the next line is recognised
 
 
-def qa_prompt(shot: Shot, heard: str, beat: str, words: list[Word], topic: str = "") -> str:
+def qa_prompt(shot: Shot, heard: str, beat: str, words: list[Word], topic: str = "",
+              lay: Optional[LayoutShown] = None) -> str:
     """User prompt for one rendered shot: the words spoken during it first, then context."""
     lines = [f"Narration during this shot ({shot.end - shot.start:.1f} s): {heard or '(no narration)'}"]
     before = window_words(words, shot.start - NEIGHBOUR_S, shot.start) if words else ""
@@ -449,9 +543,13 @@ def qa_prompt(shot: Shot, heard: str, beat: str, words: list[Word], topic: str =
     lines += ([f"Just before this shot: {before}"] if before else []) + ([f"Just after: {after}"] if after else [])
     if beat and " ".join(beat.split()) != " ".join(heard.split()) and not (before or after):
         lines.append(f"Narration of the whole beat, for context only: {beat}")
+    panel = "" if lay is None or full_layout(shot) else (
+        f"; the edit lays a {lay.kind.replace('_', ' ')} panel over it from {lay.start - shot.start:.1f} s to "
+        f"{lay.until - shot.start:.1f} s" + (", begun in the shot before" if lay.goes_on else "")
+        + " (not a split picture)")
     lines += ([f"Video topic: {topic}"] if topic else []) + [
-        f"Picture: {ON_SCREEN_PROMPT[on_screen(shot)]}", f"Director intent (secondary): {shot.intent}"]
-    texts = screen_texts(shot)
+        f"Picture: {ON_SCREEN_PROMPT[on_screen(shot)]}{panel}", f"Director intent (secondary): {shot.intent}"]
+    texts = screen_texts(shot, lay)
     if texts:
         parts = []
         for t in texts[:12]:
@@ -545,9 +643,12 @@ def local_checks(shotlist: ShotList, words: list[Word], frames: dict[str, list[s
     out: dict[str, dict[str, str]] = {}
     seen_labels: list[tuple[float, str, str]] = []
     seen_pics: list[tuple[float, Optional[int], str, str]] = []
+    layouts = layouts_shown(shotlist, words)
+    timelines: set[str] = set()  # ids of layouts that come back with their earlier parts on purpose
     for s in shotlist.shots:
         found: dict[str, str] = {}
-        r = text_item_report(s, words)
+        lay = layouts.get(s.id)
+        r = text_item_report(s, words, lay)
         if r is not None:
             what = f"{r['kind'].replace('_', ' ')} \"{r['texts'][0][:40]}\""
             if r["early"]:
@@ -561,7 +662,11 @@ def local_checks(shotlist: ShotList, words: list[Word], frames: dict[str, list[s
                 found["text_timing"] = f"{what} repeats the narration"
             elif r["short"]:
                 found["text_timing"] = f"{what} leaves before it can be read"
-        for t in screen_texts(s):
+        titled = [t for t in lay.items if t["role"] == "title"] if lay and not lay.goes_on \
+            and s.layout.id not in timelines else []
+        if lay and s.layout.id:
+            timelines.add(s.layout.id)
+        for t in titled + screen_texts(s):
             if t["role"] not in ("title", "label", "number"):
                 continue
             key = " ".join(t["text"].lower().split())
@@ -574,7 +679,8 @@ def local_checks(shotlist: ShotList, words: list[Word], frames: dict[str, list[s
                 found["text_filler"] = f"subtitle \"{t['text']}\" adds nothing"
         if on_screen(s) != "graphic" and s.type != ShotType.motion_graphic:  # full screen maps and cards never count as repeats
             key = _picture_key(s)
-            h = _frame_hash(frames[s.id][0]) if frames.get(s.id) else None
+            # under a panel that goes on over the cut two different pictures can hash alike
+            h = _frame_hash(frames[s.id][0]) if frames.get(s.id) and not (lay and lay.goes_on) else None
             twin = next((sid for at, hh, kk, sid in seen_pics if s.start - at < PICTURE_REPEAT_S and (
                 (kk and kk == key) or (h is not None and hh is not None
                                        and bin(h ^ hh).count("1") <= PICTURE_HASH_MAX))), None)
@@ -600,12 +706,13 @@ def judge_rendered(shotlist: ShotList, frames: dict[str, list[str]], ctx: Any,
     beats = narration_by_beat(ctx)
     topic = _topic(ctx)
     local = local_checks(shotlist, words, frames)
+    layouts = layouts_shown(shotlist, words)
     todo = [s for s in shotlist.shots if frames.get(s.id)]
 
     def one(shot: Shot) -> Optional[dict[str, Any]]:
         imgs = frames[shot.id][:FRAMES_PER_SHOT]
         heard = window_words(words, shot.start, shot.end)
-        prompt = qa_prompt(shot, heard, beats.get(shot.beat_id, ""), words, topic)
+        prompt = qa_prompt(shot, heard, beats.get(shot.beat_id, ""), words, topic, layouts.get(shot.id))
         try:  # the middle frame is looked at closely, the others confirm
             raw = ctx.seats.vision_json("vision", "qa", prompt_set.choose(QA_SYSTEM, fable1=QA_SYSTEM_FABLE1),
                                         prompt, imgs, ctx.stage or "packaging",
@@ -724,17 +831,19 @@ def _target(ctx: Any) -> dict[str, float]:
     return {t: round(float(mix.get(t, 0.0)), 1) for t in SHOT_TYPES}
 
 
-INSET_KINDS = ("map", "bar_chart", "line_chart")
+INSET_KINDS = ("map", "bar_chart", "line_chart", "route_map", "chart")
 
 
 def animation_share(shotlist: ShotList) -> dict[str, float]:
     """Achieved animation in percent of shots: full screen cards, shots carrying an overlay, and the
-    subset of overlays that are map or chart insets. Also what the viewer feels: full screen card time in
+    subset of overlays that are map or chart insets; a layout counts as a card when it fills the frame, else as an
+    overlay. Also what the viewer feels: full screen card time in
     percent of the runtime, and the longest hold of a static text or number card in seconds."""
     n = len(shotlist.shots) or 1
-    cards = [s for s in shotlist.shots if s.type == ShotType.motion_graphic]
-    over = [s for s in shotlist.shots if s.overlay is not None and s.type != ShotType.motion_graphic]
-    insets = sum(1 for s in over if s.overlay.kind.value in INSET_KINDS)
+    cards = [s for s in shotlist.shots if s.type == ShotType.motion_graphic or full_layout(s)]
+    over = [s for s in shotlist.shots if (s.overlay is not None or s.layout is not None)
+            and s.type != ShotType.motion_graphic and not full_layout(s)]
+    insets = sum(1 for s in over if (s.layout or s.overlay).kind.value in INSET_KINDS)
     holds = [s.duration for s in cards if s.motion is not None and s.motion.kind in STATIC_CARD_KINDS]
     return {"full_screen_cards": round(100.0 * len(cards) / n, 1), "overlay_shots": round(100.0 * len(over) / n, 1),
             "inset_overlays": round(100.0 * insets / n, 1),
@@ -749,12 +858,28 @@ SHORT_S = 2.5  # text on screen for less than this, or less than its reading tim
 GRAPHIC_KINDS = {"map", "bar_chart", "line_chart", "number_card", "title_card", "recap_grid"}
 
 
-def text_item_report(shot: Shot, words: list[Word]) -> Optional[dict[str, Any]]:
+def _layout_report(lay: LayoutShown, words: list[Word]) -> Optional[dict[str, Any]]:
+    """text_item_report of a layout. The renderer draws every part on its words, or drops the layout, so timing is not
+    checked; only its title may not repeat the narration (rows, figures and quotes are meant to be the spoken ones)."""
+    if lay.goes_on or not lay.items:
+        return None
+    first = lay.items[0]
+    near = I.spoken_near(words, first["at"])
+    read = max(I.READ_MIN_S, I.READ_PER_WORD_S * len(" ".join(t["text"] for t in lay.items[:2]).split()))
+    return {"kind": lay.kind, "texts": [t["text"] for t in lay.items], "at": first["at"], "gap": None,
+            "card": first["card"], "early": False, "late": False, "unanchored": False,
+            "verbatim": first["role"] == "title" and I.repeats_narration(first["text"], near, True),  # a heading
+            "short": first["ends"] - first["at"] < max(SHORT_S, read) - 0.05}
+
+
+def text_item_report(shot: Shot, words: list[Word], lay: Optional[LayoutShown] = None) -> Optional[dict[str, Any]]:
     """One on-screen text item (the overlay or full screen card of a shot, with all its texts) against the
     narration: {kind, texts, at, gap (shown minus spoken, None when its words are not spoken), verbatim,
     early, late, short, unanchored, card}. Its words are the anchor, else the title, else the first place,
     label or number it shows; they are looked up first where the pipeline anchored them (from the shot
     start to the moment the text shows), then within REPEAT_WINDOW_S, then anywhere in the narration."""
+    if lay is not None:
+        return _layout_report(lay, words)
     texts = screen_texts(shot)
     if not texts:
         return None
@@ -812,7 +937,8 @@ def overlay_text_stats(shotlist: ShotList, words: list[Word]) -> dict[str, float
     own cue rule and count in early and late only); unanchored: overlays whose words are not spoken near them.
     early, late, short count items shown more than EARLY_S before or LATE_S after their words, or on screen
     too briefly to read; problem_items holds any of these problems."""
-    reports = [r for r in (text_item_report(s, words) for s in shotlist.shots) if r is not None]
+    layouts = layouts_shown(shotlist, words)
+    reports = [r for r in (text_item_report(s, words, layouts.get(s.id)) for s in shotlist.shots) if r is not None]
     legacy = [r for r in reports if r["kind"] in (LEGACY_CARD_KINDS if r["card"] else LEGACY_TEXT_KINDS)]
     items, verbatim, timing, unanchored = _text_stats(legacy)
     all_items, all_verbatim, all_timing, all_unanchored = _text_stats(reports)
@@ -864,17 +990,18 @@ def _mock_roles(ctx: Any) -> set[str]:
     return set(getattr(ctx.seats, "mock_roles", set())) | {e.role for e in ctx.tracker.report.entries if e.mock}
 
 
-def refresh_mock_used(ctx: Any) -> None:
-    """Add the roles that fell back to mock after build_qa (packaging: titles, thumbnails) to qa_report, so
-    final_status still sees them. Only mock_used and its markdown line change."""
+def refresh_report(ctx: Any) -> None:
+    """Bring into qa_report what came after build_qa in packaging, without a paid call: the roles that fell back
+    to mock (titles, thumbnails), so final_status still sees them, and the tile audit's six numbers."""
     path = ctx.root / "qa_report.json"
     if not path.exists():
         return
     report = QAReport.model_validate(read_json(path))
     mocks = sorted(set(report.mock_used) | _mock_roles(ctx))
-    if mocks == report.mock_used:
+    audit = load_audit(ctx.root)
+    if mocks == report.mock_used and audit == report.audit:
         return
-    report.mock_used = mocks
+    report.mock_used, report.audit = mocks, audit
     write_json(path, report)
     (ctx.root / "qa_report.md").write_text(with_sound(render_markdown(report, intro_offset(ctx)), ctx,
                                                  intro_offset(ctx)), encoding="utf-8")
@@ -925,7 +1052,7 @@ def make_report(shotlist: ShotList, ctx: Any, threshold: float, post: dict[str, 
         attributed += int(c is not None and c.source not in NO_ATTRIBUTION and bool(c.attribution.strip()))
     mix, pacing = mix_and_pacing(shotlist)
     mocks = _mock_roles(ctx)
-    pct, secs = screen_time(shotlist)
+    pct, secs = screen_time(shotlist, words)
     rendered = [q for q in shots if q.post_render_score is not None]
     report = QAReport(project_id=shotlist.project_id, threshold=threshold, shots=shots,
                       pct_above_threshold=round(100.0 * above / len(judged), 1) if judged else 100.0,

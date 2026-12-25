@@ -614,7 +614,7 @@ def op_change_music(sess: EditSession, sl: ShotList, args: dict[str, Any]) -> Ou
     if track.lower() in ("", "auto", "default", "none"):
         path.unlink(missing_ok=True)
         return Outcome("music back to automatic selection", FORCE_MIX)
-    tracks = music_tracks(sess.settings, sess.ctx().brand)
+    tracks = music_tracks(sess.ctx().settings, sess.ctx().brand)
     key = track.lower()
     hit = next((f for f in tracks if key in (f.lower(), Path(f).stem.lower())), None) or next(
         (f for f, m in tracks.items() if key == str(m.get("title", "")).lower()), None) or next(
@@ -812,7 +812,7 @@ def _renarrate_and_fit(sess: EditSession, sl: ShotList, beat_id: str, new_text: 
     ctx = sess.ctx()
     nar = sess.narration()
     span = list(nar.beat_spans.get(beat_id) or [0.0, 0.0])
-    new_nar = renarrate_beat(nar, sess.script(), beat_id, new_text, ctx.brand, ctx.seats, sess.settings, sess.work,
+    new_nar = renarrate_beat(nar, sess.script(), beat_id, new_text, ctx.brand, ctx.seats, ctx.settings, sess.work,
                              ctx.log)
     total = round(new_nar.duration + TAIL, 3)
     delta = new_nar.duration - nar.duration

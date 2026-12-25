@@ -41,7 +41,7 @@ def _review_json(settings: Settings, project_id: str, review: store.Review) -> d
             "export_url": media_url(project_id, root, md) if md.exists() else None,
             "verdicts": [{"key": v, "label": VERDICT_LABELS[v]} for v in VERDICTS],
             "rejects": [{"key": r, "label": REJECT_LABELS[r]} for r in REJECTS],
-            "threshold": float(settings.judge.threshold)}
+            "threshold": store.threshold(settings, project_id)}
 
 
 def _shotlist(settings: Settings, project_id: str) -> Any:

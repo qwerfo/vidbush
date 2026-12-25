@@ -19,7 +19,7 @@ from ..models import (STAGES, Brief, InputMode, Project, ProjectPaths, StageAtte
 from ..providers.base import CheapSeatDown, CostCapReached
 from ..util import read_json, write_json
 from . import costcap, lock, provenance
-from .context import StageContext, build_context
+from .context import SETTINGS_OVERRIDE, StageContext, build_context
 from .paths import read_rebased, stored_root
 
 StageFn = Callable[[StageContext], list[str]]
@@ -63,9 +63,10 @@ def create_project(settings: Settings, project_id: str, mode: InputMode, brand_i
                    brief: Optional[Brief] = None, script_path: Optional[str] = None,
                    voiceover_path: Optional[str] = None, fmt: Optional[VideoFormat] = None,
                    target_minutes: Optional[float] = None, style_profile_id: Optional[str] = None,
-                   fresh: bool = True, seed: Optional[int] = None) -> Project:
+                   fresh: bool = True, seed: Optional[int] = None,
+                   own_settings: Optional[dict[str, Any]] = None) -> Project:
     """Create output/<id>/ and project.json. fresh=True wipes an existing project of that id
-    (the CLI only passes it with --fresh)."""
+    (the CLI only passes it with --fresh). own_settings (context.read_settings_file) hold for this film only."""
     root = project_dir(settings, project_id)
     lock.check_free(root, project_id)
     if fresh and root.exists():
@@ -86,6 +87,8 @@ def create_project(settings: Settings, project_id: str, mode: InputMode, brand_i
                    seed=seed if seed is not None else random.randint(1, 10_000_000),
                    stages={s: StageRecord(name=s) for s in STAGES})
     proj.title = brief.topic if brief else Path(sp or vp or project_id).stem
+    if own_settings:
+        write_json(Path(paths.work) / SETTINGS_OVERRIDE, own_settings)
     write_json(root / "project.json", proj)
     return proj
 

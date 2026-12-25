@@ -118,6 +118,7 @@ class _State:
         self.max_concurrency = DEFAULT_MAX_CONCURRENCY
         self.slots = threading.BoundedSemaphore(DEFAULT_MAX_CONCURRENCY)
         self.budget: dict[str, int] = dict(DEFAULT_BUDGET)
+        self.set_by_film: tuple[set[str], set[str]] = (set(), set())  # hosts and adapters the last configure() set
         self.spent: dict[tuple[str, str], int] = {}
         self.refused: set[tuple[str, str]] = set()
         # fair share pool per (run, adapter): active shots, each shot's spend, spend of shots that left
@@ -139,9 +140,22 @@ def host_of(url: str) -> str:
 
 
 def configure(sources: Any) -> None:
-    """Apply optional overrides from settings.sources (rate_limits, max_concurrency, query_budget)."""
+    """Apply optional overrides from settings.sources (rate_limits, max_concurrency, query_budget). What the film
+    before set and this one does not goes back to the default: a batch makes several films in one process."""
     rates = getattr(sources, "rate_limits", None) or {}
+    budget = {str(k): int(v) for k, v in (getattr(sources, "query_budget", None) or {}).items()}
     with STATE.lock:
+        hosts = {str(h).lower() for h in rates}
+        for host in STATE.set_by_film[0] - hosts:
+            STATE.rates.pop(host, None)
+            STATE.buckets.pop(host, None)
+            if host in DEFAULT_RATES:
+                STATE.rates[host] = DEFAULT_RATES[host]
+        for name in STATE.set_by_film[1] - set(budget):
+            STATE.budget.pop(name, None)
+            if name in DEFAULT_BUDGET:
+                STATE.budget[name] = DEFAULT_BUDGET[name]
+        STATE.set_by_film = (hosts, set(budget))
         for host, value in rates.items():
             rate, burst = (value if isinstance(value, (list, tuple)) else (value, 1))[:2]
             STATE.rates[str(host).lower()] = (float(rate), float(burst))
@@ -152,7 +166,7 @@ def configure(sources: Any) -> None:
         cap = max(cap, int(getattr(sources, "youtube_download_workers", 0) or 0) + OTHER_HOST_SLOTS)
         if cap != STATE.max_concurrency:
             STATE.max_concurrency, STATE.slots = cap, threading.BoundedSemaphore(cap)
-        STATE.budget.update({str(k): int(v) for k, v in (getattr(sources, "query_budget", None) or {}).items()})
+        STATE.budget.update(budget)
 
 
 def _bucket(host: str) -> Optional[TokenBucket]:

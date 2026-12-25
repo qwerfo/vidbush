@@ -24,8 +24,9 @@ Measured on the night of 24 December 2026 on the laptop, everything on C:, class
 | Tile audit (inside packaging) | not run | 1.27 USD, not counted by the cost cap |
 | Total | about 3 h 50 min of work, 4.01 USD | 1 h 47 min, 3.68 USD |
 
-- **The cost cap does not include the tile audit.** Its cost is only in `audit/audit_cost_report.json`; allow about
-  1.30 USD on top of the cap for a 7.5 minute film.
+- **The cost cap includes the tile audit** (since 25 December; the two films above ran before that). Allow about
+  1.30 USD for it in the cap of a 7.5 minute film. When the cap is reached during the audit the film is still finished;
+  `python -m vidbush audit <id>` completes the numbers later.
 - Dunkirk was made with `max_candidates: 2` (the default is 8) and no paid web image search. That is why it was fast
   and small, and very likely why 47 percent of it is AI pictures. Use the default for a film you want to publish.
 - The film itself needs about 11 GB while it is made: 6.4 GB downloaded, the rest pictures, clips and the video.
@@ -33,12 +34,24 @@ Measured on the night of 24 December 2026 on the laptop, everything on C:, class
   times as much per call; a film then reaches the 4 USD cap before its thumbnails, titles and description are made.
 - If a place name is spelled for the voice, write both forms in the script: `{Leel|Lille}`. The voice reads the first,
   the captions show the second.
-- After a run, compare `config/vidbush.yaml` with git before the next film: settings changed to save money on one film
-  are otherwise used for the next one too.
+- To change settings for one film only, put them in a file and start the film with `run ... --settings FILE` (or
+  `remake ... --settings FILE`). It is laid out as `config/vidbush.yaml`, sections `sources`, `judge`, `render` and
+  `cost` only, for example `sources: {max_candidates: 4}`. The film keeps them for every resume, and no other film sees
+  them. Leave `config/vidbush.yaml` alone.
 - Each video is stopped once it has spent its cost cap (4 USD), so no single video can run away with your credit.
 - An earlier film (Dunkirk, 7.5 minutes, 2026-12-04) took about 10 hours with two other videos beside it, 2.90 USD.
 - Plan on one or two videos per night. The batch keeps Windows from going to sleep, but a closed lid or an empty
   battery still stops it.
+
+## Making a film again with the newer planner
+
+    python -m vidbush remake alaska_prod4 alaska_prod5 --refuse <url> <url>
+    python -m vidbush resume alaska_prod5 --cost-cap 4
+
+The new film keeps the script, the voice and the director's stored ideas, so nothing is spoken again. It gets a new shot
+plan and takes the earlier film's pictures first; only shots without a fitting picture are searched and judged.
+`--refuse` lists web addresses of pictures you do not want to see again. The earlier film is only read. Keep its folder:
+the new film uses its picture files where they are.
 
 ## Running a film entirely on C:
 
@@ -132,7 +145,7 @@ Without `channel.txt` the default settings and voice are used.
 ## Where things land
 
 - Each finished video: `E:\coding projects\Vidbush\output\<video name>\final.mp4`, with its thumbnails in
-  the `thumbnails` folder next to it and the YouTube description in `description.md`.
+  the `thumbnails` folder next to it, the YouTube description in `description.md` and every footage and image credit in `sources.md`.
 - Each script is moved out of the queue when its video ends:
   - `queue\done`: the video passed every check.
   - `queue\needs_review`: the video needs you (see below).

@@ -189,6 +189,14 @@ CASES: dict[str, dict[str, tuple[str, str, list[tuple]]]] = {
             ("place", "Kingman", "Kingman", None, 2),
             ("route", "San Bernardino to Needles by rail", "then Barstow")]),
     },
+    "shape_compare": {
+        "short": ("", "Portugal beside Spain", [("base", "Spain", "Spain"), ("over", "Portugal", "Portugal")]),
+        "typical": ("", "lay Texas over France and it covers nearly all of it", [
+            ("base", "Texas", "Texas"), ("over", "France", "France"), ("label", "Nearly the same size", "nearly all")]),
+        "long": ("Laid over the mainland", "Alaska laid over the lower 48 would reach from one coast to the other", [
+            ("base", "The lower 48 states", "the lower 48"), ("over", "Alaska", "Alaska"),
+            ("label", "From one coast to the other", "one coast to the other")]),
+    },
     "fact_tile": {
         "short": ("", "it weighs 9 tons", [("value", "9 tons", "9 tons")]),
         "typical": ("", "they pumped 1.3 million gallons of fuel through the hose in five days", [

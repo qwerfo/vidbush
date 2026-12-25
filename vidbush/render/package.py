@@ -1,4 +1,4 @@
-"""Packaging: chapters.txt, description.md (titles, description, tags, chapters, credits) and thumbnails.
+"""Packaging: chapters.txt, description.md (titles, description, tags, chapters), sources.md (credits) and thumbnails.
 
 package(shotlist, ctx) -> list[Path]. Chapters start at the first narrated
 word of each scene (plus the intro offset from work/assembly.json), the
@@ -21,6 +21,8 @@ MIN_CHAPTER_S = 10.0
 MAX_TITLE_CHARS = 70
 DESC_MIN_WORDS, DESC_MAX_WORDS = 150, 250
 TAGS_MAX_CHARS = 450
+PAGE_MAX_CHARS = 4900  # YouTube takes 5,000 characters in a description
+SOURCES_FILE = "sources.md"
 CLOSING = ("This is a long-form documentary built from published sources. If you enjoy deep dives like this one, "
            "subscribe for more, and tell us in the comments which part of the story surprised you most.")
 GENERIC_HOOK = {"", "hook", "intro", "introduction", "cold open", "opening", "teaser", "prologue"}
@@ -39,7 +41,7 @@ class Chapter:
 
 
 def package(shotlist: ShotList, ctx: Any) -> list[Path]:
-    """Write chapters.txt and description.md in ctx.root, then thumbnails. Returns all paths."""
+    """Write chapters.txt, description.md and sources.md in ctx.root, then thumbnails. Returns all paths."""
     from .thumbnails import make_thumbnails
     script = ctx.maybe_load("script", Script)
     narration = ctx.maybe_load("narration", Narration)
@@ -54,12 +56,13 @@ def package(shotlist: ShotList, ctx: Any) -> list[Path]:
     ch_path.write_text(chapters_txt, encoding="utf-8")
     titles, tags = make_titles(script, video_title, ctx)
     description = make_description(script, video_title, ctx)
-    md = render_markdown(titles, description, chapters_txt, tags, credits_block(shotlist))
-    desc_path = ctx.root / "description.md"
-    desc_path.write_text(no_em_dash(md), encoding="utf-8")
+    md = render_markdown(titles, description, chapters_txt, tags)
+    desc_path, sources_path = ctx.root / "description.md", ctx.root / SOURCES_FILE
+    desc_path.write_text(md, encoding="utf-8")
+    sources_path.write_text(no_em_dash(f"# Sources: {video_title}\n\n{credits_block(shotlist)}"), encoding="utf-8")
     ctx.log.info("package written", chapters=len(chapters), titles=len(titles),
                  description_words=len(description.split()))
-    return [ch_path, desc_path] + make_thumbnails(shotlist, titles, ctx)
+    return [ch_path, desc_path, sources_path] + make_thumbnails(shotlist, titles, ctx)
 
 
 def language_name(code: str) -> str:
@@ -390,8 +393,17 @@ def credits_block(shotlist: ShotList) -> str:
     return "\n".join(["## Footage and image credits", "", *body]) + "\n"
 
 
-def render_markdown(titles: list[str], description: str, chapters_txt: str, tags: list[str], credits: str) -> str:
+def render_markdown(titles: list[str], description: str, chapters_txt: str, tags: list[str]) -> str:
+    """The page to paste from, under YouTube's limit as a whole; the credits have their own file. A page still too
+    long loses its last chapters, never the description or the credits line."""
     opts = "\n".join(f"{i}. {t}" for i, t in enumerate(titles, 1))
-    return (f"# {titles[0] if titles else 'Untitled'}\n\n## Title options\n\n{opts}\n\n## Description\n\n"
-            f"{description}\n\n## Chapters\n\n{chapters_txt}\n## Tags\n\n{', '.join(tags)}\n\n{credits}")
+    lines = chapters_txt.splitlines()
+    while True:
+        md = no_em_dash(
+            f"# {titles[0] if titles else 'Untitled'}\n\n## Title options\n\n{opts}\n\n## Description\n\n"
+            f"{description}\n\n## Chapters\n\n" + "\n".join(lines) + f"\n\n## Tags\n\n{', '.join(tags)}\n\n"
+            f"## Footage and image credits\n\nThe full list of footage and image credits is in {SOURCES_FILE}.\n")
+        if len(md) <= PAGE_MAX_CHARS or not lines:
+            return md
+        lines.pop()
 

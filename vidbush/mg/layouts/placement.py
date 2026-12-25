@@ -28,6 +28,7 @@ from . import detect
 POSITIONS = ("upper_left", "upper_right", "lower_left", "lower_right", "left_centre", "right_centre")
 WORK_W = 480
 REPEAT_PENALTY = 0.12
+LIKED = 0.08  # how much less calm a place may be that its kind of graphic belongs in (a name low, a list at a side)
 SUBJECT_CORE = 0.6  # saliency share of the peak that counts as the subject's core
 SUBJECT_MAX = 0.2  # a subject core wider than this share of the picture is not one subject
 SUBJECT_OVERLAP = 0.05  # share of the subject's heart a panel may cover
@@ -353,9 +354,9 @@ def subject_heart(sal: Optional[np.ndarray]) -> Optional[tuple[float, float, flo
 
 def choose(samples: Sequence[Analysis], size: tuple[float, float], visible: tuple[float, float, float, float],
            W: int, H: int, previous: str = "", allowed: Sequence[str] = POSITIONS,
-           most: float = THING_OVERLAP) -> Placement:
+           most: float = THING_OVERLAP, likes: Sequence[str] = ()) -> Placement:
     """The calmest clear position for a panel of size (w, h) px, or position None with the reason. At most `most`
-    of any person or thing is covered."""
+    of any person or thing is covered. `likes`: the places this kind belongs in, taken when nearly as calm."""
     seen = [(a, subject_core(a.saliency), subject_heart(a.saliency)) for a in samples]
     blocked: dict[str, str] = {}
     scores: dict[str, float] = {}
@@ -394,11 +395,11 @@ def choose(samples: Sequence[Analysis], size: tuple[float, float], visible: tupl
     if not scores:
         reasons = ", ".join(f"{p} {r}" for p, r in blocked.items())
         return Placement(None, None, f"no clear position ({reasons})", {})
-    ranked = dict(scores)
+    ranked = {p: s - LIKED * (p in likes) for p, s in scores.items()}
     if previous in ranked and len(ranked) > 1:
         ranked[previous] += REPEAT_PENALTY
     best = min(ranked, key=ranked.get)
-    calm = "calmest" if len(scores) > 1 else "only clear"
+    calm = "only clear" if len(scores) == 1 else "calmest" if scores[best] == min(scores.values()) else "nearly calmest"
     extra = f"; {', '.join(f'{p} {r}' for p, r in blocked.items())}" if blocked else ""
     rep = "; differs from the previous panel" if previous and best != previous else (
         "; same as the previous panel, the only clear place" if previous == best else "")

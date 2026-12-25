@@ -141,6 +141,12 @@ def project_root(settings: Settings, project_id: str) -> Path:
     return project_dir(settings, project_id)
 
 
+def threshold(settings: Settings, project_id: str) -> float:
+    """The judge's pass mark this film was made with."""
+    from ..jobs.context import film_settings
+    return float(film_settings(settings, project_root(settings, project_id) / "work").judge.threshold)
+
+
 def review_path(settings: Settings, project_id: str) -> Path:
     return project_root(settings, project_id) / REVIEW_FILE
 

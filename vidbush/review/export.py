@@ -159,5 +159,5 @@ def write_export(settings: Settings, project_id: str) -> Path:
     except Exception:  # noqa: BLE001  the export must not fail on an unreadable project.json
         title = ""
     path = store.project_root(settings, project_id) / store.EXPORT_FILE
-    path.write_text(markdown(review, title, float(settings.judge.threshold)), encoding="utf-8")
+    path.write_text(markdown(review, title, store.threshold(settings, project_id)), encoding="utf-8")
     return path
