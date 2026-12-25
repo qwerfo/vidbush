@@ -488,7 +488,7 @@ class PhoneComp(DataComp):
         asked = self.job.extra.get("_px")
         for self.lp, self.vp in ((asked,) if asked else PHONE_PX):
             self._fill()
-            if not self.panel or self.fits():
+            if self.fits() if self.panel else self.ok:
                 break
 
 

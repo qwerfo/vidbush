@@ -345,7 +345,7 @@ class Share(PhoneComp, Chart):
             qual, head, unit = split_figure(it["shown"]) or ("", it["shown"], "")
             it["q"] = self.piece(qual, 60, self.lp, color=it["col"], max_w=width) if qual else None
             it["qw"] = it["q"].w + qg if qual else 0
-            it["p"] = self.piece(f"{head} {unit}".strip(), {1: 230, 2: 150, 3: 120}.get(n, 100), vf, "Black", it["col"],
+            it["p"] = self.piece(f"{head} {unit}".strip(), {1: 230, 2: 150, 3: 96 if self.grid else 120}.get(n, 96), vf, "Black", it["col"],
                                  max(1.0, width - it["qw"]), 1, tracking_em=-0.01)
             it["fw"] = it["qw"] + it["p"].w
         self.figw = max(it["fw"] for it in self.items)
@@ -402,7 +402,7 @@ class Share(PhoneComp, Chart):
         side = min(self.bh - self.title_h, 0.46 * self.bw)
         lw = 0.0
         if self.mark:
-            p = self.mark["p"] = self.piece(self.mark["text"], 52, self.lp, max_w=0.2 * self.bw, lines=2, align="right")
+            p = self.mark["p"] = self.piece(self.mark["text"], 52, self.lp, max_w=0.14 * self.bw, lines=3, align="right")
             lw = p.w + self.fs(70, 40)
         gx = self.fs(80, 44)
         self.cells = 100
