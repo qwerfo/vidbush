@@ -307,14 +307,26 @@ def _round(raw: Proposed, ck: _Checker, spans: dict[str, tuple[float, float]], a
     return raw.model_copy(update={"graphics": raw.graphics + got.graphics}), True
 
 
+def _clean(item: dict[str, Any]) -> dict[str, Any]:
+    """A proposal with every field in the form the checks read: a model also writes "4", a list or a number there."""
+    def text(v: Any) -> str:
+        return str(v) if isinstance(v, (str, int, float)) and not isinstance(v, bool) else ""
+
+    worth, elements = text(item.get("worth")).removesuffix(".0"), item.get("elements")
+    return {**{k: text(v) for k, v in item.items()}, "worth": int(worth) if worth.isascii() and worth.isdigit() else 0,
+            "elements": [{k: text(v) for k, v in e.items()} for e in (elements if isinstance(elements, list) else [])
+                         if isinstance(e, dict)]}
+
+
 def merged(answers: Sequence[Any]) -> Proposed:
     out, person = Proposed(), 0
     told = [a for a in answers if isinstance(a, dict) and "one_person_story" in a]
     for raw in answers:
         if not _usable(raw):
             continue
-        out.graphics += [g for g in raw["graphics"] if isinstance(g, dict)]
-        out.emotional += [str(b) for b in raw.get("emotional_beats") or [] if isinstance(b, (str, int))]
+        out.graphics += [_clean(g) for g in raw["graphics"] if isinstance(g, dict)]
+        marked = raw.get("emotional_beats")
+        out.emotional += [str(b) for b in (marked if isinstance(marked, list) else []) if isinstance(b, (str, int))]
         person += str(raw.get("one_person_story")).lower() == "true"
     out.person = bool(told) and 2 * person > len(told)
     return out

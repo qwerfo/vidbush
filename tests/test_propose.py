@@ -212,3 +212,14 @@ def test_below_zero_is_never_lost() -> None:
         assert g is not None and shown in texts(g), why
     g, why = one("It was ten degrees below freezing.", "fact_tile", ("value", "10 degrees", "ten degrees"), ("label", "Freezing", "freezing"))
     assert g is None and "loses 'below freezing'" in why
+
+
+def test_a_malformed_answer_never_stops_the_film() -> None:
+    script, nar, spans = film([HIVE])
+    good = {"beat": "b001", "kind": "fact_tile", "worth": "4", "purpose": 7, "heading": None, "elements": [
+        {"role": "value", "text": "50,000 bees", "anchor": "fifty thousand bees"}, 5, {"role": ["value"], "text": {}, "anchor": None}]}
+    bad = [{"beat": ["b001"], "kind": "bar_chart", "heading": "x", "worth": 3, "elements": 5},
+           {"beat": "b001", "kind": {"a": 1}, "heading": "x", "worth": [4], "elements": {"role": "bar"}}, 3, "text"]
+    raw = P.merged([{"graphics": [good, *bad], "emotional_beats": True, "one_person_story": []}, {"graphics": 5}, None])
+    got, _why = P.checked(raw, G._Reader(nar), script, None, spans)
+    assert [texts(g) for g in got] == [["About 50,000 bees"]] and got[0].stars == 4 and raw.emotional == []
