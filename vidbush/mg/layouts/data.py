@@ -310,6 +310,7 @@ class DataComp(LayoutComp):
     steps: list[tuple[float, float]] = []  # (when a row appears, where it ends): a panel is as tall as its rows so far
     z = 1.0  # zoom over the design sizes; setup() picks the largest that fits the box
     tight = False  # readable, but a larger panel would be better
+    title_px = MIN_BODY_PX  # least type of a panel's title
     strict = False  # its need is measured at the zoom: no zoom at which it passes the box
     full_zoom = 1.0  # how far a full frame with little content may grow past the design sizes
 
@@ -384,7 +385,7 @@ class DataComp(LayoutComp):
         self.title_h = 0.0
         self.pre_build()
         if self.spec.title.strip():
-            floor = MIN_BODY_PX if self.panel else MIN_HEAD_PX
+            floor = self.title_px if self.panel else MIN_HEAD_PX
             t = self.spec.title.strip()
             self.title_spr = self.txt(t, 72, floor, "SemiBold", True, self.bw, 2, tracking_em=0.08)
             fl = self.fs(floor, floor)
@@ -472,6 +473,7 @@ class PhoneComp(DataComp):
     """A DataComp whose panel is read on a phone: PHONE_PX type, tried from the wanted size down before it widens."""
 
     strict = True
+    title_px = PHONE_PX[1][0]
     lp, vp = PHONE_PX[0]  # label and main figure type of the size being laid out
 
     @classmethod
