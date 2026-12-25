@@ -69,6 +69,7 @@ _MODIFIER_SKIP = {"more", "other", "whole", "straight", "or", "so", "different",
 _HEDGE_UP = {"over", "least"}  # "more than" is read as a pair
 _HEDGES = {"about", "around", "nearly", "almost", "roughly", "some", "perhaps", "just", "only", "maybe", "approximately",
            "close", "up", "at", "than", "more", "fewer", "less", "under", "over", "least", "to", "of", "nearby"}
+_ROUGHLY = {"about", "around", "nearly", "almost", "roughly", "perhaps", "approximately"}  # said before a number, shown with it
 _DIMENSIONS = {"high", "tall", "long", "wide", "deep", "thick", "apart", "across", "away", "around"}
 _THINGS = {"road", "ice", "ridge", "wall", "hose", "trail", "route", "park", "ship", "highway", "track", "field"}
 _AFTER = {"off", "over", "out", "into", "to", "for", "at", "across", "inside", "from", "under", "apiece", "each", "aboard"}
@@ -503,6 +504,9 @@ def number_graphics(rd: _Reader) -> list[Graphic]:
                 text += f" {rate}"
             elif fate := fate_of(rd.words, a, q.lo):
                 text += f" {fate}"
+            hedge = bare(rd.words[q.lo - 1].text) if q.lo > a else ""
+            if hedge in _ROUGHLY and not q.more:
+                text = f"{hedge.capitalize()} {text}"
             parts = [("value", text, q.lo, q.hi)] + ([("label", label, q.lo, end)] if label else [])
             out.append(rd.graphic(LayoutKind.fact_tile, parts, _MEASURES.get(head[0], 0.9) * 0.8 + size
                                   + (0.25 if label else 0.0), f"n:{text.lower()}"))
@@ -1051,7 +1055,7 @@ class _Score:
             total -= 0.3 * max(0.0, AIR_S - (b.on - a.off))
             total -= 5.0 * (a.spec.presentation == b.spec.presentation == "full")
             if a.spec.kind == b.spec.kind and not (a.motif and a.motif == b.motif or a.asks and b.answers == a.beat_id):
-                total -= 5.0
+                total -= 5.0 if b.on - a.off < SILENCE_S else 1.0
         if film.rich:
             total -= 0.5 * min(12.0, max(0.0, (gs[0].on if gs else 99.0) - _OPEN_S))
             total -= 1.6 * max(0, 3 - len({g.spec.kind for g in gs if g.on < _MINUTE}))
@@ -1091,6 +1095,13 @@ def choose(found: list[Graphic], film: Optional[Film] = None) -> list[Graphic]:
             v = score.of(list(have - {k}))
             if v > best:
                 best, step = v, have - {k}
+        if step is None:  # one for another that is not in its way: a tile where it is quiet for one where it is crowded
+            for i in usable:
+                for k in have if i not in have else ():
+                    new = have - clash[i] - {k} | {i}
+                    v = score.of(list(new))
+                    if v > best:
+                        best, step = v, new
         if step is None:
             break
         now, have = best, step

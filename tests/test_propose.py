@@ -150,3 +150,16 @@ def test_a_figure_a_sentence_away_is_shown_where_it_is_spoken() -> None:
 def test_a_quote_may_be_told_with_he_said_between() -> None:
     assert P._quoted("Sorry the clock stopped. Sorry it rang.", "He was sorry the clock stopped. He was also sorry it rang.")
     assert not P._quoted("Sorry the clock rang", "He was sorry the clock stopped, and it rang.")
+
+
+def test_a_bare_figure_takes_what_it_counts_from_its_words() -> None:
+    g, _why = one("Three hundred and ten thousand men were home by June.", "fact_tile", ("value", "310,000", "Three hundred and ten thousand men"))
+    assert texts(g) == ["310,000 men"]
+    g, why = one("They walked about two hundred miles in the snow.", "fact_tile", ("value", "about 200 miles", "about two hundred miles"))
+    assert g is None and "of what" in why
+
+
+def test_two_halves_under_one_heading_are_one_graphic() -> None:
+    half = [{"beat": b, "kind": "bar_chart", "heading": "Crop", "worth": w, "elements": [{"text": b}]} for b, w in (("b1", 3), ("b2", 4))]
+    got = P._joined([*half, {**half[1], "kind": "list"}], ["b1", "b2"])
+    assert [len(g["elements"]) for g in got] == [2, 1] and got[0]["worth"] == 4

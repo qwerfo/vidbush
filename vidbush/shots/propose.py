@@ -54,6 +54,7 @@ _CAUSAL = re.compile(r"\b(because|so|led to|leads to|caused?|causes|that is why|
                      r"thanks to|due to|made|makes|forced|and the reason)\b", re.I)
 LEAST = {"chart": 2, "timeline": 2, "equals_card": 2, "size_grid": 2, "split_comparison": 2, "step_chain": 3, "table": 2,
          "list_slideshow": 3, "shape_compare": 2}
+_BUILDS = {"bar_chart", "line_chart", "timeline", "steps", "share", "fact_sheet"}
 SIDE = {"label", "rest", "source", "role", "tag"}  # elements that may come on with the one before them
 ORDERED = {"steps", "cause", "line_chart", "timeline"}
 MOST = {"chart": 5, "timeline": 3, "step_chain": 8, "table": 3, "list_slideshow": 3, "share": 3}
@@ -357,7 +358,7 @@ def _true_figures(text: str, said: list[_Said], at: int, facts: list[Any]) -> tu
     return out + rest, used, ""
 
 
-_EQUAL = re.compile(r"\b(as \w+(?: \w+)? as|equals?|same|that's|that is|is|are|was|were|makes?|made|comes? out|came out|enough|worth|amounts?|"
+_EQUAL = re.compile(r"\b(as \w+(?: \w+)? as|equals?|same|that's|that is|makes?|made|comes? out|came out|amounts?|"
                     r"matches|matched|times|covers?|about as)\b", re.I)
 _PARTS = {"half": (1, 2), "third": (1, 3), "quarter": (1, 4), "fifth": (1, 5), "tenth": (1, 10)}
 _PART = re.compile(r"\b(?:(a|one|two|three|four)[ -])?(half|third|quarter|fifth|tenth)s?\b", re.I)
@@ -384,6 +385,7 @@ def _letters(text: str) -> str:
     return re.sub(r"\b(?:[A-Z]-)+[A-Z]\b", lambda m: m.group().replace("-", ""), text)
 
 
+_WHO = {"people", "men", "women", "children", "soldiers"}  # counted, not measured
 _SHORT = {"st": "saint", "mt": "mount", "ft": "fort"}
 _REPORTING = set("he she they it i we was were is are also said says saying wrote writes added adds that and then had".split())
 # what the viewer or the world would believe: the script says it to deny it
@@ -510,13 +512,28 @@ class _Checker:
 
 # ---------------------------------------------------------------- one proposal
 
+def _joined(items: list[dict[str, Any]], beats: list[str]) -> list[dict[str, Any]]:
+    """The seat often gives a comparison told over two beats as two halves under one heading: they are one graphic."""
+    out: list[dict[str, Any]] = []
+    for item in items:
+        same = next((o for o in reversed(out) if item.get("heading") and all(o.get(k) == item.get(k) for k in ("kind", "heading"))
+                     and {o.get("beat"), item.get("beat")} <= set(beats) and item.get("kind") in _BUILDS
+                     and 0 < beats.index(item["beat"]) - beats.index(o["beat"]) <= 2), None)
+        if same is None:
+            out.append(dict(item))
+        else:
+            same["elements"] = [*(same.get("elements") or []), *(item.get("elements") or [])]
+            same["worth"] = max(same.get("worth") or 0, item.get("worth") or 0)
+    return out
+
+
 def checked(raw: Proposed, rd: G._Reader, script: Script, research: Optional[Research],
             spans: dict[str, tuple[float, float]]) -> tuple[list[G.Graphic], list[str]]:
     """The proposals that are true and can be drawn, and what was dropped with the reason."""
     ck = _Checker(rd, script, research)
     out: list[G.Graphic] = []
     dropped: list[str] = []
-    for item in raw.graphics:
+    for item in _joined(raw.graphics, list(ck.beats)):
         notes: list[str] = []
         g = None
         try:
@@ -557,6 +574,8 @@ def _one(item: dict[str, Any], ck: _Checker, rd: G._Reader, spans: dict[str, tup
     found: list[tuple[str, str, int, int]] = []
     for e in [e for e in item.get("elements") or [] if isinstance(e, dict)]:
         role, text = str(e.get("role") or ""), no_em_dash(str(e.get("text") or "")).strip().rstrip(".")
+        for heard, written in (ck.script.shown or {}).items():  # respelled for the voice, written as it is read
+            text = re.sub(rf"\b{re.escape(heard)}\b", written, text)
         if role not in roles or not text:
             notes.append(f"role '{role}' or no text")
             continue
@@ -595,9 +614,10 @@ def _one(item: dict[str, Any], ck: _Checker, rd: G._Reader, spans: dict[str, tup
             true, used, why = near
             lo, hi = used[-1].lo, used[-1].hi
         true = _letters(true)
-        if not why and role in ("bar", "point", "group") and any(u.lo == v.lo for u in used[-1:] for vs in numbers for v in vs):
+        mine = 0 if role == "group" else -1  # '7 of 10': the part; '1990: 50': the amount
+        if not why and used and role in ("bar", "point", "group") and any(vs and vs[mine].lo == used[mine].lo for vs in numbers):
             why = f"'{text}' takes the figure of another element"  # 'more than all others together' gives them no number
-        why = why or ck.label(true, own, quoted=role == "quote")
+        why = why or ck.label(true, around if role == "quote" else own, quoted=role == "quote")
         if not why and (far := ck.elsewhere(true, around, beat)):
             why = f"'{far}' is not what these sentences speak of"
         if not why and G._WORDS_OF_PART.search(true) and not set(re.findall(r"half|quarter|third", true.lower())) <= set(
@@ -639,7 +659,7 @@ def _one(item: dict[str, Any], ck: _Checker, rd: G._Reader, spans: dict[str, tup
         lab, val = (x.strip() for x in main[0][1].split("|", 1))
         layout, main = "fact_tile", [("value", val, *main[0][2:])]
         parts = [*main, ("label", lab, *main[0][2:])]
-    if kind == "bar_chart" and len(main) == 1 and not ck.label(title or " ", own) and ":" in main[0][1]:
+    if kind == "bar_chart" and len(main) == 1 and ":" in main[0][1] and not re.search(r"\d", main[0][1].split(":")[0]):
         lab, val = (x.strip() for x in main[0][1].split(":", 1))
         layout, main, stars = "fact_tile", [("value", val, *main[0][2:])], max(2, stars - 2)
         parts, title = [*main, ("label", f"{lab}: {title[:1].lower()}{title[1:]}" if title else lab, *main[0][2:])], ""
@@ -677,12 +697,16 @@ def _one(item: dict[str, Any], ck: _Checker, rd: G._Reader, spans: dict[str, tup
         main = [p for p in parts if p[0] == "value"]
         numbers = [[1]]
     if layout in ("fact_tile", "number_over_footage") and not label and re.search(r"\d", main[0][1]):
-        q = next((q for q in rd.quant[ck.sentence[main[0][2]]] if q.lo <= main[0][3] and q.hi >= main[0][2]), None)
-        what = title or (G._subject(rd, ck.sentence[main[0][2]], q)[0] if q is not None else "")
-        if not what or ck.label(what, own):
+        counts = I.norm_tokens(re.sub(r"\d[\d,.]*", " ", _QUALIFIED.sub("", _FIGURE.sub(" ", main[0][1]))))[-1:]
+        unit = next((v.unit for us in numbers for v in us if v.unit and v.lo <= main[0][3] and v.hi >= main[0][2]), "")
+        if not counts and unit not in ("", "percent", "dollars"):  # the figure alone: with what it counts, as spoken
+            counts, value = [unit], (main[0][0], f"{main[0][1]} {unit}", *main[0][2:])
+            parts, main = [value if p is main[0] or p == main[0] else p for p in parts], [value]
+        if title:
+            label = ("label", title, *main[0][2:])
+            parts, title = [*parts, label], ""
+        elif not counts or counts[0] in {*G._MEASURES, *I.TIME_UNITS} - _WHO:  # '58 villages' says of what
             return None, f"'{main[0][1]}' does not say of what"
-        label = ("label", what[:1].upper() + what[1:], *main[0][2:])
-        parts, title = [*parts, label], ""
     if layout in ("fact_tile", "number_over_footage") and not label and re.fullmatch(
             r"[\d,.]+", _QUALIFIED.sub("", re.sub(r"[\d,.]+$", "", main[0][1])) + "0") and not re.fullmatch(r"\d{4}", main[0][1]):
         return None, f"'{main[0][1]}' does not say what it counts"
@@ -692,13 +716,23 @@ def _one(item: dict[str, Any], ck: _Checker, rd: G._Reader, spans: dict[str, tup
             return None, "no outline of both"
         if G.larger(ends["base"], ends["over"]) == ends["over"]:
             parts = [({"base": "over", "over": "base"}.get(p[0], p[0]), *p[1:]) for p in parts]
-    if layout == "fact_tile" and len(main[0][1].split()) > TILE_WORDS:
-        return None, f"'{main[0][1]}' is too long for a tile"
     unequal = re.search(r"\b(more|fewer|less|\w+er)\b(?: \w+)? than (?!\d|half)", " ".join(I.spelled_to_digits(own).lower().split()))
     if layout == "equals_card" and unequal and not any(unequal.group(1) in p[1].lower().split() for p in main):
         return None, "the words say one is more than the other"
-    if layout == "equals_card" and not _EQUAL.search(own):
+    than = next((p for p in main if re.match(r"(more|fewer|less|\w+er) than\b(?! \d)", p[1], re.I)), None)
+    if layout == "equals_card" and than and len(main) == 2:  # more or less than a thing is no equation
+        other = next(p for p in main if p is not than)
+        layout, main = "fact_tile", [("value", *than[1:])]
+        parts, label = sorted([*main, ("label", *other[1:])], key=lambda p: p[2]), ("label", *other[1:])
+    if layout == "equals_card" and re.search(r"\b(twice|times)\b", own.lower()):
+        return None, "the words say one is several times the other"
+    ahead = {G.bare(w.text) for p in main[1:] for w in rd.words[max(0, p[2] - 3):p[2]]}
+    if layout == "equals_card" and not _EQUAL.search(own) and not ahead & {"is", "are", "was", "were"}:
         return None, "the words do not say they are equal"
+    if layout == "fact_tile" and len(main[0][1].split()) > TILE_WORDS:
+        return None, f"'{main[0][1]}' is too long for a tile"
+    if layout in ("fact_tile", "number_over_footage") and not label and re.match(r"(one|two|three|four|five|six|seven|eight|nine|ten)\b", main[0][1], re.I):
+        return None, f"'{main[0][1]}' does not say of what"
     if layout == "fact_tile" and not numbers[0] and not set(I.norm_tokens(main[0][1])) <= set(I.norm_tokens(own)) | set(I.STOP):
         return None, "the term is not spoken"
     if layout == "name_card" and not any(set(I.norm_tokens(n[2])) & set(I.norm_tokens(main[0][1])) for s in range(a, z + 1)
@@ -773,7 +807,8 @@ def _place_graphic(item: dict[str, Any], found: list[tuple[str, str, int, int]],
     if not got:
         return None, "the map would leave out a place its words name"
     g = got[0]
-    g.worth = WORTH[stars] if len(marks) > 1 else min(WORTH[stars], 2.6)
+    joined = any(e.role == "route" for e in g.spec.elements)
+    g.worth = WORTH[stars] - 0.8 * (not joined) if len(marks) > 1 else min(WORTH[stars], 2.6)
     return _marked(g, item, stars), ""
 
 
