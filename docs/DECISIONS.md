@@ -1327,3 +1327,11 @@ of the fitting time and the original judge 93%.
 - All credits are in `sources.md`; the description names that file and stays under YouTube's length limit. The owner has to post that list where a licence asks for credit.
 - Kinds of graphic have a place they belong in (names low, lists at a side, shares high), taken only when it is nearly as calm as the calmest place.
 - Panel type: labels 52 px wanted and 44 at least, figures and names 76 px wanted and 64 at least, at 1080p. The art director's 44 px measured on capitals would have pushed good panels to full screen.
+- What the checks refuse goes back to the director model with the reason, twice at most per film (under one US cent). It never relaxes a check.
+- A place name several towns share is drawn only when its state or country is known, or another place of the map is clearly near one of them. Otherwise the map is refused.
+- Number tiles and small tables together may be up to 42 percent of a film's graphics; above that each further one counts against the plan. Variety comes from the other kinds.
+- Every new kind got a GO from a fresh Fable helper on light, dark and busy pictures. Causes are always stacked in a panel, never side by side.
+- A figure taken from a cited fact must match the fact exactly, value and unit.
+- A provider that failed for want of balance is looked at again with a limit of 45 seconds per question. It held up the start of alaska_prod5 for more than five minutes.
+- `remake` stops with an error when any output of the stages up to the narration is missing: one missing record made alaska_prod5's first start speak a piece of the narration again (one chunk, stopped by hand).
+- Open question for Adam: may a picture come back within 60 seconds in another framing, rather than a third AI still in a row? The rule is unchanged tonight.
