@@ -64,7 +64,7 @@ subtitles posing as graphics, cards that label two photos and compare nothing.
 | 3e | blind comparison | Fable, fresh | done 11:01: new film ahead in 9 of 12 minutes, 2 even. Repairs rendered |
 | 3f | the same passage with and without picture sounds | | not made, no time |
 | 3g | film in WATCH\alaska_prod5.mp4 | lead | done 11:33, sound and length checks passed. Titles, thumbnails, description and tile audit come after the suite |
-| 4 | full suite, merge, tag trunk-4 | lead | suite running since 11:33, log night25_scratch/full_suite2.log |
+| 4 | full suite, merge, tag trunk-4 | lead | suite 2,797 passed, 1 failed on timing (the audit cap test, made independent of load, passes now) |
 | 2 | runs over cuts, shape_compare, remake | lead | done 07:32 |
 
 ## The two films, measured
