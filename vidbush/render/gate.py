@@ -140,8 +140,10 @@ def short_graphics(shotlist: ShotList, settings: Any) -> list[dict[str, Any]]:
     while i < len(spans):
         s, what, a, b = spans[i]
         # a full frame graphic that runs on into the next shot is one graphic on screen
-        while (i + 1 < len(spans) and what.startswith("full frame") and spans[i + 1][1] == what
-               and abs(spans[i + 1][2] - b) < EPS):
+        # and so is a panel that goes on over the cuts of its run
+        run = s.layout.run if s.layout is not None else ""
+        while (i + 1 < len(spans) and spans[i + 1][1] == what and abs(spans[i + 1][2] - b) < EPS
+               and (what.startswith("full frame") or run and spans[i + 1][0].layout.run == run)):
             i += 1
             b = spans[i][3]
         if b - a < GRAPHIC_MIN_S - EPS:
