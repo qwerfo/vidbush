@@ -115,6 +115,18 @@ def test_causes_in_a_panel_are_a_stack_of_single_lines_and_run_across_only_full_
     assert all(nd["p"].h < 1.2 * nd["p"].f.size for nd in c.nodes)  # one line each
 
 
+@pytest.mark.parametrize("panel", [False, True])
+@pytest.mark.parametrize("role", ["step", "cause"])
+def test_a_figure_on_the_lit_node_is_paper_white(role, panel):
+    c = _comp("step_chain", [(role, "Sort"), (role, "Crush"), (role, "Melt"), ("tag", "1,500 degrees")], panel=panel)
+    t = c.dur - 0.5
+    f, (ox, oy) = c.render(int(t * FPS)).astype(int), c.off(t)
+    (tag, _cue), (x, y) = c.nodes[-1]["t"][0], c.nodes[-1]["at"][0]
+    box = f[int(y + oy):int(y + oy + tag.h), int(x + ox):int(x + ox + tag.w), :3]
+    near = lambda col: (np.abs(box - np.array(c.house.rgb(col))).max(-1) < 12).mean()  # noqa: E731
+    assert near("paper") > 0.1 and near("accent") == 0
+
+
 def test_no_type_under_the_phone_sizes_in_a_panel():
     for kind, rows in (("share", SHARE), ("step_chain", STEPS), ("fact_tile", TILE)):
         c = _comp(kind, rows, 1920, 1080, True)

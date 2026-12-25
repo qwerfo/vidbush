@@ -543,26 +543,23 @@ class Share(PhoneComp, Chart):
 
 @dataclass
 class Tag:
-    """The figure on a node: its rows in amber and in paper (amber marks only the newest node of a panel)."""
+    """The figure on a node, in paper white: amber type on the amber tint is too weak to read."""
 
-    rows: list[list[Piece]]
+    rows: list[Piece]
     gap: int
-    keep: bool  # always amber
 
     @property
     def w(self) -> int:
-        return max(r[0].w for r in self.rows)
+        return max(r.w for r in self.rows)
 
     @property
     def h(self) -> int:
-        return sum(r[0].h for r in self.rows) + self.gap * (len(self.rows) - 1)
+        return sum(r.h for r in self.rows) + self.gap * (len(self.rows) - 1)
 
-    def put(self, frame: np.ndarray, x: float, y: float, o: float, hot: float) -> None:
-        for amber, paper in self.rows:
-            if hot < 1:
-                paper.put(frame, x, y, o)
-            amber.put(frame, x, y, o * hot)
-            y += amber.h + self.gap
+    def put(self, frame: np.ndarray, x: float, y: float, o: float) -> None:
+        for p in self.rows:
+            p.put(frame, x, y, o)
+            y += p.h + self.gap
 
 
 @register(LayoutKind.step_chain)
@@ -611,13 +608,12 @@ class StepChain(PhoneComp):
             nd["t"] = [(self._tag(x, width, min(lines, 2)), c) for x, c in nd["tags"]]
 
     def _tag(self, text: str, width: float, lines: int) -> "Tag":
-        """A figure on its node. Full frame it is large with its unit under it; in a panel one line in two colours."""
+        """A figure on its node. Full frame it is large with its unit under it; in a panel one line."""
         fig = None if self.panel else split_figure(text)
         parts = [(text, 96, "Bold")] if fig is None else [(" ".join(x for x in fig[:2] if x), 96, "Black"), (fig[2], 52, "SemiBold")]
         if self.panel:
             parts = [(text, 72, "Bold")]
-        rows = [[self.piece(x, base, self.lp, w, col, width, lines) for col in ("accent", "paper")] for x, base, w in parts if x]
-        return Tag(rows, self.fs(22, 14), keep=not self.panel)
+        return Tag([self.piece(x, base, self.lp, w, "paper", width, lines) for x, base, w in parts if x], self.fs(22, 14))
 
     def _build_across(self, n: int) -> None:
         cw = min((self.bw - (n - 1) * self.arrow) / n, self.fs(540, 420))
@@ -730,7 +726,7 @@ class StepChain(PhoneComp):
                 blit(frame, w, nd["tx"] + ox, nd["ty"] - nd["p"].top + oy)
             for (tag, tc), (tx, ty) in zip(nd["t"], nd["at"]):
                 q = _ease_in(t, max(tc.appear, c.appear + wait))
-                tag.put(frame, tx + ox, ty + oy + self.fs(10, 6) * (1 - q), q, 1.0 if tag.keep else hot)
+                tag.put(frame, tx + ox, ty + oy + self.fs(10, 6) * (1 - q), q)
 
     def _badge(self, frame: np.ndarray, k: int, nd: dict[str, Any], hot: float, o: float, ox: float, oy: float) -> None:
         x, y = nd["badge"][0] + ox, nd["badge"][1] + oy
