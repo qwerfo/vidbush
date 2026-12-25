@@ -1,0 +1,165 @@
+"""Graphics proposed by the director seat and the checks that keep them true (vidbush/shots/propose.py)."""
+from __future__ import annotations
+
+from vidbush.models import LayoutKind
+from vidbush.shots import graphics as G
+from vidbush.shots import propose as P
+from vidbush.util import NullLogger
+from test_shots_placing import film
+
+
+def one(text: str, kind: str, *elements: tuple[str, str, str], **more):  # noqa: ANN003, ANN202
+    """(graphic or None, reasons) for one proposal on a one-beat script."""
+    script, nar, spans = film([text])
+    beat = script.beats()[0].id
+    item = {"beat": beat, "kind": kind, "purpose": "Shows it", "worth": 4,
+            "elements": [{"role": r, "text": t, "anchor": a} for r, t, a in elements], **more}
+    got, why = P.checked(P.Proposed(graphics=[item]), G._Reader(nar), script, None, spans)
+    return (got[0] if got else None), " ".join(why)
+
+
+def texts(g: G.Graphic) -> list[str]:
+    return [e.text for e in g.spec.elements]
+
+
+HIVE = "A summer hive holds about fifty thousand bees. By midwinter, ten thousand bees are left."
+
+
+def test_a_figure_is_written_as_it_is_spoken() -> None:
+    g, _why = one(HIVE, "bar_chart", ("bar", "Summer: 50,000", "about fifty thousand"), ("bar", "Midwinter: 10,000", "ten thousand"))
+    assert texts(g) == ["Summer: about 50,000", "Midwinter: 10,000"] and "bees" in g.spec.title.lower()
+    g, _why = one("The night fell to minus forty degrees. By noon it was ten degrees.", "bar_chart",
+                  ("bar", "Night: 40 degrees", "minus forty degrees"), ("bar", "Noon: 10 degrees", "ten degrees"))
+    assert texts(g)[0] == "Night: -40 degrees"
+
+
+def test_a_figure_nobody_says_takes_its_element_away() -> None:
+    g, why = one(HIVE, "bar_chart", ("bar", "Summer: 50,000 bees", "about fifty thousand"), ("bar", "Midwinter: 9,000 bees", "ten thousand"))
+    assert "'9,000' is not spoken" in why and g.spec.kind.value == "fact_tile" and texts(g)[0] == "About 50,000 bees"
+    g, why = one(HIVE, "fact_tile", ("value", "80% fewer bees", "ten thousand bees"))
+    assert g is None and "not spoken" in why
+
+
+def test_different_measures_are_never_one_chart() -> None:
+    g, why = one("The dam is ninety feet high. It holds forty tons of silt.", "bar_chart",
+                 ("bar", "Dam: 90 feet", "ninety feet"), ("bar", "Silt: 40 tons", "forty tons"))
+    assert g is None and "different measures" in why
+
+
+def test_labels_are_short_true_and_no_sentence() -> None:
+    for text, reason in (("The hive was very quiet then", "sentence"), ("Hives of the Loire", "not in the script"),
+                         ("Fear and silence", "nobody says")):
+        g, why = one(HIVE, "fact_tile", ("value", "50,000 bees", "fifty thousand bees"), ("label", text, "fifty thousand bees"))
+        assert reason in why and (g is None or text not in texts(g)), why
+
+
+def test_an_anchor_is_spoken_words_and_elements_follow_the_voice() -> None:
+    g, _why = one(HIVE, "bar_chart", ("bar", "Midwinter: 10,000", "ten thousand"), ("bar", "Summer: 50,000", "about fifty thousand"))
+    assert texts(g) == ["Summer: about 50,000", "Midwinter: 10,000"]
+    g, why = one(HIVE, "bar_chart", ("bar", "Midwinter: 10,000", "ten thousand"), ("bar", "Summer: 50,000", "in the long summer"))
+    assert texts(g)[0] == "Summer: about 50,000"  # the figure itself says where it belongs
+    g, why = one(HIVE, "bar_chart", ("bar", "Midwinter: 10,000", "ten thousand"), ("bar", "Summer: 70,000", "in the long summer"))
+    assert "'in the long summer' is not spoken there" in why and g.spec.kind.value == "fact_tile"  # one bar left is a tile
+
+
+def test_a_chain_needs_the_script_to_state_the_cause() -> None:
+    parts = [("cause", "Dam silted up", "the dam silted up"), ("cause", "Dry fields", "fields dried out"), ("cause", "Idle mill", "the mill had nothing")]
+    g, _why = one("Because the dam silted up, the fields dried out, and so the mill had nothing to grind.", "cause", *parts)
+    assert g.spec.kind == LayoutKind.step_chain and len(g.spec.elements) == 3
+    g, why = one("One spring the dam silted up. The fields dried out. That year the mill had nothing to grind.", "cause", *parts)
+    assert g is None and "cause" in why
+
+
+def test_a_share_keeps_its_question_only_with_an_answer() -> None:
+    g, why = one("How many of them came home by boat? Of every ten, seven came by boat.", "share", ("group", "By boat: ?", "came home by boat"))
+    assert g is None and "no graphic answers" in why
+    g, _why = one("Of every ten sailors, seven came by boat.", "share", ("group", "By boat: 7 of 10", "seven came by boat"))
+    assert texts(g) == ["By boat: 7 of 10"]
+
+
+def test_an_unknown_place_gets_no_map() -> None:
+    g, why = one("The road runs from Bergen to Qualthorpe.", "route_map", ("place", "Bergen", "from Bergen"),
+                 ("place", "Qualthorpe", "to Qualthorpe"), ("route", "Bergen to Qualthorpe by road", "to Qualthorpe"))
+    assert g is None and "known" in why
+
+
+class Seat:
+    def __init__(self, reply) -> None:  # noqa: ANN001
+        self.reply, self.asked = reply, 0
+
+    def llm_json(self, role, task, system, user, stage):  # noqa: ANN001, ANN201
+        if task != P.TASK:
+            return {"summary": "Bees."}
+        self.asked += 1
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+
+def test_answers_are_kept_and_asked_once(tmp_path) -> None:  # noqa: ANN001
+    script, _nar, _spans = film([HIVE])
+    seat = Seat({"graphics": [{"beat": "b001"}], "emotional_beats": []})
+    assert len(P.propose(script, None, seat, NullLogger(), tmp_path).graphics) == 1
+    assert len(P.propose(script, None, seat, NullLogger(), tmp_path).graphics) == 1 and seat.asked == 1
+    assert len(P.stored(tmp_path).graphics) == 1
+
+
+def test_a_dead_seat_or_a_useless_answer_changes_nothing(tmp_path) -> None:  # noqa: ANN001
+    script, nar, spans = film([HIVE])
+    today = G.plan_graphics(script, nar, spans, [])
+    for reply in (RuntimeError("down"), None, {"ideas": []}, "no"):
+        raw = P.propose(script, None, Seat(reply), NullLogger(), tmp_path)
+        assert raw == P.Proposed() and G.plan_graphics(script, nar, spans, [], proposed=raw) == today
+    assert P.propose(script, None, None, NullLogger()) == P.Proposed()
+    broken = P.Proposed(graphics=[{"beat": "b001", "kind": "share", "worth": "x"}, {"elements": 3}, {"beat": "b001", "kind": "bar_chart", "worth": 4, "elements": "x"}])
+    assert P.checked(broken, G._Reader(nar), script, None, spans)[0] == []
+
+
+def test_a_quarter_of_a_million_is_no_share_and_a_battle_no_equation() -> None:
+    g, _why = one("Of the men, over two-thirds, close to a quarter of a million, walked off.", "share",
+                  ("group", "Walked off: over two-thirds", "over two-thirds"), ("group", "Walked off: close to a quarter", "close to a quarter"))
+    assert texts(g) == ["Walked off: over 2 in 3"]
+    g, why = one("Forty bakers held off seven inspectors.", "equals", ("left", "40 bakers", "Forty bakers"), ("right", "7 inspectors", "seven inspectors"))
+    assert g is None and "equal" in why
+
+
+def test_more_than_all_others_gives_them_no_bar() -> None:
+    g, why = one("The river runs nine hundred miles, more than all other rivers of the land combined.", "bar_chart",
+                 ("bar", "The river: 900 miles", "nine hundred miles"), ("bar", "All others: 900 miles", "all other rivers"))
+    assert "takes the figure of another" in why and not any("other" in x for x in texts(g))
+
+
+def test_a_share_fills_what_is_said_first_and_counts_the_rest_once() -> None:
+    g, _why = one("About eighty percent of the farms have no well. That leaves fewer than one in five with one.", "share",
+                  ("group", "With a well: fewer than 1 in 5", "fewer than one in five"),
+                  ("rest", "No well: about 80%", "eighty percent"))
+    assert [(e.role, e.text) for e in g.spec.elements] == [("group", "No well: about 80%"), ("rest", "With a well")]
+
+
+def test_a_guess_the_words_deny_gets_no_card() -> None:
+    g, why = one("That is the record you'd swear belongs to Bergen.", "fact_tile", ("value", "Bergen", "Bergen"))
+    assert g is None and "guess" in why
+
+
+def test_a_figure_a_sentence_away_is_shown_where_it_is_spoken() -> None:
+    g, _why = one("The wall is ninety miles long. The canal beside it runs forty miles.", "bar_chart",
+                  ("bar", "Wall: 90 miles", "The canal"), ("bar", "Canal: 40 miles", "forty miles"))
+    assert texts(g) == ["Wall: 90 miles", "Canal: 40 miles"] and g.spec.elements[0].anchor.startswith("ninety")
+
+
+def test_a_quote_may_be_told_with_he_said_between() -> None:
+    assert P._quoted("Sorry the clock stopped. Sorry it rang.", "He was sorry the clock stopped. He was also sorry it rang.")
+    assert not P._quoted("Sorry the clock rang", "He was sorry the clock stopped, and it rang.")
+
+
+def test_a_bare_figure_takes_what_it_counts_from_its_words() -> None:
+    g, _why = one("Three hundred and ten thousand men were home by June.", "fact_tile", ("value", "310,000", "Three hundred and ten thousand men"))
+    assert texts(g) == ["310,000 men"]
+    g, why = one("They walked about two hundred miles in the snow.", "fact_tile", ("value", "about 200 miles", "about two hundred miles"))
+    assert g is None and "of what" in why
+
+
+def test_two_halves_under_one_heading_are_one_graphic() -> None:
+    half = [{"beat": b, "kind": "bar_chart", "heading": "Crop", "worth": w, "elements": [{"text": b}]} for b, w in (("b1", 3), ("b2", 4))]
+    got = P._joined([*half, {**half[1], "kind": "list"}], ["b1", "b2"])
+    assert [len(g["elements"]) for g in got] == [2, 1] and got[0]["worth"] == 4

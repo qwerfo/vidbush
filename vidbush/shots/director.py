@@ -25,9 +25,10 @@ from ..util import NullLogger
 from . import ideas as I
 from .assembler import FAMILY, _Assembler, ai_prompt, overlap, prompt_subject, signature  # noqa: F401 re-exported
 from .assembler import map_conflict, picture_anchor_misses, shown_graphics
-from .graphics import attach, holds, plan_graphics, spoken_values, unproven_number
+from .graphics import attach, cuts_between, holds, plan_graphics, spoken_values, unproven_number
 from .pacing import EPS, Anchor, plan_slots
 from .placing import Claims, word_slots
+from .propose import propose
 from .rules import CUE_EARLY_S, CUE_LATE_S, MG_HOLD_MAX_S
 from .seat import (OVERLAY_KINDS, SYSTEM, check_chart, director_ideas,  # noqa: F401 re-exported
                    director_prompt, validate_idea, verify_map)
@@ -61,9 +62,14 @@ def build_shotlist(project: Project, script: Script, narration: Narration, resea
     exempt = card_exempt_ranges(script, spans, profile, anchors)
     if narration.words and spans:
         cuts = scene_starts(script, spans)
-        graphics = plan_graphics(script, narration, spans, ideas, [(a.start, a.start + a.duration) for a in anchors], cuts)
+        proposed = propose(script, research, seats, log, work if work is not None and work.is_dir() else None)
+        not_shown: list[str] = []
+        graphics = plan_graphics(script, narration, spans, ideas, [(a.start, a.start + a.duration) for a in anchors], cuts,
+                                 proposed, research, not_shown)
+        log.info("graphics proposed by the director seat", proposed=len(proposed.graphics), not_shown=not_shown)
+        cuts = sorted({*cuts, *cuts_between(graphics, narration.words, cuts)})
         claims = Claims(script, narration, spans, ideas, len(ideas_of_seat(ideas, llm)), bcs)
-        slots = word_slots(total, profile, rng, claims, cuts, anchors, holds(graphics))
+        slots = word_slots(total, profile, rng, claims, cuts, anchors, holds(graphics, narration.words))
     else:  # no word timings: slots by pacing alone, ideas by beat
         claims, graphics = None, []
         slots = plan_slots(total, profile, rng, (), scene_starts(script, spans), anchors, exempt)
@@ -93,7 +99,8 @@ def build_shotlist(project: Project, script: Script, narration: Narration, resea
     if guarded:
         log.info("screen guard: repeated, crowded or unshown graphics and labels removed", shots=guarded)
     lost = attach(shots, graphics, frozenset(ctx.locked), narration.words)
-    log.info("designed graphics placed", planned=len(graphics), shown=len(graphics) - len(lost), not_shown=lost)
+    log.info("designed graphics placed", planned=len(graphics), shown=len(graphics) - len(lost), not_shown=lost,
+             purposes={g.key: [g.purpose, g.stars] for g in graphics if g.stars})
     misses = picture_anchor_misses(shots, ctx.ideas, narration.words, spans)
     log.info("pictures placed on their words", picture_shots=sum(s.type != ShotType.motion_graphic for s in shots),
              anchor_misses=len(misses))

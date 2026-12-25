@@ -5,10 +5,11 @@ from types import SimpleNamespace
 
 from vidbush.mg.layouts.jobs import make_job
 from vidbush.mg.layouts.stage import incomplete
-from vidbush.models import MotionKind, MotionSpec, Shot, ShotType, VisualIdea, Word
+from vidbush.models import LayoutElement, LayoutKind, LayoutSpec, MotionKind, MotionSpec, Shot, ShotType, VisualIdea, Word
 from vidbush.shots import graphics as G
 from vidbush.shots import ideas as I
-from vidbush.shots.report import designed, graphic_time, measure, pace
+from vidbush.shots.report import designed, measure, pace
+from vidbush.shots.report import shown as on_screen
 from test_shots_helpers import brand, profile, project
 from test_shots_placing import film
 
@@ -71,7 +72,7 @@ def test_every_kind_of_graphic_comes_from_the_words() -> None:
     assert [[e.text for e in g.spec.elements] for g in G.pair_graphics(rd)] == [["Bakers | 40", "Sailors | 350"]]
     assert [[e.text for e in g.spec.elements] for g in G.comparison_graphics(rd)] == [["Norway: 200,000", "Denmark: 900,000"]]
     assert [[e.text for e in g.spec.elements] for g in G.list_graphics(rd)] == [["Rye loaves", "Barley cakes", "Oat biscuits"]]
-    assert [(g.spec.title, g.spec.elements[0].text) for g in G.date_graphics(rd)] == [("March 1912", "Bergen"), ("June 1914", "Bergen")]
+    assert [[e.text for e in g.spec.elements] for g in G.date_graphics(rd)] == [["March 1912", "Bergen"], ["June 1914", "Bergen"]]
     (route,) = G.map_graphics(rd, [map_idea("b003")], spans)
     assert {e.role: e.text for e in route.spec.elements if e.role != "place"} == {
         "route": "Bergen to Hull by trail", "distance": "Over 600 miles"}
@@ -99,7 +100,7 @@ def test_no_graphic_types_out_the_narration() -> None:
 def test_a_name_respelled_for_the_voice_is_not_shown() -> None:
     _script, nar, _spans = film(["At the town of Vairsigh, some forty thousand bakers struck. It was quiet."])
     (g,) = G.number_graphics(G._Reader(nar))
-    assert [e.text for e in g.spec.elements] == ["40,000 bakers"] and g.spec.title == ""
+    assert [e.text for e in g.spec.elements] == ["40,000 bakers"]
 
 
 def test_a_number_nobody_says_is_not_shown() -> None:
@@ -122,8 +123,9 @@ def test_the_whole_planner_shows_every_graphic_over_a_picture_in_one_shot() -> N
     assert len(shown) >= 4 and pace(sl) >= 9
     for s in shown:
         assert s.type.value in ("footage", "image") and s.overlay is None and s.layout.presentation != "full"
-        assert graphic_time(s, nar.words)[1] >= 3.0
-        assert not incomplete(make_job(s.layout, nar.words, s.start, s.duration, {}), s.duration)
+        if not s.layout.run:
+            assert not incomplete(make_job(s.layout, nar.words, s.start, s.duration, {}), s.duration)
+    assert all(off - on >= 3.0 for on, off, _kind, _spec in on_screen(sl, nar.words))
     assert designed(sl, nar.words)["designed"] > 10
 
 
@@ -158,25 +160,25 @@ def test_a_list_may_start_inside_its_sentence_but_a_description_is_no_list() -> 
 def test_the_label_of_a_share_stays_until_its_words_are_said() -> None:
     rd = reader("The state says about eighty-two percent of its many small towns aren't served by roads.")
     g = G.number_graphics(rd)[0]
-    assert (g.spec.title, g.spec.elements[0].text) == ("82%", "Not served by roads")
+    assert [e.text for e in g.spec.elements] == ["About 82%", "Not served by roads"]
     assert g.last_end == rd.words[-1].end
 
 
 def test_a_date_with_no_place_is_no_panel() -> None:
     rd = reader("It began in May of nineteen forty. By June of nineteen forty it was over in Dover.")
-    assert [(g.spec.title, g.spec.elements[0].text) for g in G.date_graphics(rd)] == [("June 1940", "Dover")]
+    assert [[e.text for e in g.spec.elements] for g in G.date_graphics(rd)] == [["June 1940", "Dover"]]
 
 
 def label(text: str) -> tuple[str, str]:
     g = G.number_graphics(reader(text))[0]
-    return g.spec.title, g.spec.elements[0].text
+    return tuple(e.text for e in g.spec.elements)
 
 
 def test_a_number_says_what_it_counts_or_stays_off() -> None:
     assert label("Three hundred men were back in Hull.") == ("300 men", "Back in Hull")
-    assert label("They counted about a hundred forty boats off the coast.") == ("140 boats", "Off the coast")
+    assert label("They counted about a hundred forty boats off the coast.") == ("About 140 boats", "Off the coast")
     assert label("A good picker brings in two hundred pounds of cherries in a single day.") == ("200 pounds a day", "Cherries")
-    assert label("About forty percent of the state's villages aren't served by roads.") == ("40% of villages", "Not served by roads")
+    assert label("About forty percent of the state's villages aren't served by roads.") == ("About 40% of villages", "Not served by roads")
     assert not G.number_graphics(reader("The whole island would hold about twenty-nine people."))
 
 
@@ -212,7 +214,7 @@ def test_a_map_never_shows_half_of_a_list_or_a_voyage_over_land() -> None:
 
 
 def test_a_loss_is_called_a_loss_and_a_hope_is_not_called_a_fact() -> None:
-    assert label("The air force lost around a hundred and forty-five aircraft over Dunkirk.") == ("145 aircraft lost", "Over Dunkirk")
+    assert label("The air force lost around a hundred and forty-five aircraft over Dunkirk.") == ("Around 145 aircraft lost", "Over Dunkirk")
     assert label("They never lost two hundred boats off the coast.") == ("200 boats", "Off the coast")
     assert label("They hoped to rescue two hundred men off the coast.") == ("200 men", "Off the coast")
 
@@ -231,3 +233,62 @@ def test_a_measure_that_changed_is_shown_before_and_after() -> None:
     assert bars("The price rose forty dollars to three hundred dollars in one winter.") == []  # forty is the step
     assert bars("They walked forty miles to a camp of three hundred men.") == []
     assert bars("The plant grows from two feet to nine feet.") == []  # a range, nothing changed
+
+
+def test_a_minus_is_never_lost() -> None:
+    assert said("The winter air reaches minus sixty degrees at night.") == ["-60 degrees"]
+    assert said("The account stood at negative forty dollars.") in (["$-40"], ["-$40"])
+    assert label("The winter air reaches minus sixty degrees at night.")[0] == "-60 degrees"
+    values = G.spoken_values(words("The winter air reaches minus sixty degrees at night."))
+    overlay = lambda t: MotionSpec(kind=MotionKind.callout, duration=5.0, payload={"title": t})  # noqa: E731
+    assert G.unproven_number(overlay("60 degrees"), values, None)
+    assert not G.unproven_number(overlay("-60 degrees"), values, None)
+
+
+def built(on: float, worth: float, kind: LayoutKind = LayoutKind.chart, last: float = 1.0, cues: tuple = (), **more) -> G.Graphic:  # noqa: ANN003
+    return G.Graphic(spec=LayoutSpec(kind=kind, presentation="panel"), first=on, last=on + last, last_end=on + last + 0.5,
+                     worth=worth, key=f"{kind.value}:{on}", beat_id=f"b{on:03.0f}", cues=list(cues) or [on, on + last], **more)
+
+
+def test_how_much_is_shown_follows_the_data() -> None:
+    kinds = [LayoutKind.chart, LayoutKind.share, LayoutKind.route_map, LayoutKind.step_chain, LayoutKind.timeline]
+    gs = [built(5.0 + 8 * k, 3.0, kinds[k % 5]) for k in range(36)]
+    every = [float(t) for t in range(0, 300, 5)]
+
+    def share(film: G.Film) -> float:
+        return 100 * sum(g.off - g.on for g in G.choose(gs, film)) / 300
+
+    rich = share(G.Film(duration=300, low=30, high=45, rich=True, data=every, sentences=every))
+    story = share(G.Film(duration=300, low=0, high=10, sentences=every))
+    assert 30 <= rich <= 46 and story <= 11
+
+
+def test_neighbours_differ_and_a_feeling_is_left_alone() -> None:
+    film = G.Film(duration=120, low=15, high=45, sentences=[1.0], emotional=["b040"])
+    kept = G.choose([built(5, 3.0), built(20, 3.0), built(21, 2.9, LayoutKind.share), built(40, 5.0)], film)
+    assert [g.spec.kind.value for g in kept] == ["chart", "share"]
+
+
+def test_a_question_is_asked_only_when_its_answer_is_shown() -> None:
+    film = G.Film(duration=120, low=0, high=45, sentences=[1.0])
+    ask = built(5, 2.0, LayoutKind.share, asks=True)
+    answer = built(60, 3.6, LayoutKind.share, answers=ask.beat_id)
+    assert G.choose([ask, answer], film) == [ask, answer]
+    assert G.choose([ask], film) == []
+
+
+def test_a_long_graphic_goes_on_over_the_cuts_whole() -> None:
+    g = built(10, 3.6, last=9.0, cues=(10.0, 14.0, 19.0))
+    g.spec.elements = [LayoutElement(role="bar", text=f"{x}: {x}0 miles", anchor=str(x)) for x in (1, 2, 3)]
+    spoken = [Word(text=f"w{k}.", start=8 + k * 0.5, end=8.4 + k * 0.5) for k in range(40)]
+    held = G.holds([g], spoken)
+    assert 2 <= len(held) <= G.RUN_SHOTS and held[0][0] == g.on
+    assert not any(c - 0.3 < a < c + 0.8 for a, _b in held[1:] for c in g.cues)
+    shots = [Shot(id=f"s{k}", beat_id="b", start=a, end=b, duration=b - a, type=ShotType.footage, intent="Sea")
+             for k, (a, b) in enumerate([(0, 9), (9, 12.5), (12.5, 17), (17, 26)])]
+    assert not G.attach(shots, [g])
+    assert shots[0].layout is None and {s.layout.run for s in shots[1:]} == {"run01"}
+    assert all(len(s.layout.elements) == 3 for s in shots[1:])
+    bad = [Shot(id=f"s{k}", beat_id="b", start=a, end=b, duration=b - a, type=ShotType.footage, intent="Sea")
+           for k, (a, b) in enumerate([(9, 14.2), (14.2, 26)])]
+    assert "entrances" in G.attach(bad, [g])[0] and all(s.layout is None for s in bad)
