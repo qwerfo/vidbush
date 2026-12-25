@@ -196,6 +196,11 @@ def test_a_panel_never_touches_burned_in_text_and_prefers_the_place_beside_the_s
     vis = (0.0, 0.0, 1920.0, 1080.0)
     got = P.choose([text], (1100, 400), vis, 1920, 1080, allowed=("upper_right",))  # over its last letter only
     assert got.position is None and "covers text" in got.reason
+    # a panel that would otherwise be lost may cover writing in the picture, but still no face
+    sel = dict(allowed=("upper_right",), over_text=True)
+    assert P.choose([text], (1100, 400), vis, 1920, 1080, **sel).position == "upper_right"
+    face = P.Analysis([(0.7, 0.1, 0.8, 0.3)], [], flat, None)
+    assert P.choose([text, face], (1100, 400), vis, 1920, 1080, **sel).position is None
     # a subject whose edge reaches into the left third: the calmer left side loses to the clear right side
     sal, detail = flat.copy(), flat.copy()
     sal[60:210, 120:290] = 1.0

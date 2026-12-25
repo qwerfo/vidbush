@@ -132,6 +132,16 @@ def test_a_film_planned_again_keeps_what_it_found_itself(settings, old):
     assert got["https://x/own"] == 88.0 and got["https://x/good"] == 80.0
 
 
+def test_a_filler_from_another_shot_does_not_come_along_with_its_verdict(settings, old):
+    sl = ShotList.model_validate(read_json(old / "shotlist.json"))
+    sl.shots[0].candidates[0].flags = ["from_film"]
+    write_json(old / "shotlist.json", sl)
+    create(settings, "first", "second")
+    new = seed_pictures(ShotList(project_id="second", duration=8.0, shots=[
+        _shot("shot_001", 0.0, 4.0, "A water mill turning")]), project_dir(settings, "second") / "work", NullLogger())
+    assert "https://x/good" not in {c.url for c in new.shots[0].candidates}
+
+
 def test_an_ordinary_film_is_untouched(tmp_path):
     sl = ShotList(project_id="p", duration=3.0, shots=[_shot("shot_001", 0.0, 3.0, "x")])
     assert seed_pictures(sl, tmp_path, NullLogger()).shots[0].candidates == []

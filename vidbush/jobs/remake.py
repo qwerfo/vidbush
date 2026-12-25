@@ -119,6 +119,8 @@ def _shots_of(film: Path) -> Path:
 def _wanted(c: Candidate, same: bool) -> bool:
     """A made picture belongs to the subject it was made for; one refused for a defect stays refused, so it is only
     worth carrying to the shot it was refused on (it is not fetched and judged again there)."""
+    if "from_film" in c.flags:  # a filler taken from another shot: its verdict is about that shot's subject
+        return False
     if c.source == SourceKind.motion or not Path(c.local_path).is_file() or not all(Path(k).is_file() for k in c.keyframes):
         return False
     return same or (c.source not in GENERATED_SOURCES and c.reject_reason is None)
