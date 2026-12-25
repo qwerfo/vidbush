@@ -311,12 +311,17 @@ class Share(PhoneComp, Chart):
             self.mark = {"v": part or 0.0, "cue": mark[2], "text": text}
         if rest is not None and self.sep:
             self.job.missing.append("share: a rest needs parts of one whole")
-        if self.sep:
-            return self._build_bars_apart()
         for k, it in enumerate(self.items):
             it["col"] = ("accent", "accent2", "paper")[k % 3]
+        if self.sep:
+            return self._build_bars_apart()
         self.c_rest = _mix(self.house.rgb("ink"), self.c_muted, 0.62)
         (self._build_grid if self.grid else self._build_strip)(rest)
+
+    bar_px = 28
+
+    def bar_rgb(self, k: int, u: float = 0.0) -> tuple[int, ...]:
+        return self.house.rgb(self.items[k]["col"])
 
     # two or more wholes: the chart's bars, all measured against 100 percent
     def _build_bars_apart(self) -> None:

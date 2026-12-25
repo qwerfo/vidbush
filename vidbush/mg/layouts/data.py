@@ -517,12 +517,17 @@ class Chart(DataComp):
     def _value_sprites(self, base: float, floor: float) -> float:
         f = font("Bold", self.fs(base, floor))
         for k, it in enumerate(self.items):
-            col = self.c_accent if k == self.emph else self.c_paper
+            col = self.bar_rgb(k)
             it["vs"], it["vf"] = text_sprite(it["shown"], f, col) if it["shown"] else None, f
         return max((it["vs"].w for it in self.items if it["vs"] is not None), default=0)
 
+    def bar_rgb(self, k: int, u: float = 0.0) -> tuple[int, ...]:
+        """Colour of bar k and its value: one amber bar, the others paper, muted by u once the amber one stands."""
+        return self.c_accent if k == self.emph else _mix(self.c_paper, self.c_muted, u)
+
     # bars
     label_px = value_px = MIN_BODY_PX
+    bar_px = 18  # least thickness of a stacked bar
 
     def _build_stacked(self, top: Optional[float] = None) -> None:
         """Label left and value right above a bar of the full width: a panel no wider than its longest label
@@ -540,7 +545,7 @@ class Chart(DataComp):
         self.need_w(nat if nat <= 0.36 * self.job.width else
                     max(0.36 * self.job.width, max(_min2(it["lab"], fl) for it in self.items) + gx + vn))
         head = [max(it["ls"].h, it["vs"].h if it["vs"] is not None else 0) for it in self.items]
-        thin, mingap = self.fs(30, 18), self.fs(30, 13)
+        thin, mingap = self.fs(30, self.bar_px), self.fs(30, 13)
         avail = self.bh - self.title_h - sum(head) - n * self.lgap
         self.bt = max(thin, min(self.fs(72, 30), int(avail / n * 0.45)))
         gap = min(self.fs(80, 28), max(mingap, (avail - n * self.bt) / n)) if n > 1 else 0.0
@@ -636,7 +641,7 @@ class Chart(DataComp):
             # any value but zero shows a visible stub, so a tiny bar never reads as a missing one
             full = max(self.L * abs(it["v"]) / self.vmax, self.bt * (0.25 if self.stacked else 0.6) if it["v"] else 0.0)
             ln = full * ez.ease_out_cubic(ez.progress(t, c.appear, end))
-            col = self.c_accent if k == self.emph else _mix(self.c_paper, self.c_muted, u)
+            col = self.bar_rgb(k, u)
             if it["v"] < 0:
                 _fill(frame, self.x0 - self.base_w - ln + ox, it["by"] + oy, self.x0 - self.base_w + ox, it["by"] + self.bt + oy, col)
             else:
@@ -645,7 +650,7 @@ class Chart(DataComp):
                 continue
             x, y = ((it["vx"] - it["vs"].w, it["vy"]) if self.stacked else
                     (self.x0 + full + self.vgap, it["by"] + (self.bt - it["vs"].h) / 2))
-            draw_roll(frame, it["shown"], it["vf"], self.c_accent if k == self.emph else self.c_paper, x + ox, y + oy,
+            draw_roll(frame, it["shown"], it["vf"], self.bar_rgb(k), x + ox, y + oy,
                       t, c.appear + 0.1, end)
             va = ez.progress(t, end, end + 0.15)  # the true value, only once the bar has its true length
             if va > 0:
