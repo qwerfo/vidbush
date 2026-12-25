@@ -69,6 +69,7 @@ class FactTile(PhoneComp):
         weight = "Black" if self.fig else "Bold"
         f100 = font(weight, 100)
         wrapped = not self.fig and text_width(head, f100) * (self.vp if self.panel else 84) / 100 > 560
+        self.comma = "," in head
         em = (_min2(head, f100) if wrapped else text_width(head, f100)) / 100
         lo, hi = (92, 190) if self.fig else (64, 116)
         floor = max(self.vp, int(max(lo, min(hi, 520 / em)) * self.vp / PHONE_PX[0][1]))
@@ -132,7 +133,7 @@ class FactTile(PhoneComp):
                 y, used, least = q.h + g, used + 1, float(q.w)
         if self.form != 2:
             self.at.append((self.val, x, y, cue))
-            y += self.val.h
+            y += self.val.h * (1.14 if self.comma else 1.0)  # the tail of a thousands comma hangs below the figure
         else:
             used -= 1  # the figure stands beside the lines, not among them
         left = 3 - used

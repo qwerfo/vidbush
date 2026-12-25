@@ -261,9 +261,9 @@ class RouteMap(LayoutComp):
 
     @classmethod
     def panel_share(cls, spec: Any) -> tuple[float, float]:
-        """Share of the frame (w, h) as a panel: two places small, more places larger."""
+        """Share of the frame (w, h) as a panel, large enough to read the land on a phone."""
         n = sum(1 for e in spec.elements if e.role == "place")
-        return (0.34, 0.40) if n <= 2 else (0.40, 0.46) if n == 3 else (0.46, 0.52)
+        return (0.42, 0.49) if n <= 2 else (0.44, 0.51) if n == 3 else (0.46, 0.52)
 
     def make_ground(self):  # noqa: ANN201
         return None

@@ -136,7 +136,7 @@ def test_route_map_cues_and_trail_fallback():
     assert r.dashed and r.label == "674 miles"
     assert any("great circle" in n for n in job.notes)
     assert comp.route_chip_cues[0] is cues[3]
-    assert RouteMap.panel_share(spec) == (0.34, 0.40)
+    assert RouteMap.panel_share(spec) == (0.42, 0.49)
     # chips are at the type floor even in a small panel
     assert all(s.h >= 34 for s in comp.map.marker_pills if s is not None)
     frame = comp.render(0)
