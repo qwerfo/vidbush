@@ -339,6 +339,21 @@ def guess_names(text: str, keep: Optional[list[str]] = None) -> list[str]:
 _PEOPLE_NOUN = r"(?:wom[ae]n|m[ae]n|people|elders?|villagers?|hunters?|fishermen|settlers?|schoolchildren)"
 
 
+_RANK = (r"(?:general|marshal|colonel|major|captain|lieutenant|sergeant|private|admiral|commander|lord|lady|sir|king|queen|"
+         r"prince|princess|president|governor|senator|judge|doctor|professor|gen|col|capt|lt|sgt|dr|mr|mrs|miss|ms)")
+
+_SITE = (r"(?:streets?|quays?|harbou?rs?|ports?|docks?|beach(?:es)?|coast|cliffs?|islands?|castle|town|city|village|station|"
+         r"airport|airfield|waterfront|skyline|outskirts|suburbs?|railway|out)")
+
+
+def _gone_to(name: str, text: str, story: str) -> bool:
+    """A town of one word is often a surname too (Montgomery, Wellington, Jackson): it is the town only where the text
+    or the story is at, in or from it or names its street, port or cliffs, and nobody of that name has a rank."""
+    n, both = re.escape(name), f"{text}. {story}".translate(_APOS)
+    return bool(re.search(rf"\b(?:at|in|into|from|off|outside|occupied|{_SITE} of) {n}\b(?!')|\b{n} {_SITE}\b", both, re.I)) \
+        and not re.search(rf"\b{_RANK}\.? {n}\b", both, re.I)
+
+
 def places_named(text: str, story: str = "") -> list[str]:
     """Place names in text as the text writes them; a name the text or the story gives a person or an animal
     (a dog called Togo) is no place."""
@@ -350,7 +365,9 @@ def places_named(text: str, story: str = "") -> list[str]:
              and n.lower() not in geo.AMBIGUOUS and geo.norm(n) not in creatures]
     # Togo, Chad and Jordan are also given names: a country counts only where the text goes to it or is in it
     where = "|".join(sorted(geo.LOCATIVE - {"of", "and", "between"}) + ["over", "across", "northern", "southern"])
-    here = [n for n in dict.fromkeys(hits) if _contains(plain, n) and (
+    town = [n for n in hits if " " not in n and not geo.is_country(n)
+            and (n.lower() in geo.AMBIGUOUS or not geo.region_name(n))]
+    here = [n for n in dict.fromkeys(hits) if _contains(plain, n) and (n not in town or _gone_to(n, text, story)) and (
         not geo.is_country(n) or re.search(rf"\b(?:{where}) (?:the )?{re.escape(n)}\b", plain, re.I))]
     # "Dover 1940": the narration that says "at Dover" settles what the shot's own words leave open
     return here or ([n for n in places_named(story) if _contains(plain, n)] if story else [])
