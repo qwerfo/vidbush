@@ -34,6 +34,7 @@ CHUNK_BEATS = 12
 WORKERS = 4
 TIMEOUT_S = 300.0
 TILE_WORDS = 5  # what a tile shows large
+ANCHOR_WORDS = 8  # a figure spoken later than this after the anchor comes on with its own words
 LABEL_WORDS = 8  # a label holds at most this many words
 COPIED_WORDS = 4  # and at most this many narration words in a row, figures and names apart
 WORTH = {5: 5.0, 4: 3.6, 3: 2.3, 2: 0.9}  # on the scale of the graphics code reads itself (graphics.py)
@@ -727,6 +728,8 @@ def _one(item: dict[str, Any], ck: _Checker, rd: G._Reader, spans: dict[str, tup
         if why and (near := _true_figures(text, wide, lo, facts))[1] and not near[2]:  # spoken a sentence away: shown there
             true, used, why = near
             lo, hi = used[-1].lo, used[-1].hi
+        if used and (last := max(used, key=lambda u: u.lo)).lo - lo > ANCHOR_WORDS:
+            lo, hi = last.lo, last.hi  # never on screen seconds before it is spoken
         true = _letters(true)
         mine = 0 if role == "group" else -1  # '7 of 10': the part; '1990: 50': the amount
         if not why and used and role in ("bar", "point", "group") and any(vs and vs[mine].lo == used[mine].lo for vs in numbers):

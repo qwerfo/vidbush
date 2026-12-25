@@ -239,3 +239,10 @@ def test_a_cited_figure_is_exact_and_in_its_own_unit() -> None:
     for text, holds in (("Length: 1,250 miles", True), ("Length: 1,250 feet", False), ("Length: 1,255 miles", False),
                         ("Length: 1.25 miles", False), ("Standing: 38%", True), ("Standing: 38 miles", False), ("Cost: $38", False)):
         assert (P._true_figures(text, [], 0, facts)[2] == "") is holds, text
+
+
+def test_a_figure_never_comes_before_it_is_spoken() -> None:
+    g, _why = one("The old wall by the river that the farmers built in spring runs ninety miles.", "fact_tile",
+                  ("value", "90 miles", "The old wall"), ("label", "The old wall", "The old wall"))
+    value = next(e for e in g.spec.elements if e.role == "value")
+    assert value.anchor.startswith("ninety")
