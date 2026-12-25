@@ -46,8 +46,8 @@ def test_a_run_is_one_panel_in_the_same_place_over_every_cut(tmp_path, monkeypat
     assert a.overlay_path and b.overlay_path and c.overlay_path, json.dumps([s.layout_notes for s in sl.shots])
     assert a.layout_at > 0 and b.layout_at == c.layout_at == 0  # it enters once
     fa, fb, fc = (_frames(s.overlay_path) for s in sl.shots)
-    assert len(fa) == round((3.0 - a.layout_at) * 10) and len(fb) == 20  # each part ends exactly at the cut
-    for before, after in ((fa[-1], fb[0]), (fb[-1], fc[0])):
+    assert len(fa) == round((3.0 - a.layout_at) * 10) + 2 and len(fb) == 22  # a part ends two unseen frames past its cut
+    for before, after in ((fa[-3], fb[0]), (fb[-3], fc[0])):
         assert before[..., 3].max() > 250 and after[..., 3].max() > 250  # no fade at a cut
         assert np.abs(before[..., 3].astype(int) - after[..., 3]).mean() < 4  # and no jump
     assert short_graphics(sl, ctx.settings) == [] and len(graphic_spans(sl, ctx.settings)) == 3
@@ -70,3 +70,11 @@ def test_a_kind_takes_the_place_it_belongs_in_only_when_that_is_nearly_as_calm()
     assert choose([Analysis(detail=calm)], **a).position == "lower_left"
     calm[150:, :240] = 0.9
     assert choose([Analysis(detail=calm)], **a).position != "lower_left"
+
+
+def test_every_shot_beneath_a_run_is_read(tmp_path, monkeypatch):
+    sl, _, ctx = _film(tmp_path)
+    read = []
+    monkeypatch.setattr(stage, "underlying_frames", lambda shot, *a, **k: read.append(shot.id) or [])
+    stage._frames_beneath(sl.shots, [0.5, 5.4], ctx)  # it stands 0.4 s on the last one
+    assert read == ["s0", "s1", "s2"]

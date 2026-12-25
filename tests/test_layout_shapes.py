@@ -19,7 +19,7 @@ def _area(name):
     return total
 
 
-@pytest.mark.parametrize("name, km2", [("Texas", 695_000), ("Alaska", 1_600_000), ("France", 549_000), ("Portugal", 90_000),
+@pytest.mark.parametrize("name, km2", [("Texas", 695_000), ("Alaska", 1_600_000), ("France", 549_000), ("Portugal", 90_000), ("Norway", 385_000),
                                        ("the lower 48", 7_800_000)])
 def test_outlines_have_their_true_area(name, km2):  # one crosses the date line, one has a far off territory
     assert _area(name) == pytest.approx(km2, rel=0.12)
@@ -44,3 +44,8 @@ def test_the_second_outline_comes_on_its_word_and_an_unknown_name_is_incomplete(
     job = _job("Atlantis")
     cls(job, 800, 500, True)
     assert "no outline" in job.missing[0]
+
+
+@pytest.mark.parametrize("name", ["England", "Georgia", "United States", "the USA"])
+def test_a_name_whose_shape_would_be_another_place_has_no_outline(name):
+    assert outline_km(name) is None

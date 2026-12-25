@@ -353,6 +353,8 @@ def region_bbox(name: str) -> Optional[tuple[float, float, float, float]]:
 
 MAIN_PART_NAMES = {norm(n) for n in ("lower 48", "lower 48 states", "lower forty-eight states", "lower forty-eight", "contiguous United States",
                                      "continental United States")}  # said for a country without its far off parts
+PART_OF = {norm("England")}  # the data has only the larger country it is an alias for
+WHOLE_SHARE = 0.85  # an outline drawn under a country's name shows at least this share of its area
 EARTH_KM = 6371.0
 ISLE_SHARE = 0.0003  # an outline keeps islands of at least this share of the largest part
 ISLE_GAP_KM = 350.0  # that lie this near a part already kept: an island chain stays, a far off territory does not
@@ -363,6 +365,8 @@ def outline_km(name: str) -> Optional[tuple[np.ndarray, ...]]:
     """The outer rings of a country, state or province in kilometres (x east, y south), on an equal area
     projection centred on it, so two outlines at one scale compare truly. None for a name without a shape."""
     said = norm(name).removeprefix("the ")
+    if said in PART_OF or (is_country(said) and said in admin1()):  # a part said for the whole, or two places by one name
+        return None
     region = region_name(US if said in MAIN_PART_NAMES else name)
     if region is None:
         return None
@@ -398,6 +402,9 @@ def outline_km(name: str) -> Optional[tuple[np.ndarray, ...]]:
         near = [p for p in left if any(max(p[:, 0].min() - b[2], b[0] - p[:, 0].max(), p[:, 1].min() - b[3],
                                            b[1] - p[:, 1].max()) <= ISLE_GAP_KM for b in boxes)]
         if not near:
+            whole = sum(area(flat(r, lon0, lat0)) for r in rings)
+            if sum(map(area, kept)) < WHOLE_SHARE * whole and said not in MAIN_PART_NAMES:
+                return None  # the main part alone would pass for the whole country
             return tuple(kept)
         kept += near
         left = [p for p in left if not any(p is n for n in near)]

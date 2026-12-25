@@ -50,6 +50,7 @@ SAMPLES = 4  # frames of the underlying picture read for placement
 LIKES = {LayoutKind.name_card: ("lower_left", "lower_right"), LayoutKind.equals_card: ("lower_right", "lower_left"),
          LayoutKind.fact_tile: ("left_centre", "right_centre"), LayoutKind.step_chain: ("right_centre", "upper_right"),
          LayoutKind.share: ("upper_right", "upper_left"), LayoutKind.size_grid: ("upper_right", "upper_left")}
+SPARE = 2  # frames a part of a run runs on past its cut (never seen), so the panel cannot blink off before it
 PANEL_SHRINK = (0.85, 0.72)  # smaller sizes tried when no position clears the picture at the preferred size
 
 
@@ -496,12 +497,14 @@ def _render_run(run: list[Shot], job: LayoutJob, pres: str, previous: str, out_d
         return 0.0
     opens = round(plan_start(run[0], job) * fps)  # frames after the first shot's start
     total = max(1, round(job.duration * fps))
-    cuts = [round((s.start - start0) * fps) - opens for s in run] + [round((run[-1].end - start0) * fps) - opens]
+    # the film's own frame grid (render.cache.frame_span): a cut counted from the run's start could be a frame off
+    cuts = [round(t * fps) - round(start0 * fps) - opens for t in [s.start for s in run] + [run[-1].end]]
     key = _key(job, plan)
     parts = []
     for i, s in enumerate(run):
         a, b = max(0, cuts[i]), min(total, cuts[i + 1])
         if b > a:  # the panel is on screen in this shot
+            b = min(total, b + SPARE)
             parts.append((s, out_dir / f"layout_{key}_{a}_{b}.mov", a, b, max(0, -cuts[i]) / fps))
     secs = 0.0
     if not all(p[1].exists() for p in parts):
@@ -578,8 +581,8 @@ def _fits(job: LayoutJob, size: tuple[float, float]) -> bool:
 
 
 def _frames_beneath(shots: list[Shot], times: list[float], ctx: Any) -> list[np.ndarray]:
-    """The pictures beneath a panel at times (seconds after the first shot's start), two at least of each shot
-    it goes on over."""
+    """The pictures beneath a panel at times (seconds after the first shot's start); over several shots times is
+    (from, to) and each shot in it is read twice."""
     if len(shots) == 1:
         return underlying_frames(shots[0], ctx.profile, ctx.settings, times)
     lo, hi, t0 = times[0], times[-1], shots[0].start
@@ -622,7 +625,8 @@ def _plan_panel(shots: list[Shot], job: LayoutJob, pres: str, previous: str,
     else:
         lo = 0.0
     hi = job.duration if pres != "panel_then_expand" else min(job.duration, change if change < NEVER else job.duration)
-    times = [start + lo + (hi - lo) * (k + 0.5) / SAMPLES for k in range(SAMPLES)]
+    times = [start + lo + (hi - lo) * (k + 0.5) / SAMPLES for k in range(SAMPLES)] if len(shots) == 1 else \
+        [start + lo, start + hi]
     frames = _frames_beneath(shots, times, ctx)
     visible = job.frame.visible(W, H)
     if not frames:

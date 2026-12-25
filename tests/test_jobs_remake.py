@@ -97,3 +97,22 @@ def test_verdicts_follow_the_subject_and_other_pictures_are_judged_again(setting
 def test_an_ordinary_film_is_untouched(tmp_path):
     sl = ShotList(project_id="p", duration=3.0, shots=[_shot("shot_001", 0.0, 3.0, "x")])
     assert seed_pictures(sl, tmp_path, NullLogger()).shots[0].candidates == []
+
+
+def test_a_verdict_brought_along_survives_a_resume_and_not_a_forced_judge(settings, old):
+    from vidbush.jobs.stages import clear_verdicts
+    create(settings, "first", "second")
+    shot = _shot("shot_001", 0.0, 4.0, "A water mill turning")
+    sl = ShotList(project_id="second", duration=8.0, shots=[shot])
+    seed_pictures(sl, project_dir(settings, "second") / "work", NullLogger())
+    clear_verdicts(sl, forced=False)
+    assert {c.score for c in shot.candidates} == {80.0, 0.0, 75.0}  # the made picture is not paid for again
+    clear_verdicts(sl)
+    assert {c.score for c in shot.candidates} == {None} and len(shot.candidates) == 2
+
+
+def test_a_film_that_never_got_a_plan_is_refused_and_leaves_no_folder(settings, old):
+    (old / "work" / "director_plan.json").unlink()
+    with pytest.raises(ValueError, match="never got as far"):
+        create(settings, "first", "second")
+    assert not project_dir(settings, "second").exists()

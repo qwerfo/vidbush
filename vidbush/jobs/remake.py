@@ -22,6 +22,7 @@ IDEAS = "stored_ideas.json"  # read by shots.seat.director_ideas instead of aski
 SPOKEN = ("intake", "research", "outline", "script", "narration")
 COPIED = ("script.json", "script_summary.json", "source_notes.json", "narration.json", "research.json",
           "outline.json", "profile_override.json")
+CARRIED = "verdict_of_earlier_film"  # candidate flag: scored for this very subject there
 SAME_WORDS = 0.6  # share of a new shot the earlier shot must cover before its pictures are looked at for it
 
 
@@ -38,6 +39,9 @@ def create(settings: Settings, old_id: str, new_id: str, refuse: list[str] | Non
     late = [s for s in SPOKEN if old.stages[s].status not in (StageStatus.done, StageStatus.skipped)]
     if late:
         raise ValueError(f"{old_id} has no finished {late[0]}")
+    for need in (src / "work" / "director_plan.json", _shots_of(src)):
+        if not need.exists():
+            raise ValueError(f"{old_id} never got as far as {need.name}: there is nothing to take over")
     paths = make_paths(root)
     work, old_work = Path(paths.work), src / "work"
     shutil.copytree(src / "inputs", root / "inputs")
@@ -75,7 +79,7 @@ def seed_pictures(shotlist: ShotList, work: Path, log: Any) -> ShotList:
         return shotlist
     note = read_json(Path(work) / FILE)
     refuse = set(note.get("refuse") or [])
-    old = ShotList.model_validate(read_json(Path(note["from"]) / "shotlist.json"))
+    old = ShotList.model_validate(read_json(_shots_of(Path(note["from"]))))
     kept = judged = 0
     for s in shotlist.shots:
         seen: set[tuple[str, float]] = {(c.url or c.local_path, round(c.in_point, 1)) for c in s.candidates}
@@ -95,6 +99,12 @@ def seed_pictures(shotlist: ShotList, work: Path, log: Any) -> ShotList:
     return shotlist
 
 
+def _shots_of(film: Path) -> Path:
+    """The finished film's shot list, else the last one of a film that stopped before its assembly."""
+    done = film / "shotlist.json"
+    return done if done.exists() else film / "work" / "shotlist.json"
+
+
 def _wanted(c: Candidate, same: bool) -> bool:
     """A made picture belongs to the subject it was made for; one refused for a defect stays refused, so it is only
     worth carrying to the shot it was refused on (it is not fetched and judged again there)."""
@@ -104,5 +114,6 @@ def _wanted(c: Candidate, same: bool) -> bool:
 
 
 def _for_shot(c: Candidate, s: Shot, same: bool) -> Candidate:
-    fresh = {} if same else {"score": None, "judge_reason": "", "reject_reason": None}
+    fresh = {"flags": [*dict.fromkeys([*c.flags, CARRIED])]} if same and c.score is not None else {} if same else {
+        "score": None, "judge_reason": "", "reject_reason": None}
     return c.model_copy(deep=True, update={"id": f"{s.id}_{c.source.value}_r{len(s.candidates)}", **fresh})

@@ -145,7 +145,7 @@ def stage_judge(ctx: StageContext) -> list[str]:
     # from the reply cache when nothing changed, so a new judge prompt or model never meets old verdicts
     later = ctx.extra.get("resumable") and "judged_ahead" not in ctx.extra and not is_clause_classic(ctx.profile)
     if "judge" in ctx.extra.get("forced", ()) or (later and ctx.snapshot_used()):
-        clear_verdicts(shotlist)
+        clear_verdicts(shotlist, forced="judge" in ctx.extra.get("forced", ()))
     if is_clause_classic(ctx.profile):
         from ..judge.clause_classic import judge_clauses as judge_and_select  # noqa: F811
     shotlist = apply_trim(judge_and_select(shotlist, ctx), ctx)
@@ -257,12 +257,17 @@ def audit_at_end(ctx: StageContext) -> list[str]:
     return [str(ctx.root / "audit" / "audit.md")]
 
 
-def clear_verdicts(shotlist: ShotList) -> None:
+def clear_verdicts(shotlist: ShotList, forced: bool = True) -> None:
     """Forget judge verdicts so a forced judge stage scores every real candidate again (unchanged prompts
-    come back from the reply cache at no cost). Generated candidates are dropped: judge makes them anew."""
+    come back from the reply cache at no cost). Generated candidates are dropped: judge makes them anew. What an
+    earlier film brought with its verdict (jobs/remake.py) is only forgotten when forced."""
+    from .remake import CARRIED
+
+    def kept(c: Any) -> bool:
+        return not forced and CARRIED in c.flags
     for shot in shotlist.shots:
-        shot.candidates = [c for c in shot.candidates if c.source.value not in ("ai_image", "ai_video", "motion")]
-        for c in shot.candidates:
+        shot.candidates = [c for c in shot.candidates if kept(c) or c.source.value not in ("ai_image", "ai_video", "motion")]
+        for c in (c for c in shot.candidates if not kept(c)):
             c.score, c.judge_reason, c.reject_reason = None, "", None
         shot.selected, shot.judge_score, shot.judge_notes, shot.attempts = None, None, "", 0
 
