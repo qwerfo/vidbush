@@ -116,7 +116,8 @@ def test_a_portrait_shows_the_named_person_alone_and_large():
         return s.layout
     full = card("Ann Reed, a face")
     assert [(e.role, e.picture) for e in full.elements][0] == ("portrait", "shot_000_local_1")
-    for title in ("Ann Reed", "A face", "Ann Reed statue, face", "Ann Reed and a friend, face face"):
+    assert card("A face") is None  # the name would stand under somebody else
+    for title in ("Ann Reed", "Ann Reed statue, face", "Ann Reed and a friend, face face"):
         panel = card(title)
         assert panel.presentation == "panel" and [e.role for e in panel.elements] == ["name", "role"], title
 
@@ -149,6 +150,27 @@ def test_a_number_over_several_shots_is_a_panel_on_all_of_them_or_on_none(bare):
         shots[1].selected, shots[1].candidates = None, []
     complete(*shots)
     assert [s.layout and (s.layout.kind, s.layout.presentation, s.layout.run) for s in shots] == [None if bare else (K.fact_tile, "panel", "r1")] * 2
+
+
+@pytest.mark.parametrize("title, kept", [("A face: Gunnar Kaasen", False), ("A face: Leonhard Seppala", True), ("A dog sled", True)])
+@pytest.mark.parametrize("run", ["", "r1"])
+def test_a_name_never_lies_over_the_face_of_somebody_else(title, kept, run):
+    card = [El(role="name", text="Leonhard Seppala", anchor="Seppala")]
+    shots = [laid(shot(i, 30.0 + 4 * i, 4.0, [pic(f"shot_00{i}", 1 + i, t)]), K.name_card, *card, run=run, presentation=p)
+             for i, (t, p) in enumerate((("A dog sled", "panel" if run else "full"), (title, "panel" if run else "full")))]
+    complete(*shots)
+    assert (shots[1].layout is not None) is kept and (shots[0].layout is not None) is (kept or not run)
+    if kept:  # a repair puts somebody else's portrait under the panel
+        shots[1].candidates[0].title = "A face: Gunnar Kaasen"
+        assert "somebody else" in complete(*shots)[shots[1].id] and shots[1].layout is None
+
+
+def test_a_page_over_several_shots_is_a_panel_on_all_of_them(monkeypatch):
+    monkeypatch.setattr(C, "is_page", lambda c, lay: c.title == "A letter")
+    shots = [laid(shot(i, 30.0 + 4 * i, 4.0, [pic(f"shot_00{i}", 1 + i, t)]), K.document_focus, El(role="quote", text="x", anchor="x"),
+                  run="r1") for i, t in enumerate(("A letter", "A street", "A field"))]
+    complete(*shots)
+    assert [(s.layout.presentation, s.layout.elements[0].picture) for s in shots] == [("panel", "shot_000_local_1")] * 3
 
 
 def words(text: str, start: float, end: float) -> list[Word]:
