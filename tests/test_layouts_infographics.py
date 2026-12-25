@@ -96,8 +96,11 @@ def test_a_part_without_a_size_is_refused_but_a_question_stays_an_outline():
     assert _comp("share", [("group", "Back: many")]).job.missing
     c = _comp("share", [("group", "Back: ?")], panel=True)
     f = c.render(int(3 * FPS))
-    y, x = int(c.cy + c.ch / 2 + c.dy), int(c.x0 + c.L / 2 + c.dx)
-    assert not c.job.missing and f[y, x, :3].max() < 60 < f[int(c.cy + c.dy) + 1, x, :3].max()
+    ox, oy = c.off(3)
+    x, y = int(c.x0 + ox), round(c.cy + oy)
+    edge = f[y + 1, x + 2:x + int(c.L) - 2, 0].astype(int)
+    assert not c.job.missing and f[int(y + c.ch / 2), int(x + c.L / 2), :3].max() < 60
+    assert 0.35 < (edge > 120).mean() < 0.65 and (np.diff((edge > 120).astype(int)) > 0).sum() > 5  # dashes, not a line
 
 
 def test_a_chain_runs_across_when_short_and_down_when_long():

@@ -458,17 +458,28 @@ class Share(PhoneComp, Chart):
             _fill(frame, x + self.cw * u0 + ox, y + oy, x + self.cw * u1 + ox, y + self.ch + oy, col, op)
             k += 1
 
+    def _dashed(self, frame: np.ndarray, x0: float, y0: float, x1: float, y1: float, o: float) -> None:
+        """A broken outline with a dash at every corner."""
+        lw, dash = self.fs(4, 3), self.fs(24, 15)
+        X, Y, w, h = round(x0), round(y0), round(x1 - x0), round(y1 - y0)  # whole pixels: the drift must not make dashes flicker
+        for level, along, across in ((True, w, h), (False, h, w)):
+            n = max(2, round((along / dash + 1) / 2))
+            u = along / (2 * n - 1)
+            for k in range(n):
+                a, b = round(2 * k * u), round((2 * k + 1) * u)
+                for c in (0, across - lw):
+                    r = (a, c, b, c + lw) if level else (c, a, c + lw, b)
+                    _fill(frame, X + r[0], Y + r[1], X + r[2], Y + r[3], self.c_paper, o)
+
     def _draw_whole(self, frame: np.ndarray, t: float, ox: float, oy: float) -> None:
         g = _ease_in(t, self.t0, 0.5)
         asked = [it for it in self.items if it["asked"]]
-        if asked:  # a question: the parts stand empty, only their outline
-            lw = max(2, self.fs(4, 3))
-            for k in range(self.cells):
-                x, y = self._cell(k)
-                x, y = x + ox, y + oy
-                for r in ((x, y, x + self.cw, y + lw), (x, y + self.ch - lw, x + self.cw, y + self.ch),
-                          (x, y, x + lw, y + self.ch), (x + self.cw - lw, y, x + self.cw, y + self.ch)):
-                    _fill(frame, *r, self.c_paper, 0.62 * g)
+        if asked:  # a question: the whole stands empty in a broken outline, not known yet
+            if self.cells > 1:
+                self._span(frame, 0.0, 1.0, self.c_paper, 0.13 * g, ox, oy)
+            m = self.fs(12, 8) if self.cells > 1 else 0
+            (x0, y0), (x1, y1) = self._cell(0), self._cell(self.cells - 1)
+            self._dashed(frame, x0 - m + ox, y0 - m + oy, x1 + self.cw + m + ox, y1 + self.ch + m + oy, 0.8 * g)
         else:
             self._span(frame, 0.0, 1.0, self.c_paper, 0.13 * g, ox, oy)
         a = 0.0
@@ -536,6 +547,10 @@ class Share(PhoneComp, Chart):
         if not self.items or t < self.t0:
             return
         (self._draw_bars if self.sep else self._draw_whole)(frame, t, ox, oy)
+        for it in self.items if self.sep else ():
+            if it["asked"] and t >= it["cue"].appear:
+                self._dashed(frame, self.box[0] + ox, it["by"] + oy, self.box[2] + ox, it["by"] + self.bt + oy,
+                             0.8 * _ease_in(t, it["cue"].appear))
         self._draw_mark(frame, t, ox, oy)
 
 
