@@ -395,7 +395,7 @@ def test_mock_roles_from_packaging_reach_the_qa_report(make_ctx):
     report.mock_used = []
     write_json(ctx.root / "qa_report.json", report)
     ctx.seats.mock_roles.add("image")  # a thumbnail fell back to mock after build_qa
-    qa.refresh_mock_used(ctx)
+    qa.refresh_report(ctx)
     used = read_json(ctx.root / "qa_report.json")["mock_used"]
     assert "image" in used and used == sorted(used)
     assert "Mock seats: " in (ctx.root / "qa_report.md").read_text(encoding="utf-8")

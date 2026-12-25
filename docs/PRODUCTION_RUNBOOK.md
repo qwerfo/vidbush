@@ -24,8 +24,9 @@ Measured on the night of 24 December 2026 on the laptop, everything on C:, class
 | Tile audit (inside packaging) | not run | 1.27 USD, not counted by the cost cap |
 | Total | about 3 h 50 min of work, 4.01 USD | 1 h 47 min, 3.68 USD |
 
-- **The cost cap does not include the tile audit.** Its cost is only in `audit/audit_cost_report.json`; allow about
-  1.30 USD on top of the cap for a 7.5 minute film.
+- **The cost cap includes the tile audit** (since 25 December; the two films above ran before that). Allow about
+  1.30 USD for it in the cap of a 7.5 minute film. When the cap is reached during the audit the film is still finished;
+  `python -m vidbush audit <id>` completes the numbers later.
 - Dunkirk was made with `max_candidates: 2` (the default is 8) and no paid web image search. That is why it was fast
   and small, and very likely why 47 percent of it is AI pictures. Use the default for a film you want to publish.
 - The film itself needs about 11 GB while it is made: 6.4 GB downloaded, the rest pictures, clips and the video.

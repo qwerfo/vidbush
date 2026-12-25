@@ -78,7 +78,7 @@ output/<id>/
     audit.jsonl             one row per 2 s tile, appended as each finishes, compacted to the latest row per tile
     audit.md                the six numbers against the benchmark and targets, then the ten worst stretches
     audit_summary.json      the six numbers, tile counts, video, model, cost (read by QA, acceptance, batch report)
-    audit_cost_report.json  the audit's own cost report (never the project's cost_report.json)
+    audit_cost_report.json  cost of `vidbush audit`; the audit inside a run is in cost_report.json
     tiles/                  frames t<ms>.jpg, plus video.json (identity of the video the frames came from)
   work/
     research.json outline.json script.json narration.json director_plan.json

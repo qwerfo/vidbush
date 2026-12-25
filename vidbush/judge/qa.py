@@ -864,17 +864,18 @@ def _mock_roles(ctx: Any) -> set[str]:
     return set(getattr(ctx.seats, "mock_roles", set())) | {e.role for e in ctx.tracker.report.entries if e.mock}
 
 
-def refresh_mock_used(ctx: Any) -> None:
-    """Add the roles that fell back to mock after build_qa (packaging: titles, thumbnails) to qa_report, so
-    final_status still sees them. Only mock_used and its markdown line change."""
+def refresh_report(ctx: Any) -> None:
+    """Bring into qa_report what came after build_qa in packaging, without a paid call: the roles that fell back
+    to mock (titles, thumbnails), so final_status still sees them, and the tile audit's six numbers."""
     path = ctx.root / "qa_report.json"
     if not path.exists():
         return
     report = QAReport.model_validate(read_json(path))
     mocks = sorted(set(report.mock_used) | _mock_roles(ctx))
-    if mocks == report.mock_used:
+    audit = load_audit(ctx.root)
+    if mocks == report.mock_used and audit == report.audit:
         return
-    report.mock_used = mocks
+    report.mock_used, report.audit = mocks, audit
     write_json(path, report)
     (ctx.root / "qa_report.md").write_text(with_sound(render_markdown(report, intro_offset(ctx)), ctx,
                                                  intro_offset(ctx)), encoding="utf-8")

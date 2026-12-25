@@ -354,6 +354,8 @@ def run_audit(video: Path, words: list[core.Word], out: Path, vision: VisionFn, 
     try:
         with ThreadPoolExecutor(max_workers=max(1, workers)) as pool, path.open("a", encoding="utf-8") as fh:
             for i, fut in enumerate(as_completed([pool.submit(one, t) for t in todo]), 1):
+                if fut.exception():  # the cost cap or a cheap seat down: the tiles not started yet are dropped
+                    pool.shutdown(wait=False, cancel_futures=True)
                 row = fut.result()
                 done[row["t"]] = row
                 fh.write(json.dumps(row, ensure_ascii=False) + "\n")
