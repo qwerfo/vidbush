@@ -331,8 +331,8 @@ class Share(PhoneComp, Chart):
             self.need[1] += self.under + p.h + self.fs(12, 9)
             self.used_h += self.under + p.h + self.fs(12, 9)
 
-    def _rows(self, width: float, stacked: bool, k: float = 1.0) -> float:
-        """The figure of every group in its own colour with its label right of it (or under it); returns the height."""
+    def _rows(self, width: float) -> float:
+        """The figure of every group in its own colour with its label right of it; returns the height."""
         n = len(self.items)
         vf = 104 if n == 1 else self.vp
         gx, y, needs, qg = self.fs(34, 22), 0.0, [], self.fs(24, 14)
@@ -340,27 +340,27 @@ class Share(PhoneComp, Chart):
             qual, head, unit = split_figure(it["shown"]) or ("", it["shown"], "")
             it["q"] = self.piece(qual, 60, self.lp, color=it["col"], max_w=width) if qual else None
             it["qw"] = it["q"].w + qg if qual else 0
-            it["p"] = self.piece(f"{head} {unit}".strip(), k * {1: 230, 2: 150, 3: 120}.get(n, 100), vf, "Black", it["col"],
+            it["p"] = self.piece(f"{head} {unit}".strip(), {1: 230, 2: 150, 3: 120}.get(n, 100), vf, "Black", it["col"],
                                  max(1.0, width - it["qw"]), 1, tracking_em=-0.01)
             it["fw"] = it["qw"] + it["p"].w
         self.figw = max(it["fw"] for it in self.items)
-        vw = 0 if stacked else self.figw + gx
+        vw = self.figw + gx
         fl = font("Medium", self.fs(self.lp, self.lp))
         for it in self.items:
             it["y"] = y
-            it["l"] = self.piece(it["lab"], 60 * k, self.lp, max_w=max(1.0, width - vw), lines=2) if it["lab"] else None
+            it["l"] = self.piece(it["lab"], 60, self.lp, max_w=max(1.0, width - vw), lines=2) if it["lab"] else None
             one = text_width(it["lab"], fl)
             needs.append(one if one <= 0.17 * self.job.width else max(_min2(it["lab"], fl), one / 1.8))
             lh = it["l"].h if it["l"] else 0
-            it["rh"] = it["p"].h + self.fs(24 * k, 16) + lh if stacked else max(it["p"].h, lh)
-            y += it["rh"] + (self.fs(70 * k * k, 26) if stacked else self.fs(38, 26))
+            it["rh"] = max(it["p"].h, lh)
+            y += it["rh"] + self.fs(38, 26)
         self.need_w(self.figw + gx + max(needs) + 4)
-        self.vw, self.under_v = vw, stacked
-        return y - (self.fs(70 * k * k, 26) if stacked else self.fs(38, 26))
+        self.vw = vw
+        return y - self.fs(38, 26)
 
     def _build_strip(self, rest: Any) -> None:
         top = self.box[1] + self.title_h
-        h = self._rows(self.bw, False)
+        h = self._rows(self.bw)
         self.need_w(max(0.25 * self.job.width, self.n * self.fs(44, 34) if self.n else 0))
         self.rx = self.box[0]
         self.ry = top
@@ -399,32 +399,39 @@ class Share(PhoneComp, Chart):
         if self.mark:
             p = self.mark["p"] = self.piece(self.mark["text"], 52, self.lp, max_w=0.2 * self.bw, lines=2, align="right")
             lw = p.w + self.fs(70, 40)
-        gx = self.fs(110, 50)
+        gx = self.fs(80, 44)
         self.cells = 100
         self.cgap = side * 0.014
         self.cw = self.ch = (side - 9 * self.cgap) / 10
-        colw = self.bw - side - gx - lw
-        for k in (1.0, 0.85, 0.72):  # the column beside the grid is never taller than the grid
-            h = self._rows(min(colw, 0.36 * self.bw), True, k)
-            if rest is not None:
-                p = self.piece(rest[1].text, 60 * k, self.lp, color="soft", max_w=min(colw, 0.36 * self.bw), lines=2)
-                self.rest = {"p": p, "cue": rest[2], "y": h + self.fs(90 * k * k, 30)}
-                h = self.rest["y"] + p.h
-            if h <= side:
-                break
-        wide = max([self.figw] + [it["l"].w for it in self.items if it["l"]]
-                   + ([self.rest["p"].w] if self.rest else []))
-        self.used_w, self.used_h = lw + side + gx + wide, self.title_h + side
         self.x0, self.cy, self.side = self.box[0] + lw, self.box[1] + self.title_h, side
-        self.rx, self.ry = self.x0 + side + gx, self.cy + max(0.0, (side - h) / 2)
-        if h > side:
-            self.ok = False
+        self.rx, self.ry = self.x0 + side + gx, self.cy
+        self._rows(max(1.0, self.bw - side - gx - lw))
+        rows, a = [], 0.0  # (thing with "y", its height, the middle of its band)
+        for it in self.items:
+            rows.append((it, it["rh"], (a + it["v"] / 2) * side))
+            a += it["v"]
+        if rest is not None:
+            p = self.piece(rest[1].text, 60, self.lp, color="soft", max_w=max(1.0, self.bw - side - gx - lw - self.vw), lines=2)
+            self.rest = {"p": p, "cue": rest[2], "x": self.rx + self.vw}
+            rows.append((self.rest, p.h, (a + 1) / 2 * side))
+        g, low = self.fs(30, 20), 0.0
+        for thing, h, mid in rows:  # each line level with its band; thin bands push the next line down, never into it
+            thing["y"] = max(low, mid - h / 2)
+            low = thing["y"] + h + g
+        high = side
+        for thing, h, _mid in reversed(rows):
+            thing["y"] = min(thing["y"], high - h)
+            high = thing["y"] - g
+        self.ok = self.ok and high >= -g - 1
         if self.rest:
-            self.rest["x"], self.rest["y"] = self.rx, self.ry + self.rest["y"]
+            self.rest["y"] += self.cy
+        wide = max([self.vw + it["l"].w for it in self.items if it["l"]] + [self.figw]
+                   + ([self.vw + self.rest["p"].w] if self.rest else []))
+        self.used_w, self.used_h = lw + side + gx + wide, self.title_h + side
 
     def _cell(self, k: int) -> tuple[float, float]:
-        if self.cells == 100:  # from the ground up, as a level that rises
-            return self.x0 + (k % 10) * (self.cw + self.cgap), self.cy + (9 - k // 10) * (self.ch + self.cgap)
+        if self.cells == 100:  # from the top down, as the legend beside it reads
+            return self.x0 + (k % 10) * (self.cw + self.cgap), self.cy + (k // 10) * (self.ch + self.cgap)
         return self.x0 + k * (self.cw + self.cgap), self.cy
 
     def _span(self, frame: np.ndarray, a: float, b: float, col: Any, op: float, ox: float, oy: float) -> None:
@@ -471,15 +478,15 @@ class Share(PhoneComp, Chart):
                 continue
             o, y = _ease_in(t, c.appear), self.ry + it["y"] + oy
             p, lab = it["p"], it["l"]
-            py = y if self.under_v else y + (it["rh"] - p.h) / 2
-            fx = self.rx + ox + (0 if self.under_v else self.figw - it["fw"])  # figures end on one line
+            py = y + (it["rh"] - p.h) / 2
+            fx = self.rx + ox + self.figw - it["fw"]  # figures end on one line
             if it["q"] is not None:
                 it["q"].put(frame, fx, py + p.h - it["q"].h, o)
             fx += it["qw"]
             draw_roll(frame, p.text, p.f, self.house.rgb(it["col"]), fx, py - p.top, t, c.appear + 0.1, end, p.tr)
             p.put(frame, fx, py, o if it["asked"] else ez.progress(t, end, end + 0.12))
             if lab is not None:
-                ly = y + it["rh"] - lab.h if self.under_v else y + (it["rh"] - lab.h) / 2
+                ly = y + (it["rh"] - lab.h) / 2
                 lab.put(frame, self.rx + self.vw + ox, ly + self.fs(10, 6) * (1 - o), o)
 
     def _draw_mark(self, frame: np.ndarray, t: float, ox: float, oy: float) -> None:
@@ -490,12 +497,11 @@ class Share(PhoneComp, Chart):
         if self.grid:
             full, part = divmod(round(m["v"] * 100, 6), 10)
             step, over = self.cw + self.cgap, self.fs(34, 20)
-            y = self.cy + self.side - full * step + self.cgap / 2
-            y0 = y + (0 if full else self.cgap / 2)
+            y0 = self.cy + full * step - self.cgap / 2
             pts = [(self.x0 - over, y0), (self.x0 + self.side, y0)]
             if part:
                 x = self.x0 + part * step - self.cgap / 2
-                pts = [(self.x0 - over, y - step), (x, y - step), (x, y0), (self.x0 + self.side, y0)]
+                pts = [(self.x0 - over, y0 + step), (x, y0 + step), (x, y0), (self.x0 + self.side, y0)]
             q = np.array(pts, np.float64) + (ox, oy)
             polyline(frame, q, self.house.rgb("ink"), w * 3)
             polyline(frame, q, self.c_paper, w)
