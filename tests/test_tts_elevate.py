@@ -12,8 +12,8 @@ from vidbush.audio import narration as nar
 from vidbush.audio import transcribe
 from vidbush.models import Beat, Scene, Script, VoiceConfig, Word
 from vidbush.providers import mock, probe as probe_mod, seats as seats_mod, tts_elevate
-from vidbush.providers.base import (CostTracker, ProviderSpec, RateLimitError, RefusalError, SeatUnavailable,
-                                    TransportError)
+from vidbush.providers.base import (HEALTH, CostTracker, DeadlineError, ProviderClient, ProviderError, ProviderSpec,
+                                    RateLimitError, RefusalError, SeatUnavailable, TransportError)
 
 MP3 = b"ID3" + b"\x00" * 2048
 BASE = "https://public-api.elevate.uno"
@@ -39,6 +39,7 @@ def _fresh(monkeypatch):
     monkeypatch.setattr(tts_elevate.time, "sleep", lambda s: None)
     yield
     tts_elevate.reset()
+    HEALTH._down.clear()
 
 
 def _spec(**opts) -> ProviderSpec:
@@ -76,7 +77,7 @@ def test_submit_poll_download_returns_no_words_and_the_model(tmp_path: Path, mon
     assert (post["method"], post["url"]) == ("POST", f"{BASE}/v2/media")
     assert post["json"] == {"type": "tts", "prompt": text, "voice_id": "george", "model_id": "eleven_v4"}
     assert post["headers"]["Authorization"] == "Bearer k" and "User-Agent" in post["headers"]
-    assert post["timeout"] == pytest.approx(400 + len(text) * 0.002)
+    assert post["timeout"] == pytest.approx(400 + len(text) * 0.002, abs=1)
     assert [s["url"] for s in sent[1:3]] == [f"{BASE}/v2/media/t1?type=tts"] * 2
     assert sent[3]["url"] == "https://cdn/a.mp3" and "Authorization" not in sent[3]["headers"]
     assert r.cost_usd == 0.0 and r.units == len(text) and r.unit_kind == "characters"
@@ -125,9 +126,9 @@ def test_capacity_429_is_waited_out_and_plain_429_retries_then_raises(monkeypatc
     with pytest.raises(RateLimitError):
         tts_elevate._call(_spec(), "POST", f"{BASE}/v2/media", 600, sleep=waits.append, clock=lambda: 0.0)
     assert waits == [7.0] * 4
-    ticks = iter([0.0, 0.0, 700.0])
+    ticks = iter([0.0, 0.0, 0.0, 700.0, 700.0])
     _wire(monkeypatch, [cap] * 3)
-    with pytest.raises(TransportError, match="still at capacity"):
+    with pytest.raises(DeadlineError, match="still at capacity"):
         tts_elevate._call(_spec(), "POST", f"{BASE}/v2/media", 600, sleep=lambda s: None, clock=lambda: next(ticks))
 
 
@@ -143,13 +144,28 @@ def test_http_errors_map_like_every_provider(monkeypatch) -> None:
 def test_task_running_at_the_deadline_is_resumed_not_paid_twice(tmp_path: Path, monkeypatch) -> None:
     spec = _spec(timeout_s=0.01)
     sent = _wire(monkeypatch, [_ok({"id": "t9"})], then=_ok({"status": "processing"}))
-    with pytest.raises(TransportError, match="did not finish"):
+    with pytest.raises(DeadlineError, match="did not finish"):
         tts_elevate.synthesize(spec, "y" * 40, "v", "auto", tmp_path / "a.mp3")
     assert [s["method"] for s in sent].count("POST") == 1
     sent = _wire(monkeypatch, [_ok({"status": "completed", "result_url": "https://cdn/b.mp3"}), Resp(raw=MP3)])
     r = tts_elevate.synthesize(spec, "y" * 40, "v", "auto", tmp_path / "a.mp3")
     assert [s["method"] for s in sent] == ["GET", "GET"] and sent[0]["url"].endswith("/v2/media/t9?type=tts")
     assert r.value[0].read_bytes() == MP3
+
+
+def test_capacity_wait_and_polling_share_one_deadline_and_two_tries_are_the_limit(tmp_path: Path, monkeypatch) -> None:
+    now = [0.0]
+    monkeypatch.setattr(tts_elevate.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    monkeypatch.setattr(tts_elevate.time, "monotonic", lambda: now[0])
+    full = Resp({"success": False, "error": {"message": "TTS concurrent limit reached (3/3)"}}, status=429)
+    spec = _spec(timeout_base_s=240)
+    sent = _wire(monkeypatch, [full] * 10 + [_ok({"id": "t"})], then=_ok({"status": "processing"}))
+    with pytest.raises(ProviderError):
+        ProviderClient(CostTracker("p"), sleep=lambda s: None).call(
+            "tts", "narration", [spec], lambda sp: tts_elevate.synthesize(sp, "q" * 40, "v", "auto", tmp_path / "a.mp3"))
+    assert now[0] <= 2 * (240 + 18 + 1)  # was three tries of up to twice the timeout
+    assert [s["json"] for s in sent if s["method"] == "POST" and s["json"]] and sent[-1]["url"].endswith("/t?type=tts")
+    assert min(s["timeout"] for s in sent) >= tts_elevate.MIN_REQUEST_S
 
 
 def test_probe_checks_the_key_then_needs_the_tts_lane_operational(monkeypatch) -> None:
