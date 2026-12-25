@@ -475,12 +475,14 @@ class LayoutKind(str, Enum):
     fact_tile = "fact_tile"
     share = "share"
     step_chain = "step_chain"
+    shape_compare = "shape_compare"
 
 
 # The kinds that may be shown as a panel over the shot's picture; every other kind is always full frame.
 PANEL_LAYOUT_KINDS = frozenset({LayoutKind.route_map, LayoutKind.chart, LayoutKind.table, LayoutKind.timeline,
                                 LayoutKind.document_focus, LayoutKind.fact_tile, LayoutKind.share, LayoutKind.step_chain,
-                                LayoutKind.equals_card, LayoutKind.size_grid, LayoutKind.name_card})
+                                LayoutKind.equals_card, LayoutKind.size_grid, LayoutKind.name_card,
+                                LayoutKind.shape_compare})
 LayoutPresentation = Literal["full", "panel", "full_then_dock", "panel_then_expand"]
 
 # Element roles each kind reads, in the order a viewer meets them. Unknown roles are ignored by the renderer.
@@ -506,6 +508,7 @@ LAYOUT_ROLES: dict[LayoutKind, tuple[str, ...]] = {
     LayoutKind.fact_tile: ("value", "label", "source"),
     LayoutKind.share: ("group", "rest", "mark"),
     LayoutKind.step_chain: ("step", "cause", "tag"),
+    LayoutKind.shape_compare: ("base", "over", "label"),  # base, over: a country or state drawn as its outline, one scale
 }
 
 
@@ -524,6 +527,8 @@ class LayoutSpec(Model):
     title: str = ""
     presentation: Optional[LayoutPresentation] = None  # route_map, chart, table and timeline only; None is full
     id: str = ""  # timeline: a later spec with the same id returns to it with the earlier events in place
+    run: str = ""  # consecutive shots with the same run show one panel that goes on over the cuts: each carries the whole
+    # spec, the renderer draws it once over their joined time and gives every shot its part
     # document_focus: evidence (a passage quoted or referred to: recognise the page, move to it, mark it as read),
     # period (atmosphere or time: a panel or a slow drift, no marking), subject (the narration is about the
     # document: full frame, explored, each named part marked in spoken order); None reads as evidence
