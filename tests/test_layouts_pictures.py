@@ -137,3 +137,11 @@ def test_a_sum_is_drawn_whole_as_a_full_frame_and_a_full_card_carries_one_name()
     job = _job("name_card", [dict(role="name", text="Ada"), dict(role="name", text="Edwin")], [0.1, 0.5], {}, frame)
     NameCard(job, W, H, False)
     assert job.missing
+
+
+def test_a_name_card_widens_to_900_px_before_a_name_wraps_and_has_a_narrow_form():
+    c = _panel("name_card", [dict(role="name", text="Margaret Holloway"), dict(role="role", text="Chief surveyor")])
+    assert c.fits() and c.W <= 900 and c.people[0]["np"].h < 1.2 * c.people[0]["np"].f.size
+    long = LayoutSpec(kind="name_card", elements=[LayoutElement(role="name", text="Margaret Anne Holloway")])
+    wide, narrow = NameCard.panel_share(long), NameCard.wrapped_share(long)
+    assert narrow[0] < wide[0] <= 900 / 1920 and narrow[1] > wide[1]

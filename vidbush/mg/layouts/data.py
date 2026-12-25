@@ -419,7 +419,9 @@ class DataComp(LayoutComp):
               align: str = "left") -> Piece:
         f, ln, tr = self.fitted(text, base, floor, weight, caps, max_w, lines, tracking_em)
         # "soft" is paper at 70 percent: second to the main line and still read on a phone, which grey is not
-        col = _mix(self.house.rgb("ink"), self.house.rgb("paper"), 0.7) if color == "soft" else self.house.rgb(color)
+        # "light" is a light grey midway between muted and paper
+        a, b, u = {"soft": ("ink", "paper", 0.7), "light": ("muted", "paper", 0.5)}.get(color, (color, color, 0.0))
+        col = _mix(self.house.rgb(a), self.house.rgb(b), u)
         spr = text_sprite(ln[0], f, col, tr) if len(ln) == 1 else text_block(ln, f, col, align, 1.12, tr)
         _x0, y0, _x1, y1 = f.getbbox("H")
         return Piece(spr, int(y0), int(y1 - y0) + int(f.size * 1.12) * (len(ln) - 1), f, " ".join(ln), tr)

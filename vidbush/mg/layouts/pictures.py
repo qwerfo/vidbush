@@ -19,7 +19,7 @@ from ..house import MIN_BODY_PX, MIN_HEAD_PX, MIN_HERO_PX, MIN_LABEL_PX
 from ..textdraw import ELLIPSIS, Sprite, blit, fit_text, font, rect, scaled, text_sprite, text_width
 from . import register
 from .base import Footage, LayoutComp, LayoutJob, darken, framed, ink_ground
-from .data import PHONE_PX, PhoneComp, _ease_in, _fill, _live, _min2, min_width, smear
+from .data import PHONE_PX, DataComp, PhoneComp, _ease_in, _fill, _live, _min2, min_width, smear
 
 NUMBER_RE = re.compile(r"^\s*(?P<pre>[$£€]?)(?P<num>\d[\d,]*(?:\.\d+)?)\s*(?P<suf>%|[a-zA-Z]{0,2}\b)?\s*(?P<unit>.*)$")
 ROLL_S = 0.25  # within the 0.3 s lead rule  # the digits roll only in the last moments before the spoken number, blurred: never readable
@@ -268,6 +268,22 @@ class NameCard(PhoneComp, PictureComp):
     picture: one or more names, each with the role that follows it."""
 
     share_start = (0.2, 0.1)
+    WIDE = 900 / 1920  # of the frame's width: how far a card grows before a name wraps
+
+    @classmethod
+    def panel_share(cls, spec: Any, extra: Optional[dict] = None) -> tuple[float, float]:
+        """Every name on one line when that takes no more than WIDE, else wrapped_share()."""
+        for px in PHONE_PX:
+            ex = {**(extra or {}), "_px": px, "_max": (cls.WIDE, cls.share_max[1]), "_one_line": True}
+            w, h = DataComp.panel_share.__func__(cls, spec, ex)
+            if cls(cls.sizing_job(spec, ex), int(1920 * w) // 2 * 2, int(1080 * h) // 2 * 2, True).fits():
+                return w, h
+        return cls.wrapped_share(spec, extra)
+
+    @classmethod
+    def wrapped_share(cls, spec: Any, extra: Optional[dict] = None) -> tuple[float, float]:
+        """The narrower card, long names over two or three lines, for a picture without room for the wide one."""
+        return super().panel_share(spec, extra)
 
     def build(self) -> None:
         self.people: list[dict] = []
@@ -287,13 +303,14 @@ class NameCard(PhoneComp, PictureComp):
         fn, fr = font("Bold", self.fs(self.vp, self.vp)), font("Medium", self.fs(self.lp, self.lp))
         y, g, between = 0.0, self.fs(34, 22), self.fs(64, 36)
         for p in self.people:
+            whole = bool(self.job.extra.get("_one_line")) or text_width(p["name"], fn) <= self.bw - side
             for text, f in ((p["name"], fn), (p["role"], fr)):
                 if text:
                     one = text_width(text, f)
-                    self.need_w(side + 4 + (one if one <= lim else next((w for w in (_min2(text, f), min_width(text, f, 3)) if w <= 1.2 * lim),
+                    self.need_w(side + 4 + (one if one <= lim or (whole and f is fn) else next((w for w in (_min2(text, f), min_width(text, f, 3)) if w <= 1.2 * lim),
                                                                       min_width(text, f, 3))))
-            p["np"] = self.piece(p["name"], 76, self.vp, "Bold", max_w=self.bw - side, lines=3)
-            p["rp"] = self.piece(p["role"], 52, self.lp, "Medium", "soft", self.bw - side, 3) if p["role"] else None
+            p["np"] = self.piece(p["name"], 76, self.vp, "Bold", max_w=self.bw - side, lines=1 if whole else 3)
+            p["rp"] = self.piece(p["role"], 52, self.lp, "Medium", "light", self.bw - side, 3) if p["role"] else None
             p["y"] = y
             y += p["np"].h
             if p["rp"] is not None:
