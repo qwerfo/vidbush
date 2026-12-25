@@ -81,7 +81,7 @@ def plan_report(work: Path, shotlist_path: Optional[Path] = None) -> dict[str, A
     inside = sum(1 for o in timed if o == 0)
     durations = [s.end - s.start for s in sl.shots]
     total = max([s.end for s in sl.shots] + [float(nar.get("duration") or 0.0), 0.01])
-    pct = screen_time(sl)[0]
+    pct = screen_time(sl, words)[0]
     unit, units = _units(work, spans)
     uncovered = [uid for uid, (a, b) in units.items()
                  if not any(min(b, s.end) - max(a, s.start) > 1e-6 for s in pictures)]
