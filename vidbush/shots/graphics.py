@@ -247,13 +247,14 @@ def quantities(words: Sequence[Word], a: int, b: int) -> list[Quantity]:
         if end + 1 < len(toks) and bare(toks[end + 1]) == "in" and value == 1:
             continue
         near = [bare(t) for t in toks[max(0, lo - 3):lo]]
+        no = near[-3:-2] in (["no"], ["not"], ["never"])  # 'no more than fifty': at most
         if "by" in near and near[near.index("by") + 1:] in ([], ["about"], ["around"], ["nearly"]):
             continue  # 'the longest by two hundred miles': a difference, not a size
         more = ""
         if near[-1:] and near[-1] in _HEDGE_UP or near[-2:] == ["more", "than"]:
-            more = "+"
+            more = "at most " if no and near[-1] == "than" else "+"
         elif near[-1:] == ["under"] or near[-2:] in (["fewer", "than"], ["less", "than"]):
-            more = "under "
+            more = "at least " if no and near[-1] == "than" else "under "
         elif near[-2:] == ["up", "to"]:
             more = "up to "
         end, tail = max(end, hi), ""

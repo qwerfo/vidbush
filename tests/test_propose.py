@@ -176,3 +176,39 @@ def test_what_the_checks_refuse_goes_back_twice_at_most_with_the_reason(tmp_path
     P.mend(P.stored(tmp_path), script, nar, None, [], spans, seat, NullLogger(), tmp_path)  # a rerun asks nothing
     assert seat.asked == 3 and len(P.stored(tmp_path).graphics) == 3 and P.stored(tmp_path).person
     assert P.mend(raw, script, nar, None, [], spans, None, NullLogger(), tmp_path) == raw
+
+
+def test_a_year_takes_no_unit_from_the_number_before_it() -> None:
+    g, why = one("The mill sold for nine hundred dollars in 1925.", "fact_tile", ("value", "1925", "in 1925"), ("label", "Mill sold", "The mill sold"))
+    assert texts(g) == ["Mill sold", "1925"], why
+    g, _why = one("Ninety percent of the crop was lost in 1946.", "fact_tile", ("value", "1946", "in 1946"), ("label", "Crop lost", "the crop was lost"))
+    assert "1946" in texts(g)
+
+
+def test_no_more_than_is_at_most() -> None:
+    for spoken, shown in (("no more than", "At most 50 men"), ("no fewer than", "At least 50 men"), ("more than", "More than 50 men")):
+        text = f"The fort held {spoken} fifty men."
+        g, _why = one(text, "fact_tile", ("value", "more than 50 men", "fifty men"))
+        assert texts(g) == [shown]
+        assert G.quantities(film([text])[1].words, 0, 6 + (spoken != "more than"))[0].text() == shown.replace("More than 50", "50+")
+
+
+def test_a_number_stays_with_what_it_counts() -> None:
+    text = "Twenty mushers and a hundred fifty dogs carried the mail."
+    g, why = one(text, "fact_sheet", ("row", "Dogs | 20", "Twenty mushers"), ("row", "Mushers | 150", "a hundred fifty dogs"))
+    assert g is None and "does not count dogs" in why and "does not count mushers" in why
+    g, why = one(text, "fact_tile", ("value", "150", "a hundred fifty dogs"), ("label", "Mushers", "mushers"))
+    assert g is None and "does not count mushers" in why
+    g, _why = one(text, "fact_sheet", ("row", "Mushers | 20", "Twenty mushers"), ("row", "Dogs | 150", "a hundred fifty dogs"))
+    assert texts(g) == ["Mushers | 20", "Dogs | 150"]
+
+
+def test_below_zero_is_never_lost() -> None:
+    for text, value, shown in (("That night it was sixty degrees below zero.", "-60 degrees", "-60 degrees"),
+                               ("That night it was sixty degrees below zero.", "60 degrees", "-60 degrees"),
+                               ("That night it was sixty below.", "60", "-60"),
+                               ("That night it was sixty below.", "60 below", "60 below")):
+        g, why = one(text, "fact_tile", ("value", value, "sixty"), ("label", "That night", "That night"))
+        assert g is not None and shown in texts(g), why
+    g, why = one("It was ten degrees below freezing.", "fact_tile", ("value", "10 degrees", "ten degrees"), ("label", "Freezing", "freezing"))
+    assert g is None and "loses 'below freezing'" in why

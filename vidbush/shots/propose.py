@@ -331,10 +331,13 @@ def stored(work: Path) -> Proposed:
 # ---------------------------------------------------------------- figures
 
 _FIGURE = re.compile(r"(?:(?<![\w.,])[-\u2212])?[$£€]?\d[\d,]*(?:\.\d+)?(?:\s*(?:thousand|million|billion)\b)?\s?%?", re.I)
-_QUALIFIERS = ("more than", "fewer than", "less than", "at least", "at most", "up to", "close to", "as many as", "as much as",
+# 'no more than fifty' is a bound from above, not 'more than fifty'
+_BOUNDS = {f"{n} {w} than": bound for w, bound in (("more", "at most"), ("fewer", "at least"), ("less", "at least"))
+           for n in ("no", "not", "never")}
+_QUALIFIERS = (*_BOUNDS, "more than", "fewer than", "less than", "at least", "at most", "up to", "close to", "as many as", "as much as",
                "about", "around", "nearly", "almost", "roughly", "approximately", "over", "under", "perhaps", "some", "barely",
                "only", "just")
-_PLAIN = {"some": "about", "only": "", "just": ""}  # how a spoken qualifier is written
+_PLAIN = {"some": "about", "only": "", "just": "", **_BOUNDS}  # how a spoken qualifier is written
 _QUALIFIED = re.compile(r"(?:\b(?:" + "|".join(_QUALIFIERS) + r")\s+|[~<>]\s*)+$", re.I)
 _CURRENCY = {"$": "dollars", "£": "pounds", "€": "euros"}
 
@@ -354,8 +357,15 @@ class _Said(BaseModel):
     value: float
     before: str = ""  # its qualifier
     unit: str = ""  # the last word of what it counts, 'percent' and 'dollars' included
-    below: bool = False  # 'sixty degrees below zero'
+    below: str = ""  # what a temperature lies below: 'sixty degrees below zero', 'fifty below' ("zero"), 'below freezing'
     change: bool = False  # 'cut by three percent': a difference, no size
+
+
+def _below(toks: list[str], low: list[str], hi: int, unit: str) -> str:
+    k = next((k for k in range(hi + 1, min(hi + 3, len(low))) if low[k] == "below"), 0)
+    if not k or unit not in ("", "degrees") or low[hi + 1:k] not in ([], ["degrees"]):
+        return ""  # 'twenty feet below the deck' is a depth
+    return "zero" if k + 1 == len(low) or G._stops(toks[k]) else low[k + 1]
 
 
 _TENTHS = {w: 10 * (k + 4) for k, w in enumerate("fortieth fiftieth sixtieth seventieth eightieth ninetieth hundredth".split())}
@@ -375,11 +385,11 @@ def _said(rd: G._Reader, a: int, b: int) -> list[_Said]:
             unit = units[x + lo].unit.split()[-1].lower() if x + lo in units and units[x + lo].unit else ""
             if not unit and hi + 1 < len(low) and low[hi + 1] in ("percent", "dollars"):
                 unit = low[hi + 1]
-            if not unit and hi == len(low) - 1 and out and out[-1].lo >= rd.sent[max(0, s - 1)][0]:
+            if not unit and hi == len(low) - 1 and not G._is_year(toks, lo, hi, v) and out and out[-1].lo >= rd.sent[max(0, s - 1)][0]:
                 unit = out[-1].unit
             ahead = low[max(0, lo - 3):lo]
             out.append(_Said(lo=x + lo, hi=x + hi, value=v, before=_PLAIN.get(q, q), unit=unit,
-                             below="below" in low[hi + 1:hi + 3],
+                             below=_below(toks, low, hi, unit),
                              change="by" in ahead and all(w in G._HEDGES for w in ahead[ahead.index("by") + 1:])))
         for k, w in enumerate(low):
             if w in ("a", "an") and k + 1 < len(low) and (low[k + 1] in G._MEASURES or low[k + 1] + "s" in G._MEASURES
@@ -419,13 +429,15 @@ def _true_figures(text: str, said: list[_Said], at: int, facts: list[Any]) -> tu
             body = "$" + body
         if not re.search(r"\b1[0-9]{3}$|\b20[0-9]{2}$", fig) or s.unit:
             head = _QUALIFIED.sub("", head)
-        if s.value < 0:
+        if s.below and "below" not in text.lower():
+            if s.below != "zero":
+                return "", [], f"'{fig}' loses 'below {s.below}'"
+            body = "-" + body
+        elif s.value < 0:
             body = "-" + body
         qualifier = s.before + " " if s.before and not of else ""
         out += head + qualifier + body + (" " if m.group().endswith(" ") else "")
         pos = m.end()
-        low = s.below and "below" not in text.lower() and not fig.startswith(("-", "\u2212"))
-        out += " below" if low else ""
     rest = text[pos:]
     if used and rest[:1] == "+":
         rest = rest[1:]
@@ -477,6 +489,20 @@ def _quoted(text: str, own: str) -> bool:
         if i == len(want):
             return True
     return False
+
+
+def _other_unit(text: str, used: Sequence[_Said], said: Sequence[_Said]) -> str:
+    """The thing another number counts, when a text names it beside this number and not what this one counts:
+    'Dogs: 20' where twenty mushers and a hundred fifty dogs are spoken of."""
+    from .placing import content_stems
+    named = content_stems(_FIGURE.sub(" ", text))
+    for u in used:
+        if not u.unit or "%" in text and u.unit == "percent" or "$" in text and u.unit == "dollars" or content_stems(u.unit) & named:
+            continue
+        for s in said:
+            if s.unit and s.unit != u.unit and content_stems(s.unit) & named:
+                return s.unit
+    return ""
 
 
 class _Checker:
@@ -684,6 +710,8 @@ def _one(item: dict[str, Any], ck: _Checker, rd: G._Reader, spans: dict[str, tup
         mine = 0 if role == "group" else -1  # '7 of 10': the part; '1990: 50': the amount
         if not why and used and role in ("bar", "point", "group") and any(vs and vs[mine].lo == used[mine].lo for vs in numbers):
             why = f"'{text}' takes the figure of another element"  # 'more than all others together' gives them no number
+        if not why and (counted := _other_unit(true, used, wide)):
+            why = f"'{true}': that number does not count {counted}"
         why = why or ck.label(true, around if role == "quote" else own, quoted=role == "quote")
         if not why and (far := ck.elsewhere(true, around, beat)):
             why = f"'{far}' is not what these sentences speak of"
@@ -758,6 +786,9 @@ def _one(item: dict[str, Any], ck: _Checker, rd: G._Reader, spans: dict[str, tup
     if layout == "table" and any(("|" in p[1]) != ("|" in parts[0][1]) for p in parts):
         return None, "rows of different forms"
     label = next((p for p in parts if p[0] == "label"), None)
+    if layout in ("fact_tile", "number_over_footage", "chart") and (counted := _other_unit(
+            " ".join([title, *[p[1] for p in parts]]), [v for us in numbers for v in us], wide)):
+        return None, f"its number does not count {counted}"
     if layout == "fact_tile" and label and re.search(r"\d", label[1]) and not re.search(r"\d", main[0][1]):
         parts = [("value", *label[1:]), ("label", *main[0][1:])]  # the figure is what a tile shows large
         parts.sort(key=lambda p: p[2])
