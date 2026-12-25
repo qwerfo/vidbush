@@ -19,7 +19,7 @@ from ..house import MIN_BODY_PX, MIN_HEAD_PX, MIN_HERO_PX, MIN_LABEL_PX
 from ..textdraw import ELLIPSIS, Sprite, blit, fit_text, font, rect, scaled, text_sprite, text_width
 from . import register
 from .base import Footage, LayoutComp, LayoutJob, darken, framed, ink_ground
-from .data import PhoneComp, _ease_in, _fill, _live, _min2, smear
+from .data import PHONE_PX, PhoneComp, _ease_in, _fill, _live, _min2, smear
 
 NUMBER_RE = re.compile(r"^\s*(?P<pre>[$£€]?)(?P<num>\d[\d,]*(?:\.\d+)?)\s*(?P<suf>%|[a-zA-Z]{0,2}\b)?\s*(?P<unit>.*)$")
 ROLL_S = 0.25  # within the 0.3 s lead rule  # the digits roll only in the last moments before the spoken number, blurred: never readable
@@ -724,30 +724,32 @@ class SizeGrid(PhoneComp):
     def build(self) -> None:
         one, many = (x if x is not None and _live(x[2]) else None for x in (self.job.first("one"), self.job.first("many")))
         n, self.last = self.count(many) if many else (1, 1.0)
-        cols = n if n <= 4 else int(np.ceil(np.sqrt(n * 1.6)))
+        cols = n if n <= 4 else int(np.ceil(np.sqrt(n * 1.4)))
         rows = int(np.ceil(n / cols))
-        gap, mid, lg = self.fs(12, 6), self.fs(110, 56), self.fs(40, 26)
-        least = 104 if n <= 4 else 62 if rows <= 2 else 46 if rows <= 4 else 26 if rows <= 8 else 14
-        f, fb = font("SemiBold", self.fs(self.lp, self.lp)), font("Black", self.fs(self.vp, self.vp))
+        least = 56 if n <= 30 else 36 if n <= 80 else 14  # a tile, its gap in proportion
+        opening = self.W >= 0.6 * self.job.width  # the large size of a panel that docks
+        side0 = self.fs(least, least) if opening else int(round(least * self.OH / 1080))
+        gap, mid, lg = max(2, round(side0 * 10 / 56)), self.fs(80, 48), self.fs(40, 26)
+        big = 96 if self.vp > PHONE_PX[1][1] else self.vp  # the figure under the tiles
+        f, fb = font("SemiBold", self.fs(self.lp, self.lp)), font("Black", self.fs(big, big))
         num, unit = split_number(many[1].text) if many else ("", "")
         texts, ng = (one[1].text.strip() if one else "", unit), self.fs(24, 14)
         words = [max((text_width(w, f) for w in x.split()), default=0.0) for x in texts]
         line = text_width(texts[0], f)  # a short label never breaks in two
         words[0] = max(words[0], line if line <= 0.14 * self.job.width else _min2(texts[0], f))
         words[1] += text_width(num, fb) + ng
-        side0 = self.fs(least, least)
         need = [max(w, k * side0 + (k - 1) * gap) for w, k in zip(words, (1, cols))]
         self.need_w(need[0] + mid + max(need[1], text_width(num, fb) + ng + _min2(unit, f)) + 6)
         room = self.bw - mid
-        lw = max(words[0] + 4, room / (cols + 1) if cols <= 4 else 0.0, room * 0.24)
-        self.num = self.piece(num, 110, self.vp, "Black", "accent2", room - lw) if num else None
+        lw = max(words[0] + 4, side0)
+        self.num = self.piece(num, 96, big, "Black", "accent2", room - lw) if num else None
         self.nw = self.num.w + ng if num else 0
-        labs = [self.piece(x, 56, self.lp, "SemiBold", col, w, 2) if x else None
+        labs = [self.piece(x, 52, self.lp, "SemiBold", col, w, 2) if x else None
                 for x, col, w in ((texts[0], "paper", lw), (unit, "accent2", max(1.0, room - lw - self.nw)))]
         cap = self.num.h if num else 0  # the unit stands on the figure's baseline
         self.drop = [max(0, cap - (p.f.getbbox("H")[3] - p.f.getbbox("H")[1])) if p else 0 for p in labs]
         lab_h = max([p.h + d for p, d in zip(labs, self.drop) if p] + [cap]) + lg + self.fs(16, 11)
-        side = min((room - lw - gap * (cols - 1)) / cols, lw, self.fs(240, 170))
+        side = min((room - lw - gap * (cols - 1)) / cols, lw, 3 * side0 if opening else side0)
         if not (self.panel and self.job.extra.get("_no_zoom")):
             side = min(side, (self.bh - self.title_h - lab_h - gap * (rows - 1)) / rows)
         self.need[1] = self.title_h + rows * side0 + (rows - 1) * gap + lab_h
@@ -793,7 +795,7 @@ class SizeGrid(PhoneComp):
             if k == len(at) - 1 and last < 0.999:  # the outline shows the whole tile the part is a part of
                 s, lw = self.side, max(2, self.fs(4, 3))
                 for r in ((x, y, x + s, y + lw), (x, y + s - lw, x + s, y + s), (x, y, x + lw, y + s), (x + s - lw, y, x + s, y + s)):
-                    _fill(frame, *r, col, 0.55 * p)
+                    _fill(frame, *r, col, p)
                 _fill(frame, x, y, x + s * last * p, y + s, col)
                 continue
             w = self.side * (0.7 + 0.3 * p)
