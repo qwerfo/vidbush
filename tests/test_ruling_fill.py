@@ -308,6 +308,14 @@ def test_a_still_that_is_too_long_takes_a_new_picture_then_a_second_still_then_a
     assert ("from_film" in second.flags) == (takes == "from the film") and R.is_ai(second) == (takes == "second still")
 
 
+def test_a_repeat_planned_in_another_framing_gets_its_window(monkeypatch):
+    monkeypatch.setattr(F, "_crop", lambda path, w, h, framing: (0.1, 0.1, 0.68, 0.68) if framing == "tight" else None)
+    shots = [shot(0, 30.0, 4.0, [real("shot_000", 1, 1, url="http://x/a")]), shot(1, 130.0, 4.0, [real("shot_001", 1, 1, url="http://x/a")])]
+    shots[1].framing = "tight"
+    assert F.apply_view(shots, shots[1]) and shots[1].framing == "tight"
+    assert shots[1].selected_candidate().crop == [0.1, 0.1, 0.68, 0.68]
+
+
 def test_a_picture_inside_a_layout_counts_as_shown():
     from vidbush.models import LayoutElement, LayoutSpec
     a = shot(0, 30.0, 4.0, [real("shot_000", 1, 1, url="http://x/own")])

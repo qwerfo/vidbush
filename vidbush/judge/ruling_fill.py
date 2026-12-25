@@ -369,7 +369,7 @@ def apply_view(shots: Sequence[Shot], s: Shot, earlier: bool = False) -> bool:
     at, framing = got
     if at != c.in_point:
         c.in_point, c.out_point = at, round(at + s.duration, 3)
-    if framing != s.framing:
+    if c.media == "image":  # also when the framing stays: a shot planned tight has no window yet
         from ..visuals.derive import _dims
         s.framing = framing  # type: ignore[assignment]
         crop = _crop(c.local_path, *_dims(c), framing)
