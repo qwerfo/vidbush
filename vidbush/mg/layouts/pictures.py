@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from typing import Optional
+from typing import Any, Optional
 
 import cv2
 import numpy as np
@@ -16,9 +16,10 @@ import numpy as np
 from ...models import LayoutKind
 from .. import easing as ez
 from ..house import MIN_BODY_PX, MIN_HEAD_PX, MIN_HERO_PX, MIN_LABEL_PX
-from ..textdraw import ELLIPSIS, Sprite, blit, fit_text, font, rect, scaled, text_sprite
+from ..textdraw import ELLIPSIS, Sprite, blit, fit_text, font, rect, scaled, text_sprite, text_width
 from . import register
 from .base import Footage, LayoutComp, LayoutJob, darken, framed, ink_ground
+from .data import FIGURE_PX, LABEL_PX, DataComp, _ease_in, _fill, _live, _min2, smear
 
 NUMBER_RE = re.compile(r"^\s*(?P<pre>[$£€]?)(?P<num>\d[\d,]*(?:\.\d+)?)\s*(?P<suf>%|[a-zA-Z]{0,2}\b)?\s*(?P<unit>.*)$")
 ROLL_S = 0.25  # within the 0.3 s lead rule  # the digits roll only in the last moments before the spoken number, blurred: never readable
@@ -89,12 +90,7 @@ class NumberOverFootage(PictureGround):
         c = self.num_cue
         if c is None or not self.digits or not (c.word - ROLL_S <= t < c.word):
             return None
-        rng = np.random.default_rng(int(t * 1000))
-        fake = "".join(str(rng.integers(0, 10)) if ch.isdigit() else ch for ch in self.head)
-        spr = text_sprite(fake, self.nf, self.house.rgb("paper"), -0.02 * self.nf.size)
-        k = max(3, int(self.nf.size * 0.9)) | 1  # smeared well past legibility
-        arr = cv2.GaussianBlur(spr.arr, (1, k), 0)
-        return Sprite(arr, spr.pad)
+        return smear(self.head, self.nf, self.house.rgb("paper"), -0.02 * self.nf.size, int(t * 1000))
 
     def draw(self, frame: np.ndarray, t: float) -> None:
         cx = self.W / 2
@@ -265,12 +261,77 @@ class SplitComparison(PictureComp):
 # ---------------------------------------------------------------- name card
 
 @register(LayoutKind.name_card)
-class NameCard(PictureComp):
-    """A real portrait with the person's name and role beside it. A name is put on screen only beside a picture
+class NameCard(DataComp, PictureComp):
+    """A real portrait with the person's name and role beside it. Full frame, a name stands only beside a picture
     that really shows that person: with no real portrait, or one whose face no crop of the card's shape keeps
-    whole, the card is incomplete (job.missing) and dropped, never shown as a name alone or a lower third."""
+    whole, the card is incomplete (job.missing) and dropped. As a panel it is a lower third over the shot's own
+    picture: one or more names, each with the role that follows it."""
+
+    share_start = (0.2, 0.1)
+    strict = True
+
+    def build(self) -> None:
+        self.people: list[dict] = []
+        for i, e in enumerate(self.spec.elements):
+            c = self.job.cues[i]
+            if e.role == "name" and e.text.strip() and _live(c):
+                self.people.append({"name": e.text.strip(), "cue": c, "role": None})
+            elif e.role == "role" and e.text.strip() and _live(c) and self.people:
+                p = self.people[-1]
+                p["role"], p["rc"] = e.text.strip(), replace(c, appear=max(c.appear, p["cue"].appear + 0.3))
+        if not self.people:
+            self.job.missing.append("name_card: no name")
+            return
+        self.bar, gap = max(4, self.fs(10, 7)), self.fs(40, 26)
+        side = self.bar + gap
+        lim = 0.3 * self.job.width
+        fn, fr = font("Bold", self.fs(FIGURE_PX, FIGURE_PX)), font("Medium", self.fs(LABEL_PX, LABEL_PX))
+        y, g, between = 0.0, self.fs(34, 22), self.fs(64, 36)
+        for p in self.people:
+            for text, f in ((p["name"], fn), (p["role"], fr)):
+                if text:
+                    one = text_width(text, f)
+                    self.need_w(side + 4 + (one if one <= lim else max(_min2(text, f), one / 1.8)))
+            p["np"] = self.piece(p["name"], 110, FIGURE_PX, "Bold", max_w=self.bw - side, lines=2)
+            p["rp"] = self.piece(p["role"], 56, LABEL_PX, "Medium", "muted", self.bw - side, 2) if p["role"] else None
+            p["y"] = y
+            y += p["np"].h
+            if p["rp"] is not None:
+                p["ry"] = y + g
+                y += g + p["rp"].h
+            p["end"] = y
+            y += between
+        y -= between
+        desc = self.fs(14, 10)
+        self.x0, self.y0 = self.box[0] + side, self.box[1] + self.title_h
+        self.steps = [(p["cue"].appear, self.y0 + p["end"] + desc) for p in self.people]
+        self.need[1] = self.title_h + y + desc
+        self.used_h = self.title_h + y + desc
+
+    def _draw_panel(self, frame: np.ndarray, t: float) -> None:
+        ox, oy = self.off(t)
+        self.draw_title(frame, t, ox, oy)
+        down = 0.0
+        for p in self.people:
+            c = p["cue"]
+            if t < c.appear:
+                continue
+            down += (p["end"] - down) * _ease_in(t, c.appear, 0.5)
+            w = wipe(p["np"].spr, ez.ease_out_cubic(ez.progress(t, c.appear + 0.1, c.appear + 0.65)))
+            if w is not None:
+                blit(frame, w, self.x0 + ox, self.y0 + p["y"] - p["np"].top + oy)
+            if p["rp"] is not None:
+                o = _ease_in(t, p["rc"].appear)
+                p["rp"].put(frame, self.x0 + ox, self.y0 + p["ry"] + oy + self.fs(10, 6) * (1 - o), o)
+        if t >= self.t0:
+            _fill(frame, self.box[0] + ox, self.y0 + oy, self.box[0] + self.bar + ox, self.y0 + down + oy, self.c_accent)
 
     def setup(self) -> None:
+        if self.panel:
+            return super().setup()
+        if len(self.job.els("name")) > 1:
+            self.job.missing.append("name_card: one portrait can not carry two names; more than one name is a panel")
+            return
         name, role, por = self.job.first("name"), self.job.first("role"), self.job.first("portrait")
         ph = self.bh * 0.78  # the portrait fills most of the box height
         pw = ph * 0.8
@@ -304,6 +365,8 @@ class NameCard(PictureComp):
         self.cy = self.box[1] + self.bh / 2
 
     def draw(self, frame: np.ndarray, t: float) -> None:
+        if self.panel:
+            return self._draw_panel(frame, t)
         if t >= self.pic[1].appear:
             spr, c = self.pic
             p = self.settle(t, c, 0.6)
@@ -506,11 +569,98 @@ class DateTitle(PictureGround):
 # ---------------------------------------------------------------- equals card
 
 @register(LayoutKind.equals_card)
-class EqualsCard(LayoutComp):
+class EqualsCard(DataComp):
     """Two quantities joined by an equals sign on the ink ground: the left on its words, the equals sign
-    drawing on just before the right, the right (in the comparison teal) on its own words."""
+    drawing on just before the right, the right (in the comparison teal) on its own words. A panel, or a right side
+    of several parts (a sum), is set as an equation: in one row when that is not too wide, else line under line."""
+
+    share_start = (0.22, 0.16)
+    strict = True
+    ACROSS_MAX = 0.44  # of the frame's width; a wider equation is set line under line
+
+    def build(self) -> None:
+        left = self.job.first("left")
+        rights = [x for x in self.job.els("right") if x[1].text.strip() and _live(x[2])]
+        if left is None or not left[1].text.strip() or not rights:
+            self.parts = []
+            if left is None or not self.job.els("right"):
+                self.job.missing.append("equals_card: an equation needs a left and a right side")
+            if left is None:
+                return
+        many = len(rights) > 1
+        floor = FIGURE_PX
+        base = 100 if many else 130
+        f = font("Black", self.fs(floor, floor))
+        self.sw, self.sg = self.fs(70, 38), self.fs(44, 24)  # a sign and the gap beside it
+        lead = self.sw + self.sg
+        lim = 0.17 * self.job.width
+
+        def want(text: str) -> float:
+            one = text_width(text, f, 0.01 * f.size) + 4
+            return one if one <= lim else max(_min2(text, f, 0.01 * f.size) + 4, one / 1.9)
+        lw, rw = want(left[1].text.strip()), max([want(e.text.strip()) for _i, e, _c in rights] or [0.0])
+        across = lw + self.sg + lead + rw
+        room = self.ACROSS_MAX * self.job.width if self.panel else self.bw
+        self.across = across <= min(room, self.bw + 0.5 if not self.job.extra.get("_no_zoom") else room)
+        if self.across:
+            self.need_w(across)
+            free = self.bw - self.sg - lead
+            lmax, rmax = free * lw / (lw + rw), free * rw / (lw + rw)
+        else:
+            self.need_w(max(lw, lead + rw))
+            lmax, rmax = self.bw, self.bw - lead
+        piece = lambda text, color, w: self.piece(text, base, floor, "Black", color, w, 2, tracking_em=0.01)  # noqa: E731
+        lp = piece(left[1].text.strip(), "paper", lmax)
+        rps = [piece(e.text.strip(), "accent2", rmax) for _i, e, _c in rights]
+        g, desc = self.fs(56, 34), self.fs(16, 11)
+        right_h = sum(p.h for p in rps) + g * max(0, len(rps) - 1)
+        top = self.box[1] + self.title_h
+        if self.across:
+            h = max(lp.h, right_h)
+            x = self.box[0] + lp.w + self.sg
+            self.parts = [(None, 0.0, lp, self.box[0], top + (h - lp.h) / 2, left[2])]
+            y = top + (h - right_h) / 2
+            self.used_w = max(lp.w + self.sg + lead + max([p.w for p in rps] or [0]), self.title_spr.w if self.title_spr else 0)
+        else:
+            h, x = lp.h + (g + right_h if rps else 0), self.box[0]
+            self.parts = [(None, 0.0, lp, x, top, left[2])]
+            y = top + lp.h + g
+            self.steps = [(left[2].appear, top + lp.h + desc)]
+            self.used_w = max([lp.w, self.title_spr.w if self.title_spr else 0] + [lead + p.w for p in rps])
+        for k, (p, (_i, _e, c)) in enumerate(zip(rps, rights)):
+            self.parts.append(("+" if k else "=", x, p, x + lead, y, c))
+            if not self.across:
+                self.steps.append((c.appear, y + p.h + desc))
+            y += p.h + g
+        self.used_h = self.title_h + h + desc
+        self.need[1] = self.title_h + h + desc
+
+    def _draw_equation(self, frame: np.ndarray, t: float) -> None:
+        ox, oy = self.off(t)
+        self.draw_title(frame, t, ox, oy)
+        bar = max(4, self.fs(13, 7))
+        for sign, sx, p, x, y, c in self.parts:
+            if t < c.appear:
+                continue
+            o = _ease_in(t, c.appear + (0.15 if sign else 0.0))
+            p.put(frame, x + ox + (self.fs(16, 10) * (1 - o) if sign else 0), y + oy, o)
+            if sign is None:
+                continue
+            u = ez.ease_out_cubic(ez.progress(t, c.appear, c.appear + 0.35))  # the sign leads its part
+            cy = y + p.h / 2 + oy
+            if sign == "=":
+                for d in (-1, 1):
+                    yy = cy + d * bar * 1.35 - bar / 2
+                    _fill(frame, sx + ox, yy, sx + self.sw * u + ox, yy + bar, self.c_accent)
+            else:
+                m, s = sx + self.sw / 2 + ox, self.sw * 0.4 * u
+                _fill(frame, m - s, cy - bar / 2, m + s, cy + bar / 2, self.c_accent)
+                _fill(frame, m - bar / 2, cy - s, m + bar / 2, cy + s, self.c_accent)
 
     def setup(self) -> None:
+        self.equation = self.panel or len(self.job.els("right")) > 1
+        if self.equation:
+            return super().setup()
         left, right = self.job.first("left"), self.job.first("right")
         self.eqw, self.gx = self.px(96), self.px(60)
         self.mw = (self.bw - self.eqw - 2 * self.gx) / 2
@@ -532,6 +682,8 @@ class EqualsCard(LayoutComp):
             self.eq_t = (t0, t0 + 0.35)
 
     def draw(self, frame: np.ndarray, t: float) -> None:
+        if self.equation:
+            return self._draw_equation(frame, t)
         cx = self.box[0] + self.bw / 2
         for n, spr, c in self.sides:
             if t < c.appear:
@@ -554,15 +706,107 @@ class EqualsCard(LayoutComp):
 # ---------------------------------------------------------------- size grid
 
 @register(LayoutKind.size_grid)
-class SizeGrid(LayoutComp):
-    """One tile beside the many of the same size it takes to match: the ratio is seen, not only read."""
+class SizeGrid(DataComp):
+    """One tile beside the many of the same size it takes to match: the ratio is seen, not only read. Of a
+    fraction (2.5 times) the last tile is drawn in part."""
 
+    share_start = (0.26, 0.22)
+    strict = True
     TILES_S = 0.8  # all tiles are in this long after their words
 
+    def count(self, many: Optional[tuple]) -> tuple[int, float]:
+        """(tiles, how much of the last one is filled) of the first number in the text."""
+        m = re.search(r"\d[\d,]*(?:\.\d+)?", many[1].text) if many else None
+        v = float(m.group().replace(",", "")) if m else 0.0
+        if v <= 0:
+            self.job.missing.append("size_grid: the many has no number")
+            return 1, 1.0
+        n = int(np.ceil(v - 1e-9))
+        return n, v - (n - 1)
+
+    def build(self) -> None:
+        one, many = (x if x is not None and _live(x[2]) else None for x in (self.job.first("one"), self.job.first("many")))
+        n, self.last = self.count(many) if many else (1, 1.0)
+        cols = n if n <= 4 else int(np.ceil(np.sqrt(n * 1.6)))
+        rows = int(np.ceil(n / cols))
+        gap, mid, lg = self.fs(12, 6), self.fs(110, 56), self.fs(40, 26)
+        least = 104 if n <= 4 else 62 if rows <= 2 else 46 if rows <= 4 else 26 if rows <= 8 else 14
+        f, fb = font("SemiBold", self.fs(LABEL_PX, LABEL_PX)), font("Black", self.fs(FIGURE_PX, FIGURE_PX))
+        num, unit = split_number(many[1].text) if many else ("", "")
+        texts, ng = (one[1].text.strip() if one else "", unit), self.fs(24, 14)
+        words = [max((text_width(w, f) for w in x.split()), default=0.0) for x in texts]
+        words[0] = max(words[0], _min2(texts[0], f))
+        words[1] += text_width(num, fb) + ng
+        side0 = self.fs(least, least)
+        need = [max(w, k * side0 + (k - 1) * gap) for w, k in zip(words, (1, cols))]
+        self.need_w(need[0] + mid + max(need[1], text_width(num, fb) + ng + _min2(unit, f)) + 6)
+        room = self.bw - mid
+        lw = max(words[0] + 4, room / (cols + 1) if cols <= 4 else 0.0, room * 0.24)
+        self.num = self.piece(num, 110, FIGURE_PX, "Black", "accent2", room - lw) if num else None
+        self.nw = self.num.w + ng if num else 0
+        labs = [self.piece(x, 56, LABEL_PX, "SemiBold", col, w, 2) if x else None
+                for x, col, w in ((texts[0], "paper", lw), (unit, "accent2", max(1.0, room - lw - self.nw)))]
+        cap = self.num.h if num else 0  # the unit stands on the figure's baseline
+        self.drop = [max(0, cap - (p.f.getbbox("H")[3] - p.f.getbbox("H")[1])) if p else 0 for p in labs]
+        lab_h = max([p.h + d for p, d in zip(labs, self.drop) if p] + [cap]) + lg + self.fs(16, 11)
+        side = min((room - lw - gap * (cols - 1)) / cols, lw, self.fs(240, 170))
+        if not (self.panel and self.job.extra.get("_no_zoom")):
+            side = min(side, (self.bh - self.title_h - lab_h - gap * (rows - 1)) / rows)
+        self.need[1] = self.title_h + rows * side0 + (rows - 1) * gap + lab_h
+        if side < side0 - 0.5:
+            self.shrunk = True
+        self.ok = self.ok and side >= 10
+        top = self.box[1] + self.title_h
+        base = top + rows * side + (rows - 1) * gap
+        first = max(side, labs[0].w if labs[0] else 0)
+        x1 = self.box[0] + first + mid
+        self.side = side
+        self.parts = []
+        for x, col, lab, at in ((one, "paper", labs[0], [(self.box[0], base - side)]),
+                                (many, "accent2", labs[1], [(x1 + (k % cols) * (side + gap), base - side - (k // cols) * (side + gap))
+                                                            for k in range(n)])):
+            if x is not None:
+                self.parts.append((x[2], self.house.rgb(col), at, lab, at[0][0], base + lg))
+        self.used_w = first + mid + max(cols * side + (cols - 1) * gap, self.nw + (labs[1].w if labs[1] else 0))
+        self.used_h = base - self.box[1] + lab_h
+
+    def _draw_panel(self, frame: np.ndarray, t: float) -> None:
+        ox, oy = self.off(t)
+        self.draw_title(frame, t, ox, oy)
+        for p, (c, col, at, lab, lx, ly) in enumerate(self.parts):
+            if t < c.appear:
+                continue
+            self._tiles(frame, t, c, col, at, self.last if p else 1.0, ox, oy)
+            o = _ease_in(t, c.appear)
+            y = ly + oy + self.fs(10, 6) * (1 - o)
+            if p and self.num is not None:
+                self.num.put(frame, lx + ox, y, o)
+            if lab is not None:
+                lab.put(frame, lx + ox + (self.nw if p else 0), y + self.drop[p], o)
+
+    def _tiles(self, frame: np.ndarray, t: float, c: Any, col: tuple, at: list, last: float, ox: float = 0.0,
+               oy: float = 0.0) -> None:
+        for k, (x, y) in enumerate(at):
+            start = c.appear + (self.TILES_S - 0.3) * k / max(1, len(at))
+            p = ez.ease_out_cubic(ez.progress(t, start, start + 0.3))
+            if p <= 0:
+                continue
+            x, y = x + ox, y + oy
+            if k == len(at) - 1 and last < 0.999:  # the outline shows the whole tile the part is a part of
+                s, lw = self.side, max(2, self.fs(4, 3))
+                for r in ((x, y, x + s, y + lw), (x, y + s - lw, x + s, y + s), (x, y, x + lw, y + s), (x + s - lw, y, x + s, y + s)):
+                    _fill(frame, *r, col, 0.55 * p)
+                _fill(frame, x, y, x + s * last * p, y + s, col)
+                continue
+            w = self.side * (0.7 + 0.3 * p)
+            blit(frame, rect(w, w, col), x + (self.side - w) / 2, y + (self.side - w) / 2, p)
+
     def setup(self) -> None:
+        if self.panel:
+            return super().setup()
         one, many = self.job.first("one"), self.job.first("many")
-        n = int(re.sub(r"[^0-9]", "", split_number(many[1].text)[0]) or 1) if many else 1
-        cols = int(np.ceil(np.sqrt(n)))
+        n, self.last = self.count(many) if many else (1, 1.0)
+        cols = n if self.last < 1 and n <= 4 else int(np.ceil(np.sqrt(n)))
         rows = int(np.ceil(n / cols))
         gap, lab_h = self.px(14), self.px(130)
         mid = self.px(130)  # between the one and the many
@@ -585,13 +829,10 @@ class SizeGrid(LayoutComp):
             self.parts.append((e[2], self.house.rgb(col), at, lab, x + w / 2, base + self.px(26)))
 
     def draw(self, frame: np.ndarray, t: float) -> None:
-        for c, col, at, lab, cx, ly in self.parts:
+        if self.panel:
+            return self._draw_panel(frame, t)
+        for i, (c, col, at, lab, cx, ly) in enumerate(self.parts):
             if t < c.appear:
                 continue
-            for k, (x, y) in enumerate(at):
-                start = c.appear + (self.TILES_S - 0.3) * k / max(1, len(at))
-                p = ez.ease_out_cubic(ez.progress(t, start, start + 0.3))
-                w = self.side * (0.7 + 0.3 * p)
-                if p > 0:
-                    blit(frame, rect(w, w, col), x + (self.side - w) / 2, y + (self.side - w) / 2, p)
+            self._tiles(frame, t, c, col, at, self.last if i else 1.0)
             blit(frame, lab, cx - lab.w / 2, ly, self.settle(t, c))
