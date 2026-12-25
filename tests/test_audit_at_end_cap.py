@@ -1,6 +1,7 @@
 """The tile audit at the end of a run is paid work: it counts in the project's cost and stops at its cap, and the
 finished video's frame check is not paid a second time for it."""
 import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -45,9 +46,12 @@ def film(make_ctx, monkeypatch):
                                                            {}, 1.0, 1.0, []))
     ctx.tracker.add(CostEntry(role="vision", provider="a", model="m", stage="packaging", cost_usd=1.0))
 
+    one = threading.Lock()
+
     def tile(system, user, image):
-        ctx.seats.check_cap("auditor", "audit")
-        ctx.tracker.add(CostEntry(role="auditor", provider="a", model="m", stage="audit", cost_usd=0.1))
+        with one:  # on a busy machine all five workers can pass the check before the first has paid
+            ctx.seats.check_cap("auditor", "audit")
+            ctx.tracker.add(CostEntry(role="auditor", provider="a", model="m", stage="audit", cost_usd=0.1))
         return dict(GOOD)
     monkeypatch.setattr(auditor, "seats_vision", lambda seats: tile)
     monkeypatch.setattr(auditor, "extract_frame", lambda v, t, out, width=640: out.write_bytes(b"j") and out)
