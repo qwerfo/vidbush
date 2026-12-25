@@ -49,6 +49,8 @@ def old(settings, tmp_path):
     for s in ("research", "outline"):
         proj.stages[s].status = StageStatus.skipped
     proj.stages["narration"].outputs = [str(work / "narration.json")]
+    proj.stages["intake"].outputs = [str(root / "project.json"), str(work / "profile_snapshot.json")]
+    write_json(work / "profile_snapshot.json", {"profile": {}})
     write_json(root / "project.json", proj)
     return root
 
@@ -66,6 +68,16 @@ def test_new_film_has_the_voice_and_leaves_the_earlier_one_alone(settings, old):
     assert before == {p: p.stat().st_mtime_ns for p in old.rglob("*") if p.is_file()}
     with pytest.raises(ValueError, match="exists already"):
         create(settings, "first", "second")
+
+
+def test_a_made_again_film_never_speaks_its_narration_again(settings, old, monkeypatch):
+    """The first resume starts at the shot plan: every output of the stages before it is there."""
+    from vidbush.jobs.pipeline import run_project
+    from vidbush.jobs.stages import STAGE_FUNCS
+    create(settings, "first", "second")
+    ran: list[str] = []
+    run_project(settings, "second", stages={n: lambda ctx, n=n: ran.append(n) or [] for n in STAGE_FUNCS}, until="shotlist", echo=False)
+    assert ran == ["shotlist"]
 
 
 def test_stored_ideas_are_used_and_the_seat_is_not_asked(settings, old):

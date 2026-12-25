@@ -31,7 +31,9 @@ def create(settings: Settings, old_id: str, new_id: str, refuse: list[str] | Non
     """output/<new_id>/ with everything up to the narration done. own_settings hold for the new film only; those of
     the earlier film are not taken over."""
     from ..shots.report import seat_ideas
+    from .context import build_context
     from .pipeline import STAGES, load_project, make_paths, project_dir
+    from .stages import _write_snapshot
     old = load_project(settings, old_id)
     src, root = project_dir(settings, old_id), project_dir(settings, new_id)
     if root.exists():
@@ -69,6 +71,12 @@ def create(settings: Settings, old_id: str, new_id: str, refuse: list[str] | Non
         if s not in SPOKEN:
             fresh.stages[s] = type(fresh.stages[s])(name=s)
     write_json(root / "project.json", fresh)
+    # today's settings, as the intake stage records them; an output that is missing would run that stage again, and
+    # everything after it: the whole narration would be spoken and paid for once more
+    _write_snapshot(build_context(settings, fresh, echo=False))
+    gone = [o for s in SPOKEN for o in fresh.stages[s].outputs if not Path(o).exists()]
+    if gone:
+        raise ValueError(f"{new_id} lacks {gone[0]}: do not resume it, its narration would be spoken again")
     return fresh
 
 
