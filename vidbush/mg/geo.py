@@ -104,7 +104,7 @@ def countries() -> dict[str, GeoHit]:
     for alias, target in (("usa", "united states of america"), ("united states", "united states of america"),
                           ("america", "united states of america"), ("us", "united states of america"),
                           ("britain", "united kingdom"), ("great britain", "united kingdom"),
-                          ("england", "united kingdom"), ("holland", "netherlands")):
+                          ("england", "united kingdom"), ("uk", "united kingdom"), ("holland", "netherlands")):
         if target in out:
             out.setdefault(alias, out[target])
     return out
@@ -224,6 +224,34 @@ def homonym(name: str, region: str) -> Optional[GeoHit]:
     box = region_bbox(region) or country_bbox(region) if region else None
     inside = [h for h in candidates(name) if box and box[0] <= h.lat <= box[2] and box[1] <= h.lon <= box[3]]
     return inside[0] if len(inside) == 1 else None
+
+
+KNOWN_BY = 5  # a place this many times larger than its namesakes is the one people mean
+DAY_DEG = 8.0  # about 550 miles, a day's travel
+
+
+def best_known(name: str) -> Optional[GeoHit]:
+    """What lookup finds, unless another place of that name is about as well known (Dover: Delaware and Kent)."""
+    hit = lookup(name, small=True)
+    rivals = [h for h in candidates(name) if hit and h.pop * KNOWN_BY > hit.pop > 0
+              and distance_deg((h.lat, h.lon), (hit.lat, hit.lon)) > 0.5]
+    return None if rivals else hit
+
+
+def beside(name: str, others: Sequence[GeoHit]) -> Optional[GeoHit]:
+    """The place of that name clearly nearer to the others than its namesakes: within a day's travel, else the only
+    one in a country of theirs."""
+    if not others:
+        return None
+    far = sorted(((min(distance_deg((h.lat, h.lon), (o.lat, o.lon)) for o in others), k, h)
+                  for k, h in enumerate(candidates(name))), key=lambda x: x[:2])
+    near = [x for x in far if x[0] <= DAY_DEG] or [x for x in far if x[2].country in {o.country for o in others}]
+    if not near:
+        return None
+    if len(near) == 1 or 3 * near[0][0] <= near[1][0]:
+        return near[0][2]
+    known = sorted((x[2] for x in near), key=lambda h: -h.pop)
+    return known[0] if known[0].pop > KNOWN_BY * known[1].pop else None
 
 
 def _variants(name: str) -> list[str]:

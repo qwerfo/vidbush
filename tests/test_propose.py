@@ -246,3 +246,26 @@ def test_a_figure_never_comes_before_it_is_spoken() -> None:
                   ("value", "90 miles", "The old wall"), ("label", "The old wall", "The old wall"))
     value = next(e for e in g.spec.elements if e.role == "value")
     assert value.anchor.startswith("ninety")
+
+
+def _drawn(text: str, *names: str, **inside: str):  # noqa: ANN202
+    script, nar, spans = film([text])
+    els = [{"role": "place", "text": n, "anchor": n, "in": inside.get(n.replace(" ", "_"), "")} for n in names]
+    got, why = P.checked(P.Proposed(graphics=[{"beat": "b001", "kind": "route_map", "purpose": "Shows it", "worth": 4, "elements": els}]),
+                         G._Reader(nar), script, None, spans)
+    return {e.text: [round(x) for x in e.at] for g in got for e in g.spec.elements if e.role == "place"}, " ".join(why)
+
+
+def test_a_place_that_shares_its_name_is_the_one_the_words_mean() -> None:
+    at, why = _drawn("The boats went from Dunkirk to Dover.", "Dunkirk", "Dover")
+    assert at.get("Dover") == [51, 1], why
+    at, _why = _drawn("The boats went from Dunkirk to Dover.", "Dunkirk", "Dover", Dover="Delaware")  # nothing there bears it out
+    assert at["Dover"] == [51, 1]
+    at, _why = _drawn("The boats went from Dunkirk to Dover.", "Dunkirk", "Dover", Dover="UK")
+    assert at["Dover"] == [51, 1]
+    at, why = _drawn("The boats lay at Dover.", "Dover")
+    assert at == {} and "several places are called Dover" in why
+    at, _why = _drawn("The boats lay at Dover, Delaware, that night.", "Dover", Dover="UK")  # the script says which one
+    assert at == {"Dover": [39, -76]}
+    for name, where in (("Jacksonville", [30, -82]), ("Portland", [46, -123]), ("Paris", [49, 2])):
+        assert _drawn(f"The mail left {name} at noon.", name)[0] == {name: where}

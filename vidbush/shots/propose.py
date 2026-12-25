@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
@@ -545,6 +546,13 @@ class _Checker:
         self.spoken = content_stems(" ".join(b.text for b in script.beats()))
         self.sentence = [s for s, (a, b) in enumerate(rd.sent) for _k in range(a, b + 1)]
 
+    @cached_property
+    def places(self) -> dict[str, Any]:
+        """The towns and sights the script names, each where everybody would look for it."""
+        from ..mg import geo
+        named = {n[2] for ns in self.rd.names for n in ns}
+        return {n: h for n in named if not geo.is_area(n) and (h := geo.best_known(n)) is not None}
+
     def find(self, anchor: str, beat: str, after: int) -> Optional[tuple[int, int]]:
         """(first, last) word of the anchor in its beat or the ones just after it, not before word `after`; else in the
         beat before."""
@@ -895,6 +903,36 @@ def _marked(g: G.Graphic, item: dict[str, Any], stars: int) -> G.Graphic:
     return g
 
 
+def _located(names: Sequence[str], inside: dict[str, str], ck: _Checker) -> dict[str, Any]:
+    """Which place of its name each one is: the one in the state or country the script says after it, the one in the
+    seat's "in" when the script bears that out, the well known one, or the one beside the map's other places. A name
+    left open is not in the answer."""
+    from ..mg import geo
+    told = " ".join(b.text for b in ck.beats.values())
+    spoken = f" {' '.join(I.norm_tokens(told))} "
+    got: dict[str, Any] = {}
+    for name in names:
+        town, _comma, region = (x.strip() for x in name.partition(","))
+        after = [" ".join(m.group(1).split()[:n]) for m in re.finditer(
+            rf"\b{re.escape(town)},? (?:in )?((?:[A-Z][\w'-]*[ ]?){{1,3}})", told) for n in (3, 2, 1)]
+        hit = next((h for r in (region, *after) if r and (h := geo.homonym(town, r)) is not None), None)
+        region = inside.get(name, "")
+        if hit is None and region and (h := geo.homonym(town, region)) is not None:
+            box = geo.region_bbox(region) or geo.country_bbox(region)
+            others = [p for n, p in ck.places.items() if n != town]
+            if f" {' '.join(I.norm_tokens(region))} " in spoken or any(
+                    box[0] - 3 <= p.lat <= box[2] + 3 and box[1] - 3 <= p.lon <= box[3] + 3 for p in others):
+                hit = h
+        hit = hit or geo.best_known(name)
+        if hit is not None:
+            got[name] = hit
+    settled = list(got.values())
+    for name in names:
+        if name not in got and (hit := geo.beside(name, settled)) is not None:
+            got[name] = hit
+    return got
+
+
 def _place_graphic(item: dict[str, Any], found: list[tuple[str, str, int, int]], ck: _Checker, rd: G._Reader,
                    spans: dict[str, tuple[float, float]], stars: int) -> tuple[Optional[G.Graphic], str]:
     """A map from the names the model gives: coordinates, routes and distances come from the checked geography."""
@@ -906,14 +944,19 @@ def _place_graphic(item: dict[str, Any], found: list[tuple[str, str, int, int]],
     for _r, t, lo, _hi in [f for f in found if f[0] == "route"]:
         m = re.fullmatch(r"(.+?) to (.+?)(?: by (\w+))?", t)
         if m and all(set(I.norm_tokens(x)) <= {t for p, _l in places for t in I.norm_tokens(p)} for x in m.group(1, 2)):
-            routes.append({"from_place": m.group(1), "to_place": m.group(2), "via": m.group(3) or ""})
+            ends = [next(p for p, _l in places if set(I.norm_tokens(x)) <= set(I.norm_tokens(p))) for x in m.group(1, 2)
+                    if any(set(I.norm_tokens(x)) <= set(I.norm_tokens(p)) for p, _l in places)]
+            if len(ends) == 2:
+                routes.append({"from_place": ends[0], "to_place": ends[1], "via": m.group(3) or ""})
     names = [p for p, _lo in places] + [r[k] for r in routes for k in ("from_place", "to_place")]
     unknown = [n for n in names if not set(I.norm_tokens(n)) <= ck.vocabulary]
     if unknown:
         return None, f"'{unknown[0]}' is not in the script"
     inside = {str(e.get("text") or "").strip(): str(e.get("in") or "") for e in item["elements"]}
+    hits = _located(list(dict.fromkeys(names)), inside, ck)
+    routes = [r for r in routes if r["from_place"] in hits and r["to_place"] in hits]
     spec = verify_map(MotionSpec(kind=MotionKind.map, duration=6.0, payload={
-        "markers": [{"place": p, "label": p, "in": inside.get(p, "")} for p, _lo in places], "routes": routes[:1]}), ck.beats[beat].text)
+        "markers": [{"place": p, "label": p, "hit": hits[p]} for p, _lo in places if p in hits], "routes": routes[:1]}), ck.beats[beat].text)
     marks = spec.payload.get("markers") if spec is not None else []
     lost = [n for n in dict.fromkeys(names) if n.lower() not in {str(m.get("label") or "").lower() for m in marks}]
     if not marks or lost and len(marks) < 2:
