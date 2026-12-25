@@ -25,6 +25,7 @@ from .base import ProviderSpec
 
 GATE_FILE = "pairs.json"
 RETRY_S = 600.0  # a pair down for want of balance is probed again after this long (Adam may top it up)
+REPROBE_TIMEOUT_S = 45.0  # one answer of that second look: a provider that hangs must not hold up a film
 MARKER = "ZEBRA-4412"
 CODE = "PELICAN-7"
 FILLER_LINES = 2500  # about 40k tokens
@@ -115,7 +116,7 @@ def checks(image: Path) -> list[tuple[str, str, Any, Callable[[Any], bool]]]:
 
 
 def probe_pair(spec: ProviderSpec, vision: bool, image: Path, balance: Optional[Callable[[], float]] = None,
-               chat: Optional[Callable[..., Any]] = None) -> dict[str, Any]:
+               chat: Optional[Callable[..., Any]] = None, timeout: float = 300) -> dict[str, Any]:
     """Run the checks on one pair; stops at the first failure (a failed pair is not used, so the rest is
     money spent for nothing). Returns the gate entry."""
     from .seats import chat_fn
@@ -129,7 +130,7 @@ def probe_pair(spec: ProviderSpec, vision: bool, image: Path, balance: Optional[
             continue
         t0 = time.time()
         try:
-            res = chat(spec, system, user, want_json=True, temperature=0.0, timeout=300)
+            res = chat(spec, system, user, want_json=True, temperature=0.0, timeout=timeout)
         except Exception as e:  # noqa: BLE001  a failed check is a result
             entry["checks"][name] = False
             entry["error"] = f"{name}: {type(e).__name__}: {e}"[:300]

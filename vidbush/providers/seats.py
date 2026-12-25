@@ -202,7 +202,10 @@ class Seats:
             vision = any(pair_probe.pair_key(p.name, p.model) == key
                          for r in VISION_ROLES for p in self.providers_for(r, gated=False))
             path = pair_probe.gate_path(self.settings)
-            entry = pair_probe.probe_pair(spec, vision, path.parent / "red_circle.png", self._balance_reader(spec))
+            entry = pair_probe.probe_pair(spec, vision, path.parent / "red_circle.png", self._balance_reader(spec),
+                                          timeout=pair_probe.REPROBE_TIMEOUT_S)
+            if not entry.get("passed") and not pair_probe.balance_failure(entry):  # no answer now: still to be tried later
+                entry["error"] = f"{entry.get('error', '')}; before: {(self.gate().get(key) or {}).get('error', '')}"[:600]
             pair_probe.save_entry(path, key, entry)
             # two writes within one tick of the file clock leave the same mtime, so read again whatever it says
             self._gate_cache = (-1.0, self._gate_cache[1])

@@ -70,7 +70,8 @@ def test_a_pair_down_for_balance_is_probed_again_after_the_retry_time(gated, mon
     s = gated({"closerouter|gemini-3-8-flash": old})
     probed: list[str] = []
 
-    def probe(spec: Any, vision: bool, image: Any, balance: Any = None) -> dict[str, Any]:
+    def probe(spec: Any, vision: bool, image: Any, balance: Any = None, timeout: float = 300) -> dict[str, Any]:
+        assert timeout <= 60  # a provider that hangs must not hold up a film
         probed.append(spec.name)
         return {**_entry(price=0.2), "provider": spec.name, "model": spec.model, "booked_usd": 0.004}
     monkeypatch.setattr(pair_probe, "probe_pair", probe)
@@ -93,6 +94,15 @@ def test_a_probe_saved_within_one_tick_of_the_file_clock_is_still_seen(gated, mo
     for _ in range(2):
         assert [p.name for p in s.providers_for("judge")] == ["closerouter"]
     assert probed == ["closerouter"]
+
+
+def test_a_pair_that_gives_no_answer_when_looked_at_again_is_still_tried_later(gated, monkeypatch) -> None:
+    old = _entry(passed=False, error="system_only: SeatUnavailable: http 402 insufficient_balance")
+    s = gated({"closerouter|gemini-3-8-flash": {**old, "at": time.time() - pair_probe.RETRY_S - 1}})
+    monkeypatch.setattr(pair_probe, "probe_pair", lambda *a, **k: _entry(passed=False, error="system_only: DeadlineError"))
+    assert s.providers_for("judge") == []
+    entry = s.gate()["closerouter|gemini-3-8-flash"]
+    assert "DeadlineError" in entry["error"] and pair_probe.balance_failure(entry)
 
 
 def test_wellflow_is_not_used_under_its_balance_floor(gated, monkeypatch) -> None:
