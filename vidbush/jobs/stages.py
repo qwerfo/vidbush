@@ -220,41 +220,41 @@ def stage_assembly(ctx: StageContext) -> list[str]:
 
 
 def stage_packaging(ctx: StageContext) -> list[str]:
-    from ..judge.qa import build_qa, refresh_mock_used
+    from ..judge.qa import build_qa, refresh_report
     from ..render.package import package
     shotlist = ctx.load("shotlist", ShotList)
     outs = build_qa(shotlist, ctx)  # before the slow thumbnails, so qa_report always describes this final.mp4
     outs += package(shotlist, ctx)
-    refresh_mock_used(ctx)  # titles and thumbnails ran after build_qa
+    refresh_report(ctx)  # titles and thumbnails ran after build_qa
     if ctx.seats.is_real("auditor"):  # every real run: the tile audit's six numbers open qa_report.md
-        outs += audit_at_end(shotlist, ctx)
+        outs += audit_at_end(ctx)
     minutes = ctx.load("narration", Narration).duration / 60.0
     ctx.tracker.finalize(minutes)
     return [str(p) for p in outs] + [str(ctx.out_path("cost_report.json"))]
 
 
-def audit_at_end(shotlist: ShotList, ctx: StageContext) -> list[str]:
-    """Run the tile audit on the finished video (its cost goes to audit/audit_cost_report.json, as the audit
-    command's does) and rebuild the QA report so it opens with the six numbers. A failed audit is logged and
-    the QA report keeps its line saying how to run it."""
+def audit_at_end(ctx: StageContext) -> list[str]:
+    """Run the tile audit on the finished video with the project's seats (its cost counts in the project's cost
+    report and cap) and put the six numbers at the top of the QA report. An audit that fails or meets the cap is
+    logged, packaging still ends, and the QA report keeps its line saying how to run it."""
     import argparse
     from ..audit.cli import cmd_audit
-    from ..judge.qa import build_qa
+    from ..judge.qa import refresh_report
     cap = ctx.seats.cost_cap
     if cap is not None and ctx.tracker.total_usd >= cap:
-        # the audit keeps its own cost report, so the cap inside it never sees the project's spend
         ctx.log.warn("tile audit skipped: the cost cap is reached", total_usd=ctx.tracker.total_usd, cap_usd=cap)
         return []
     try:
         code = cmd_audit(ctx.settings, argparse.Namespace(target=str(ctx.root), script=None, out=None, every=2.0,
-                                                          limit=0, workers=8))
+                                                          limit=0, workers=8), ctx.seats)
     except Exception as e:  # noqa: BLE001 - the video is finished; an audit failure must not fail packaging
         ctx.log.warn("tile audit failed", error=str(e)[:300])
         return []
     if code != 0:
         ctx.log.warn("tile audit wrote no summary", code=code)
         return []
-    return [str(p) for p in build_qa(shotlist, ctx)] + [str(ctx.root / "audit" / "audit.md")]
+    refresh_report(ctx)  # never build_qa again: its frame check is paid once per film
+    return [str(ctx.root / "audit" / "audit.md")]
 
 
 def clear_verdicts(shotlist: ShotList) -> None:

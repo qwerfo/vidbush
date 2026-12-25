@@ -141,8 +141,9 @@ providers:
   video_primary:  {type: fal, base_url_env: VIDEO_BASE_URL, key_env: VIDEO_API_KEY}
   # Elevate TTS (vidbush/providers/tts_elevate.py, ported from RadioPlay). Subscription: 0 USD per call.
   # Options: timeout_s (600, the cap), timeout_base_s (400) plus timeout_per_char_s (0.002), poll_s (18).
+  # Base 240: healthy chunks take 38 to 98 s, and a stuck lane is left after two tries of about 4 minutes.
   elevate_tts:    {type: elevate_tts, base_url_env: ELEVATE_BASE_URL, key_env: ELEVATE_API_KEY,
-                   options: {max_concurrency: 3}}
+                   options: {max_concurrency: 3, timeout_base_s: 240}}
   # Elevate video (vidbush/providers/video_elevate.py): subscription, 1 at once and 40 clips (80 credits) an hour
   # per key, about 6 minutes a clip; veo renders 8 s whatever is asked. 0 USD per call, credits recorded.
   elevate_video:  {type: elevate_video, base_url_env: ELEVATE_BASE_URL, key_env: ELEVATE_API_KEY,

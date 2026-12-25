@@ -115,7 +115,7 @@ def _animation_checks(sl: ShotList, facts: dict[str, Any], words: list[Word], to
     anim = animation_share(sl)
     text = overlay_text_stats(sl, words)
     facts["animation"], facts["overlay_text"] = anim, text
-    facts["screen_time_pct"] = screen_time(sl)[0]
+    facts["screen_time_pct"] = screen_time(sl, words)[0]
     facts["all_text_on_cue"] = text["all_verbatim_pct"] == 0 and text["early"] == 0 and text["late"] == 0
     return {"cards_sparing": anim["full_screen_cards"] <= CARD_SHARE_MAX,
             "card_time_sparing": top10 or anim["full_screen_card_time"] <= CARD_TIME_MAX,

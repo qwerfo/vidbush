@@ -16,11 +16,13 @@ against the known script (vidbush/audio/narration.py). Subscription: every call 
 
 Rules carried over from RadioPlay, each for a reason:
 - The request timeout is options.timeout_base_s + characters * options.timeout_per_char_s, capped at
-  options.timeout_s (RadioPlay's working values 400 s + 0.002 s a character, cap 600 s), so a long chunk
-  gets more time before it counts as stuck.
+  options.timeout_s (RadioPlay's working values 400 s + 0.002 s a character, cap 600 s; config/seats.yaml
+  sets base 240 s), so a long chunk gets more time before it counts as stuck. It is one deadline for the
+  whole try: the capacity wait and the polling share it, and passing it is a DeadlineError, which
+  ProviderClient tries twice, not three times.
 - A poll sleeps options.poll_s (18 s) before each GET: each poll depends on the task still running.
 - An HTTP 429 that reports the concurrent-call limit (error.details used and limit, or "concurrent" in the
-  message; DAILY_LIMIT_REACHED excluded) is waited out every poll_s for the whole request timeout, never
+  message; DAILY_LIMIT_REACHED excluded) is waited out every poll_s until the deadline, never
   counted as a rate limit retry. Any other 429 waits Retry-After, else 5 s doubling up to 60 s, at most
   options.rate_limit_retries (4) times.
 - A task still running at its deadline keeps holding a lane slot server side, so it is remembered by
@@ -40,9 +42,9 @@ from typing import Any, Optional
 
 import requests
 
-from .base import (POLICY_WORDS, CallResult, ProviderSpec, RateLimitError, RefusalError, SeatUnavailable,
+from .base import (POLICY_WORDS, CallResult, DeadlineError, ProviderSpec, RateLimitError, RefusalError, SeatUnavailable,
                    TransportError, http_error_to_exc)
-from .http import USER_AGENT, get_json
+from .http import USER_AGENT, get_json, request_error
 from .tts_algrow import resolve_model
 
 DEFAULT_BASE = "https://public-api.elevate.uno"
@@ -50,6 +52,7 @@ TIMEOUT_S = 600.0
 TIMEOUT_BASE_S = 400.0
 TIMEOUT_PER_CHAR_S = 0.002
 POLL_S = 18.0
+MIN_REQUEST_S = 30.0  # a request near the deadline still gets this long, so finished audio is downloaded
 RATE_LIMIT_RETRIES = 4
 _TERMINAL = {"completed", "failed", "cancelled", "canceled", "error"}
 _PENDING: dict[tuple[str, str, str, str], str] = {}  # (provider, text, voice, model) -> task id not collected yet
@@ -124,26 +127,29 @@ def unwrap(payload: Any, operation: str) -> dict[str, Any]:
 
 
 def _call(spec: ProviderSpec, method: str, url: str, timeout: float, json_body: Optional[dict[str, Any]] = None,
-          auth: bool = True, sleep: Any = None, clock: Any = None) -> Any:
-    """One request with RadioPlay's 429 handling (see the module docstring). Returns the response."""
+          auth: bool = True, sleep: Any = None, clock: Any = None, deadline: Optional[float] = None) -> Any:
+    """One request with RadioPlay's 429 handling (see the module docstring). Returns the response.
+    deadline (on clock) is that of the whole try; None gives this request its own, timeout from now."""
     sleep = sleep or time.sleep
     clock = clock or time.monotonic
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json" if auth else "*/*"}
     if auth:
         headers["Authorization"] = f"Bearer {spec.api_key}"
     where = f"Elevate {method} {url.split('?')[0]}"
-    attempt, capacity_deadline = 0, None
+    if deadline is None:
+        deadline = clock() + timeout
+    attempt = 0
     while True:  # sequential on purpose: a 429 retry waits for the rate window or a lane slot to clear
         try:
-            r = requests.request(method, url, json=json_body, headers=headers, timeout=timeout)
+            r = requests.request(method, url, json=json_body, headers=headers,
+                                 timeout=min(timeout, max(MIN_REQUEST_S, deadline - clock())))
         except requests.RequestException as e:
-            raise TransportError(f"{where}: {str(e)[:300]}") from e
+            err = request_error(e)
+            raise type(err)(f"{where}: {err}") from e
         if r.status_code == 429:
             if is_capacity_error(r):
-                if capacity_deadline is None:
-                    capacity_deadline = clock() + timeout
-                if clock() >= capacity_deadline:
-                    raise TransportError(f"{where} still at capacity after {timeout:.0f} s")
+                if clock() >= deadline:
+                    raise DeadlineError(f"{where} still at capacity after {timeout:.0f} s")
                 sleep(_opt(spec, "poll_s", POLL_S))
                 continue
             if attempt < int(_opt(spec, "rate_limit_retries", RATE_LIMIT_RETRIES)):
@@ -156,41 +162,40 @@ def _call(spec: ProviderSpec, method: str, url: str, timeout: float, json_body: 
         return r
 
 
-def _submit(spec: ProviderSpec, text: str, voice_id: str, model_id: str, timeout: float) -> str:
+def _submit(spec: ProviderSpec, text: str, voice_id: str, model_id: str, timeout: float,
+            deadline: Optional[float] = None) -> str:
     body = {"type": "tts", "prompt": text, "voice_id": voice_id, "model_id": model_id}
-    r = _call(spec, "POST", f"{_base(spec)}/v2/media", timeout, json_body=body)
+    r = _call(spec, "POST", f"{_base(spec)}/v2/media", timeout, json_body=body, deadline=deadline)
     task = unwrap(_json(r), "create tts")
     if not task.get("id"):
         raise TransportError(f"Elevate create tts: reply has no 'id': {str(task)[:200]}")
     return str(task["id"])
 
 
-def _poll(spec: ProviderSpec, task_id: str, timeout: float, sleep: Any = None,
-          clock: Any = None) -> tuple[Optional[str], dict[str, Any]]:
+def _poll(spec: ProviderSpec, task_id: str, timeout: float,
+          deadline: float) -> tuple[Optional[str], dict[str, Any]]:
     """(status, task) once terminal, or (None, {}) when the deadline passes first (the task may still run)."""
-    sleep = sleep or time.sleep
-    clock = clock or time.monotonic
-    deadline = clock() + timeout
     while True:
-        sleep(_opt(spec, "poll_s", POLL_S))
+        time.sleep(_opt(spec, "poll_s", POLL_S))
         try:
-            r = _call(spec, "GET", f"{_base(spec)}/v2/media/{task_id}?type=tts", timeout, sleep=sleep, clock=clock)
+            r = _call(spec, "GET", f"{_base(spec)}/v2/media/{task_id}?type=tts", timeout, deadline=deadline)
             task = unwrap(_json(r), "get tts task")
         except TransportError:
             task = {}  # a failed poll never resubmits: keep polling until the deadline
         status = str(task.get("status", "")).lower()
         if status in _TERMINAL:
             return status, task
-        if clock() >= deadline:
+        if time.monotonic() >= deadline:
             return None, {}
 
 
-def _run(spec: ProviderSpec, key: tuple[str, str, str, str], task_id: str, timeout: float) -> tuple[str, dict]:
-    status, task = _poll(spec, task_id, timeout)
+def _run(spec: ProviderSpec, key: tuple[str, str, str, str], task_id: str, timeout: float,
+         deadline: float) -> tuple[str, dict]:
+    status, task = _poll(spec, task_id, timeout, deadline)
     if status is None:
         with _LOCK:
             _PENDING[key] = task_id  # still running and holding a lane slot: the retry resumes it
-        raise TransportError(f"Elevate tts task {task_id} did not finish within {timeout:.0f} s")
+        raise DeadlineError(f"Elevate tts task {task_id} did not finish within {timeout:.0f} s")
     return status, task
 
 
@@ -206,24 +211,25 @@ def synthesize(spec: ProviderSpec, text: str, voice_id: str, model: str, out_pat
         raise RefusalError("elevate_tts needs a voice id (brand voice.voice_ids.elevate_tts or voice.voice_id)")
     model_id = resolve_model(spec, model)
     timeout = request_timeout(spec, len(text))
+    deadline = time.monotonic() + timeout
     key = (spec.name, text, voice_id, model_id)
     with _LOCK:
         task_id = _PENDING.pop(key, None)
     resumed = task_id is not None
     if not resumed:
-        task_id = _submit(spec, text, voice_id, model_id, timeout)
-    status, task = _run(spec, key, task_id, timeout)
+        task_id = _submit(spec, text, voice_id, model_id, timeout, deadline)
+    status, task = _run(spec, key, task_id, timeout, deadline)
     if resumed and (status != "completed" or not task.get("result_url")):
         # the resumed task is gone or failed server side: one fresh submit, as a first call would make
-        task_id = _submit(spec, text, voice_id, model_id, timeout)
-        status, task = _run(spec, key, task_id, timeout)
+        task_id = _submit(spec, text, voice_id, model_id, timeout, deadline)
+        status, task = _run(spec, key, task_id, timeout, deadline)
     if status != "completed" or not task.get("result_url"):
         error = str(task.get("error") or "no result_url")[:300]
         if "voice" in error.lower() or any(w in error.lower() for w in POLICY_WORDS):
             raise RefusalError(f"Elevate tts task {task_id} {status}: {error}")
         raise TransportError(f"Elevate tts task {task_id} {status}: {error}")
     try:
-        audio = _call(spec, "GET", str(task["result_url"]), timeout, auth=False).content
+        audio = _call(spec, "GET", str(task["result_url"]), timeout, auth=False, deadline=deadline).content
     except TransportError:
         with _LOCK:
             _PENDING[key] = task_id  # finished and paid: the retry downloads it again

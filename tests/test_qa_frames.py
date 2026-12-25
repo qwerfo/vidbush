@@ -11,7 +11,7 @@ import pytest
 
 from vidbush.config import REPO_ROOT
 from vidbush.judge import qa
-from vidbush.models import (Candidate, MotionKind, MotionSpec, Narration, QAReport, Shot, ShotList, ShotType,
+from vidbush.models import (Candidate, LayoutElement, LayoutKind, LayoutSpec, MotionKind, MotionSpec, Narration, QAReport, Shot, ShotList, ShotType,
                             SourceKind, Word)
 from vidbush.util import read_model
 
@@ -282,6 +282,65 @@ def test_parallax_clip_of_a_still_counts_as_a_still_and_map_arrows_are_text():
     assert qa.on_screen(s) == "real_still"
     m = _spec(MotionKind.map, center=[0, 0], arrows=[{"start": [0, 0], "end": [1, 1], "label": "Serum route"}])
     assert ("place", "Serum route") in qa.spec_texts(m)
+
+
+# ---------------------------------------------------------------- layouts
+
+def _table(run: str = "", **kw) -> LayoutSpec:
+    return LayoutSpec(kind=LayoutKind.table, title="Two routes", presentation="panel", run=run, elements=[
+        LayoutElement(role="header", text="Route | Miles", anchor="two routes"),
+        LayoutElement(role="row", text="Rail | 674", anchor="rail"), LayoutElement(role="row", text="Sea | 900",
+                                                                                   anchor="sea")], **kw)
+
+
+WORDS_TABLE = "there were in fact two routes one by rail and then one by sea and both were slow that winter for them"
+
+
+def test_a_table_panel_counts_as_graphic_time_and_its_text_reaches_the_frame_checker():
+    words = _words(WORDS_TABLE)  # two routes 2.0 s, rail 4.0 s, sea 6.5 s
+    s = _shot(1, 0.0, 14.0)
+    s.layout = _table()
+    sl = ShotList(project_id="p", duration=14.0, shots=[s])
+    lay = qa.layouts_shown(sl, words)["shot_001"]
+    pct, secs = qa.screen_time(sl, words)
+    assert 1.5 < lay.start <= 2.0 and 9.0 < lay.until < 14.0
+    assert secs["graphic"] == pytest.approx(lay.until - lay.start, abs=0.1) and pct["real_footage"] > 0
+    assert qa.on_screen(s) == "real_footage" and qa.effective_type(s) == "footage"  # the picture is still there
+    prompt = qa.qa_prompt(s, WORDS_TABLE, "", words, "", lay)
+    assert 'table row "Sea | 900"' in prompt and "a table panel over it" in prompt and "adds: none" not in prompt
+    stats = qa.overlay_text_stats(sl, words)
+    assert stats["all_items"] == 1 and stats["problem_items"] == 0 and stats["text_items"] == 0
+    anim = qa.animation_share(sl)
+    assert anim["overlay_shots"] == 100.0 and anim["full_screen_cards"] == 0.0
+    assert any(6.4 <= t <= lay.until for t in qa.shot_times(s, lay))
+
+
+def test_a_full_layout_is_a_full_screen_graphic():
+    s = _shot(1, 0.0, 5.0)
+    s.layout = LayoutSpec(kind=LayoutKind.fact_tile, title="", elements=[LayoutElement(role="value", text="674 miles",
+                                                                                       anchor="two routes")])
+    sl = ShotList(project_id="p", duration=5.0, shots=[s])
+    words = _words("two routes were open that winter")
+    assert qa.on_screen(s) == "graphic" and qa.effective_type(s) == "motion_graphic"
+    assert qa.screen_time(sl, words)[0]["graphic"] == 100.0 and qa.animation_share(sl)["full_screen_cards"] == 100.0
+
+
+def test_a_panel_that_goes_on_over_the_cuts_is_one_graphic():
+    words = _words(WORDS_TABLE)
+    shots = [_shot(1, 0.0, 5.0), _shot(2, 5.0, 8.0), _shot(3, 8.0, 14.0)]
+    for s in shots:
+        s.layout = _table(run="r1")
+    sl = ShotList(project_id="p", duration=14.0, shots=shots)
+    shown = qa.layouts_shown(sl, words)
+    assert [shown[s.id].goes_on for s in shots] == [False, True, True]
+    assert [t["text"] for t in shown["shot_001"].items] == ["Two routes", "Route | Miles", "Rail | 674"]
+    assert "Sea | 900" in [t["text"] for t in shown["shot_002"].items] and shown["shot_002"].start == 5.0
+    alone = _shot(1, 0.0, 14.0)
+    alone.layout = _table()
+    one = ShotList(project_id="p", duration=14.0, shots=[alone])
+    assert qa.screen_time(sl, words)[1]["graphic"] == qa.screen_time(one, words)[1]["graphic"]  # same time, once
+    assert qa.overlay_text_stats(sl, words)["all_items"] == 1
+    assert not any("text_repeat" in v for v in qa.local_checks(sl, words, {}).values())
 
 
 def test_every_source_kind_is_sourced_or_in_one_generated_set():

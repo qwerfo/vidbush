@@ -14,6 +14,7 @@ from typing import Any
 from ..config import Settings
 from ..models import GENERATED_SOURCES, Candidate, DirectorPlan, Project, Script, Shot, ShotList, SourceKind, StageStatus
 from ..util import read_json, write_json
+from .context import SETTINGS_OVERRIDE
 from .paths import rebase_path
 
 FILE = "remake.json"  # work/remake.json: {"from": earlier project folder, "refuse": asset urls not wanted again}
@@ -24,8 +25,10 @@ COPIED = ("script.json", "script_summary.json", "source_notes.json", "narration.
 SAME_WORDS = 0.6  # share of a new shot the earlier shot must cover before its pictures are looked at for it
 
 
-def create(settings: Settings, old_id: str, new_id: str, refuse: list[str] | None = None) -> Project:
-    """output/<new_id>/ with everything up to the narration done."""
+def create(settings: Settings, old_id: str, new_id: str, refuse: list[str] | None = None,
+           own_settings: dict[str, Any] | None = None) -> Project:
+    """output/<new_id>/ with everything up to the narration done. own_settings hold for the new film only; those of
+    the earlier film are not taken over."""
     from ..shots.report import seat_ideas
     from .pipeline import STAGES, load_project, make_paths, project_dir
     old = load_project(settings, old_id)
@@ -53,6 +56,8 @@ def create(settings: Settings, old_id: str, new_id: str, refuse: list[str] | Non
     plan = DirectorPlan.model_validate(read_json(old_work / "director_plan.json"))
     write_json(work / IDEAS, DirectorPlan(ideas=seat_ideas(plan.ideas, Script.model_validate(read_json(work / "script.json")))))
     write_json(work / FILE, {"from": str(src), "refuse": refuse or []})
+    if own_settings:
+        write_json(work / SETTINGS_OVERRIDE, own_settings)
     data = moved(old.model_dump(mode="json"))
     fresh = Project.model_validate({**data, "id": new_id, "paths": paths.model_dump(), "status": "created",
                                     "current_stage": None, "status_note": "", "runs": []})
