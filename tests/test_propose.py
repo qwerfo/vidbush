@@ -1,7 +1,7 @@
 """Graphics proposed by the director seat and the checks that keep them true (vidbush/shots/propose.py)."""
 from __future__ import annotations
 
-from vidbush.models import LayoutKind
+from vidbush.models import FactCard, LayoutKind
 from vidbush.shots import graphics as G
 from vidbush.shots import propose as P
 from vidbush.util import NullLogger
@@ -232,3 +232,10 @@ def test_an_unknown_name_opens_no_label() -> None:
     g, why = one("The wall is ninety miles long and built of stone.", "fact_sheet", ("row", "Length | 90 miles", "ninety miles long"),
                  ("row", "Material | stone", "built of stone"))
     assert texts(g) == ["Length | 90 miles", "Material | stone"], why
+
+
+def test_a_cited_figure_is_exact_and_in_its_own_unit() -> None:
+    facts = [FactCard(id="f1", claim="The wall is 1,250 miles long and 38% of it stands.")]
+    for text, holds in (("Length: 1,250 miles", True), ("Length: 1,250 feet", False), ("Length: 1,255 miles", False),
+                        ("Length: 1.25 miles", False), ("Standing: 38%", True), ("Standing: 38 miles", False), ("Cost: $38", False)):
+        assert (P._true_figures(text, [], 0, facts)[2] == "") is holds, text

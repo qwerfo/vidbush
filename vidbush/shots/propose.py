@@ -413,6 +413,15 @@ def _said(rd: G._Reader, a: int, b: int) -> list[_Said]:
     return [s for s in out if s.lo >= rd.sent[a][0]]
 
 
+def _cited(fig: str, after: str, facts: list[Any]) -> bool:
+    """A cited fact states exactly this figure, in the unit the label gives it."""
+    from .placing import content_stems
+    sign = "percent" if "%" in fig else _CURRENCY.get(fig.lstrip("-\u2212")[:1], "")
+    named = {sign} if sign else content_stems(re.split(r"[|:]", after)[0])
+    return any(abs(m.value - _value(fig)) < 1e-6 and ((m.unit == sign if sign else bool(content_stems(m.unit) & named)) if m.unit
+                                                      else not named) for m, _f in I.fact_numbers(facts))
+
+
 def _true_figures(text: str, said: list[_Said], at: int, facts: list[Any]) -> tuple[str, list[_Said], str]:
     """text with every figure written as it is spoken nearest word `at`: (text, the spoken numbers, '' or why not)."""
     out, used, pos = "", [], 0
@@ -422,7 +431,7 @@ def _true_figures(text: str, said: list[_Said], at: int, facts: list[Any]) -> tu
         hits = [s for s in said if abs(s.value - v) < 1e-6] or [s for s in said if abs(s.value + v) < 1e-6]
         head = text[pos:m.start()]
         if not hits:
-            if I.number_is_cited(v, facts) is None:
+            if not _cited(fig, text[m.end():], facts):
                 return "", [], f"'{fig}' is not spoken in its sentences"
             out += head + m.group()
             pos = m.end()
