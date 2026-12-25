@@ -37,9 +37,9 @@ subtitles posing as graphics, cards that label two photos and compare nothing.
 | 6 | Layouts that need pictures are completed after the judge | split cards, numbers over footage, name cards | medium | face covered, wrong person | Opus, fill | merged 08:04, not yet seen on a real film |
 | 7 | A film made again from an earlier one (jobs/remake.py) | prod5 costs little; later films too | low | stale verdicts | lead | done, `remake` |
 | 8 | Weak pictures of prod4 searched again (list in CRITIC.md) | fewer wrong pictures | money | cap | lead, phase 3 | waits |
-| 9 | Frame check paid twice; audit outside the cap; Elevate wait 26 min; settings leak; QA counts no layouts | money and time | medium | tests with fixed values | Opus, faults | building |
+| 9 | Frame check paid twice; audit outside the cap; Elevate wait 26 min; settings leak; QA counts no layouts | money and time | medium | tests with fixed values | Opus, faults | merged 08:10 |
 | 10 | A motif said three times keeps one form; a question gets a card its answer fills | the film feels built | medium | planner work | after 1 and 3 | if time |
-| 11 | A real surname that is also a town reaches the image model | rule on real persons | low | low | Opus, faults | building |
+| 11 | A real surname that is also a town reaches the image model | rule on real persons | low | low | Opus, faults | merged 08:10 |
 | 4b | One panel goes on over the cuts of its run (found by the attack on this plan: good graphics die at a cut) | long comparisons and lists can be read | medium | jumps at cuts | lead | done, `stage.py` |
 | 12 | Painted maps on Elevate | beauty | 40 min | delay | | only if all else is done |
 
@@ -55,7 +55,8 @@ subtitles posing as graphics, cards that label two photos and compare nothing.
 | 1d | engineer | Opus | done 06:10, FAULTS.md |
 | 1e | attack on this plan | Fable, fresh | done 07:00. Taken over: runs over cuts, fallbacks, relation checks, amount by data figures, limits on tiles, phone sizes, qualifiers |
 | 2 | draw, planner25, fill | Opus | started 06:28 |
-| 2 | faults | Opus | started 07:06 |
+| 2 | faults | Opus | done 08:06 |
+| 2 | review of the merged change | Opus, fresh | started 08:05 |
 | 2 | runs over cuts, shape_compare, remake | lead | done 07:32 |
 
 ## Running jobs

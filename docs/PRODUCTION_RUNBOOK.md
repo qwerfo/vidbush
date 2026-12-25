@@ -43,6 +43,16 @@ Measured on the night of 24 December 2026 on the laptop, everything on C:, class
 - Plan on one or two videos per night. The batch keeps Windows from going to sleep, but a closed lid or an empty
   battery still stops it.
 
+## Making a film again with the newer planner
+
+    python -m vidbush remake alaska_prod4 alaska_prod5 --refuse <url> <url>
+    python -m vidbush resume alaska_prod5 --cost-cap 4
+
+The new film keeps the script, the voice and the director's stored ideas, so nothing is spoken again. It gets a new shot
+plan and takes the earlier film's pictures first; only shots without a fitting picture are searched and judged.
+`--refuse` lists web addresses of pictures you do not want to see again. The earlier film is only read. Keep its folder:
+the new film uses its picture files where they are.
+
 ## Running a film entirely on C:
 
 Set these in `.env.local` of the checkout that runs the film, and `data_folder` in its `config/vidbush.yaml`:
