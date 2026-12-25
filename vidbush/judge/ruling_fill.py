@@ -471,16 +471,17 @@ def fit(film: Film, s: Shot, a: Asset, start: float, end: float, last: bool = Fa
 def full_layout(s: Shot) -> bool:
     """The shot's layout fills the frame: what lies under it is hidden, or darkened as its ground."""
     from ..plan.emit import _full_layout
-    return _full_layout(s)
+    return _full_layout(s) and not s.layout.run  # one that goes on over several shots is always a panel
 
 
 def _beside(shots: Sequence[Shot], s: Shot, key: str, c: Candidate, length: float) -> Optional[float]:
     """In point for a second shot in a row of the footage the previous shot plays: it runs on where that one
     stops. None when it is not that footage, is already the second, or has no frames left."""
-    from .classic_rulings import _key
+    from .classic_rulings import _key, _one_graphic
     i = next((k for k, t in enumerate(shots) if t is s), 0)
     prev = shots[i - 1] if i else None
-    if prev is None or c.media != "video" or _key(prev) != key or prev.type == ShotType.motion_graphic:
+    if prev is None or c.media != "video" or _key(prev) != key or prev.type == ShotType.motion_graphic \
+            or _one_graphic(prev, s):
         return None
     if i > 1 and _key(shots[i - 2]) == key or shown_near(shots, key, s.start, s.end, skip=(s, prev)):
         return None
@@ -580,7 +581,7 @@ def split(film: Film, shots: list[Shot], i: int, ahead: bool, setting: bool = Fa
         lo, hi = (at, s.start + far) if first else (s.end - far, at)
         for cut in dict.fromkeys((cut_near(film, lo, hi, at), round(at, 3))):  # on a clause, else the shortest
             a, b, keep = (s.start, cut, (cut, s.end)) if first else (cut, s.end, (s.start, cut))
-            if not _overlay_fits(s, *keep):
+            if not _overlay_fits(s, *keep, film.words):
                 continue
             c = _own_loose(film, shots, s, a, b) or film_pick(film, shots, s, a, b, setting)
             if c is not None:

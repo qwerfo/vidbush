@@ -5,6 +5,7 @@ classic path's final check, with the same constants (plan/vocab.py):
 - an AI still is never in the first AI_OPENING_S seconds, never about a named real person (its brief lists
   people), never a document or other readable text subject, never a third in a row, never over AI_HOLD_MAX_S;
 - one asset serves at most REPEAT_RUN_MAX consecutive shots and is never shown again within REPEAT_GAP_S;
+- the shots of one graphic that goes on over cuts (LayoutSpec.run) show different pictures and are never cut or merged;
 - one asset is on screen in at most ASSET_SHOWN_MAX shots, the second time with other seconds or another framing.
 The same order holds for a shot that breaks nothing but has no fitting real picture (fill_order, run first): its AI
 still or loosely related picture gives way to a layout or a hold, and stays only when neither serves.
@@ -59,7 +60,11 @@ ECHO_PAD_S = 3.0  # seconds of narration either side of the shot that count as s
 
 
 def _pick(s: Shot) -> Optional[Candidate]:
-    return s.selected_candidate() if s.type != ShotType.motion_graphic else None
+    """The shot's picture as the viewer sees it: None under a full layout, unless it is the layout's darkened ground."""
+    if s.type == ShotType.motion_graphic or (
+            s.layout is not None and s.layout.kind.value not in V.OVER_PICTURE_KINDS and F.full_layout(s)):
+        return None
+    return s.selected_candidate()
 
 
 def _key(s: Shot) -> Optional[str]:
@@ -121,9 +126,16 @@ def repeat_break(shots: list[Shot], i: int, key: Optional[str] = None, most: flo
         run, j = run + 1, j - 1
     if run > V.REPEAT_RUN_MAX:
         return "repeat_run"
+    if any(_one_graphic(shots[i], t) for t in shown):
+        return "repeat_in_graphic"
     if any(shots[i].start - t.end < V.REPEAT_GAP_S for t in shown[:len(shown) - (run - 1)]):
         return "repeat_within_60s"
     return "repeat_too_often" if len(shown) >= most else ""
+
+
+def _one_graphic(a: Shot, b: Shot) -> bool:
+    """One panel goes on over both shots: a cut under it must bring a new picture."""
+    return a.layout is not None and b.layout is not None and bool(a.layout.run) and a.layout.run == b.layout.run
 
 
 def view_break(shots: list[Shot], i: int) -> str:
@@ -189,6 +201,8 @@ def _free(film: F.Film, shots: list[Shot], i: int, c: Candidate) -> bool:
         return False
     shown = F.on_screen(shots, skip=(shots[i],)).get(key, [])
     if len(shown) >= film.most or not (film.same_view or F.view(shown, shots[i], c, shots[i].duration) is not None):
+        return False
+    if any(_one_graphic(shots[i], t) for t, _, _ in shown):
         return False
     later = [t for t, _, _ in shown if t.start > shots[i].start and t.start - shots[i].end < V.REPEAT_GAP_S]
     return not later or (later == [shots[i + 1]] and (i == 0 or _key(shots[i - 1]) != key))
@@ -365,7 +379,7 @@ def _repair(shots: list[Shot], i: int, rules: list[str], ctx: Any, film: F.Film,
         return held
     if rules == ["ai_over_4s"]:  # only too long: the still keeps AI_HOLD_MAX_S, its text overlay with it
         cut = round(s.end - V.AI_HOLD_MAX_S, 3)
-        if pc is not None and _overlay_fits(s, cut, s.end) and F.holds(pc, prev.start, cut):
+        if pc is not None and _overlay_fits(s, cut, s.end, film.words) and F.holds(pc, prev.start, cut):
             _end_at(prev, pc, cut)
             if s.overlay is not None:
                 s.overlay.start_at = round(s.overlay.start_at - (cut - s.start), 3)
@@ -374,7 +388,7 @@ def _repair(shots: list[Shot], i: int, rules: list[str], ctx: Any, film: F.Film,
             s.flags.append("ruling:ai_over_4s:trimmed")
             return f"{s.id}: {tag}; {prev.id} holds to {cut}"
         cut = round(s.start + V.AI_HOLD_MAX_S, 3)
-        if nc is not None and _overlay_fits(s, s.start, cut) and F.holds(
+        if nc is not None and _overlay_fits(s, s.start, cut, film.words) and F.holds(
                 nc, cut, nxt.end, earlier=_earlier(nc, nxt.start - cut)):
             _start_at(nxt, nc, cut)
             s.end = cut
@@ -492,11 +506,19 @@ def _split_off(shots: list[Shot], i: int, real: Shot, first: bool, tag: str) -> 
     F.apply_view(shots, real)
 
 
-def _overlay_fits(s: Shot, start: float, end: float) -> bool:
+def _overlay_fits(s: Shot, start: float, end: float, words: Any = ()) -> bool:
     """A shot cut down to [start, end] keeps its graphic whole: it appears inside the kept span and stays there at
-    least LAYOUT_MIN_S (no graphic: always)."""
+    least LAYOUT_MIN_S (no graphic: always). The shots of a graphic that goes on over cuts are never cut."""
     if s.overlay is None and s.layout is None:
         return True
+    if s.layout is not None:
+        from ..mg.layouts.timing import anchor_span
+        said = [x[0] for e in s.layout.elements if e.anchor
+                and (x := anchor_span(e.anchor, words, near=s.start, lo=s.start - 1.0, hi=s.end)) is not None]
+        if s.layout.run or (said and not (min(said) >= start - 1e-6 and end - max(said) >= V.LAYOUT_MIN_S - 1e-6)):
+            return False
+        if said and s.overlay is None:
+            return True
     at = s.start + (s.overlay.start_at if s.overlay is not None else s.layout_at)
     return at >= start - 1e-6 and end - at >= V.LAYOUT_MIN_S - 1e-6
 
@@ -646,13 +668,13 @@ def say_what_gave_way(shots: list[Shot], i: int) -> None:
         s.judge_notes = " | ".join(x for x in (s.judge_notes, f"nothing else fits: {', '.join(broken)} gave way") if x)
 
 
-def _repairs(shots: list[Shot], ctx: Any, film: F.Film) -> list[str]:
-    """fix() for every shot that breaks an AI ruling, then for every one that breaks a repeat ruling."""
+def _repairs(shots: list[Shot], ctx: Any, film: F.Film, only: Optional[set[str]] = None) -> list[str]:
+    """fix() for every shot (or those in only) that breaks an AI ruling, then for every one that breaks a repeat ruling."""
     notes = []
     for check in (ai_breaks, repeat_rules):
         i = cuts = 0
         while i < len(shots):
-            rules, n = check(shots, i), len(shots)
+            rules, n = check(shots, i) if only is None or shots[i].id in only else [], len(shots)
             if rules:
                 notes.append(fix(shots, i, rules, ctx, film))
             cuts += len(shots) > n
@@ -665,8 +687,10 @@ def _repairs(shots: list[Shot], ctx: Any, film: F.Film) -> list[str]:
 def enforce_rulings(sl: ShotList, ctx: Any) -> list[str]:
     """Ruling A on text, the AI still rulings, the repeat ruling, then ruling A again for the pictures the
     repairs chose, on the selected classic shot list; notes per repair."""
+    from .complete_layouts import complete_layouts
     from .judge import narration_words
     words = narration_words(ctx)
+    complete_layouts(sl, ctx)  # first: a full layout hides its shot's picture, one shown as a panel does not
     notes: list[str] = text_ruling(sl, words) + whole_overlays(sl)
     film = F.film_of(sl.shots, words)
     i = 0
@@ -675,6 +699,9 @@ def enforce_rulings(sl: ShotList, ctx: Any) -> list[str]:
         notes += [note] if note else []
         i += len(sl.shots) == n
     notes += _repairs(sl.shots, ctx, film)
+    changed = complete_layouts(sl, ctx)  # the repairs changed pictures under a number or a date
+    if changed:
+        notes += _repairs(sl.shots, ctx, film, set(changed))
     for k, s in enumerate(sl.shots):
         s.index = k
         say_what_gave_way(sl.shots, k)
