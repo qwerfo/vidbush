@@ -20,10 +20,11 @@ import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Optional
+from typing import Any, Optional
 
-from ..models import (Brand, DirectorPlan, Narration, Project, Script, Shot, ShotList, ShotType, StyleProfile,
+from ..models import (Brand, DirectorPlan, LayoutSpec, Narration, Project, Script, Shot, ShotList, ShotType, StyleProfile,
                       VisualIdea, Word)
+from ..util import NullLogger
 from . import ideas as I
 from .placing import is_template
 
@@ -97,8 +98,9 @@ def graphic_time(s: Shot, words: list[Word]) -> tuple[str, float]:
     if s.layout is not None:
         from ..mg.layouts.stage import COMPLETE_MIN_S, OUT_S, PANEL_MIN_S, PANEL_READ_S, SETTLE_S
         from ..mg.layouts.timing import anchor_span
-        spans = [x for e in s.layout.elements if e.anchor
-                 and (x := anchor_span(e.anchor, words, near=s.start, lo=s.start - 1.0, hi=s.end)) is not None]
+        reach = 24.0 if s.layout.run else 0.0  # one that goes on over the cuts is timed by all its words
+        spans = [x for e in s.layout.elements if e.anchor and (x := anchor_span(
+            e.anchor, words, near=s.start, lo=s.start - 1.0 - reach, hi=s.end + reach)) is not None]
         if s.layout.presentation in (None, "full") or not spans:
             return s.layout.kind.value, s.duration
         first = min(x[0] for x in spans)
@@ -124,6 +126,34 @@ def designed(sl: ShotList, words: list[Word]) -> dict[str, float]:
             out[what] = out.get(what, 0.0) + share
             out["designed"] += share if what != "text" else 0.0
     return {k: round(v, 1) for k, v in out.items()}
+
+
+def shown(sl: ShotList, words: list[Word]) -> list[tuple[float, float, str, LayoutSpec | None]]:
+    """(on, off, kind, layout) of every designed graphic, one that goes on over cuts once; text over a picture apart."""
+    out: list[tuple[float, float, str, LayoutSpec | None]] = []
+    run = ""
+    for s in sl.shots:
+        what, secs = graphic_time(s, words)
+        if not what or what == "text" or secs <= 0:
+            continue
+        at = s.start if s.layout is None or s.layout.presentation in (None, "full") else s.start + (s.layout_at or 0.0)
+        if s.layout is None and s.overlay is not None:
+            at = s.start + s.overlay.start_at
+        if s.layout is not None and s.layout.run and s.layout.run == run:
+            out[-1] = (out[-1][0], at + secs, what, s.layout)
+        else:
+            out.append((at, at + secs, what, s.layout))
+        run = s.layout.run if s.layout is not None else ""
+    return out
+
+
+def rhythm(sl: ShotList, words: list[Word]) -> dict:
+    """How many graphics, how often, and the longest stretch with nothing designed on screen."""
+    got = shown(sl, words)
+    edges = zip([0.0, *[g[1] for g in got]], [*[g[0] for g in got], sl.duration])
+    gap, at = max((b - a, a) for a, b in edges)
+    return {"graphics": len(got), "per_minute": round(60.0 * len(got) / sl.duration, 2) if sl.duration else 0.0,
+            "longest_gap_s": round(gap, 1), "from_s": round(at, 1)}
 
 
 # ---------------------------------------------------------------- stored projects
@@ -159,18 +189,30 @@ def seat_ideas(ideas: list[VisualIdea], script: Script) -> list[VisualIdea]:
 
 
 def replan(film: SimpleNamespace) -> tuple[ShotList, list[VisualIdea]]:
-    """The stored ideas through today's planner: same seed, no provider, nothing written."""
+    """The stored ideas and graphic proposals through today's planner: same seed, no provider, nothing written.
+    film.not_shown becomes the proposals that are not shown, with the reasons."""
     from . import director as D
+    from .propose import Proposed, stored
+    film.not_shown = []
+
+    class Log(NullLogger):
+        def info(self, msg: str, **fields: Any) -> None:
+            film.not_shown += [str(x) for x in fields.get("not_shown") or []]
+            film.purposes = fields.get("purposes") or getattr(film, "purposes", {})
+
     kept = seat_ideas(film.ideas, film.script)
     project = film.project.model_copy(deep=True)
     project.paths.work = ""
-    real = D.director_ideas
+    real, asked = D.director_ideas, D.propose
     D.director_ideas = lambda *a, **k: kept
+    raw = stored(Path(film.folder) / "work") if getattr(film, "folder", None) else None
+    D.propose = lambda *a, **k: raw or Proposed()
     try:
-        sl, plan = D.build_shotlist(project, film.script, film.narration, None, film.profile, film.brand, None,
+        sl, plan = D.build_shotlist(project, film.script, film.narration, None, film.profile, film.brand,
+                                    SimpleNamespace(log=Log()),
                                     random.Random(f"{project.seed}:shotlist"))
     finally:
-        D.director_ideas = real
+        D.director_ideas, D.propose = real, asked
     return sl, plan.ideas
 
 
@@ -204,6 +246,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     print(f"\nscreen time {shares(table)}  first 60 s {shares([r for r in table if r['start'] < 60])}  "
           f"cuts per minute {pace(sl)} (first 60 s {pace(sl, 60.0)})  full screen cards {cards:.0f} s")
     print(f"graphics, percent of the film: {designed(sl, film.narration.words)}")
+    print(f"rhythm: {rhythm(sl, film.narration.words)}")
+    for why in getattr(film, "not_shown", []):
+        print(f"  not shown: {why}")
     return 0
 
 
