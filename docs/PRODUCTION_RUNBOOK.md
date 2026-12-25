@@ -24,6 +24,9 @@ Measured on the night of 24 December 2026 on the laptop, everything on C:, class
 | Tile audit (inside packaging) | not run | 1.27 USD, not counted by the cost cap |
 | Total | about 3 h 50 min of work, 4.01 USD | 1 h 47 min, 3.68 USD |
 
+- A film made again (alaska_prod5, 25 December, same script and voice, pictures of alaska_prod4 first): plan 15 s, search
+  10 min, judging 48 min, graphics 2.5 min, sound 1 min, assembly 7 min. The judging is the long part: AI stills are made
+  and looked at one by one.
 - **The cost cap includes the tile audit** (since 25 December; the two films above ran before that). Allow about
   1.30 USD for it in the cap of a 7.5 minute film. When the cap is reached during the audit the film is still finished;
   `python -m vidbush audit <id>` completes the numbers later.
@@ -52,6 +55,26 @@ The new film keeps the script, the voice and the director's stored ideas, so not
 plan and takes the earlier film's pictures first; only shots without a fitting picture are searched and judged.
 `--refuse` lists web addresses of pictures you do not want to see again. The earlier film is only read. Keep its folder:
 the new film uses its picture files where they are.
+
+## The next film: one command and the settings
+
+    python -m vidbush run <script file> --id <name> --cost-cap 5 --settings film.yaml
+
+The planner of 25 December is on by default; no switch is needed. It costs about 0.10 USD more per film and draws the
+graphics in about two and a half minutes. `film.yaml` is optional; leave it out for the defaults. Use a cap of 5 USD for a
+film of eleven minutes, so that the final checks and the tile audit are not cut off.
+
+What to expect of the graphics: a script rich in figures, places and comparisons gets something designed for 25 to 30
+percent of its time, a human story far less. When a stretch stays empty although the narration states a figure, the plan
+was refused by a check or found no free place: search the log for `planned graphic not shown`.
+
+To change a picture or a graphic by hand before the final render:
+
+1. Start the film with the variable `VIDBUSH_FAIL_AT=mix`. It stops after the graphics are drawn.
+2. Change `work\visuals.shotlist.json` (keep a copy). `selected` names the picture of a shot, `layout` its graphic.
+3. `python -m vidbush resume <name> --cost-cap 5 --force motion` draws again what changed and finishes the film.
+
+Changes in `work\shotlist.json` are lost: every stage reads the record of the stage before it.
 
 ## Running a film entirely on C:
 
