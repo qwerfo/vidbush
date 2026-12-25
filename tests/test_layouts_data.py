@@ -157,3 +157,14 @@ def test_a_small_table_fills_the_opening_size_of_a_docking_panel():
     job.width, job.height = 1920, 1080
     small, opening = Table(job, 700, 420, True), Table(job, 1440, 760, True)
     assert opening.used_h > 1.4 * small.used_h
+
+
+def test_a_bar_value_rolls_unreadably_and_lands_with_its_bar():
+    c = _comp("chart", "bar", ["North: 480", "South: 270"], 1920, 1080)
+    it = c.items[0]
+    it["cue"].appear, it["cue"].word = 1.0, 1.25  # the bar is full at 1.6 s
+    x, y = int(c.x0 + c.L * it["v"] / c.vmax + c.vgap + c.dx), int(it["by"] + (c.bt - it["vs"].h) / 2 + c.dy)
+    box = (slice(y, y + it["vs"].h), slice(x, x + it["vs"].w))
+    solid = lambda t: (np.abs(c.render(int(t * FPS))[box].astype(int) - c.c_accent).max(-1) < 14).mean()  # noqa: E731
+    assert solid(1.4) < 0.01 < 0.1 < solid(2.2)
+    assert not np.array_equal(c.render(14)[box], c.canvas(14)[box])  # the roll is there
