@@ -110,7 +110,9 @@ class ShapeCompare(PhoneComp):
             pts = [r * self.scale * (0.94 + 0.06 * o) + at for r in rings]
             col = self.c_accent if k else self.c_paper
             opacity = (0.55 if k else 0.30) * o
-            box = (0, 0, frame.shape[1], frame.shape[0])
+            ends = np.concatenate(pts)
+            lo, hi = np.maximum(ends.min(0) - 4, 0), np.minimum(ends.max(0) + 4, (frame.shape[1], frame.shape[0]))
+            box = (int(lo[0]), int(lo[1]), int(np.ceil(hi[0])), int(np.ceil(hi[1])))  # the outline's own part of the frame
             translucent(frame, col, opacity, lambda m, loc, pts=pts: mask_poly(m, [loc(p) for p in pts]), box)
             w = max(2, self.fs(4, 3))
             areas = _areas(rings)
