@@ -456,7 +456,8 @@ def room_tone_spans(quiets: list[QuietSpan], beds: list[AmbienceBed], duration: 
 
 LAYOUT_EFFECT = {"route_map": "line_draw", "number_over_footage": "number_land", "name_card": "card_settle",
                  "date_title": "card_settle", "equals_card": "card_settle", "size_grid": "card_settle", "split_comparison": "card_settle",
-                 "document_focus": "mark_sweep"}
+                 "document_focus": "mark_sweep", "fact_tile": "card_settle", "share": "card_settle",
+                 "step_chain": "card_settle"}
 OVERLAY_EFFECT = {"callout": "card_settle", "lower_third": "card_settle", "number_card": "number_land",
                   "title_card": "card_settle"}
 
