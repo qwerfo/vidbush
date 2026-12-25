@@ -61,9 +61,31 @@ subtitles posing as graphics, cards that label two photos and compare nothing.
 | 3a, 3b | alaska_prod5 made, planned, searched, judged | lead | done 10:20, about 1.6 USD |
 | 3c | sheets marked | Fable, fresh | done 10:30, 14 marks, 12 followed (night25_scratch/edit5.py) |
 | 3d | render | lead | done 10:56, sound and length checks passed |
-| 3e | blind comparison | Fable, fresh | done 11:01: new film ahead in 9 of 12 minutes, 2 even. Repairs rendered from 11:11, log prod5_run9.log |
-| 4 | full suite, merge, tag trunk-4 | lead | after the render, through the common lock |
+| 3e | blind comparison | Fable, fresh | done 11:01: new film ahead in 9 of 12 minutes, 2 even. Repairs rendered |
+| 3f | the same passage with and without picture sounds | | not made, no time |
+| 3g | film in WATCH\alaska_prod5.mp4 | lead | done 11:33, sound and length checks passed. Titles, thumbnails, description and tile audit come after the suite |
+| 4 | full suite, merge, tag trunk-4 | lead | suite running since 11:33, log night25_scratch/full_suite2.log |
 | 2 | runs over cuts, shape_compare, remake | lead | done 07:32 |
+
+## The two films, measured
+
+| | alaska_prod4 | alaska_prod5 |
+|---|---|---|
+| graphics | 17 | 34 |
+| something designed on screen | 11.0 percent | 27.1 percent |
+| longest stretch without | 87 s | 36 s |
+| stretches over 25 s without | 12 | 6 |
+| AI stills | 9.9 percent | 10.6 percent |
+| source shown before | 13.0 percent | 17.1 percent, mostly other seconds or by hand after Fable's marks |
+
+## What to do next, best value first
+
+1. The planner left seven stated figures without a graphic that were then added by hand (a renamed song line, a count of lakes,
+   29 people, a village's size). Find which check or limit refused them.
+2. A better place finder for panels: three cards still had no place or too little time.
+3. Repeats: a picture taken over by hand or by the filler still comes back within a few shots.
+4. The judge stage is 48 minutes, mostly AI stills one by one.
+5. A question card that its answer fills later (list item 10).
 
 ## Running jobs
 
