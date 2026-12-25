@@ -162,3 +162,12 @@ def test_a_name_card_takes_its_narrow_form_where_the_picture_has_no_room_for_the
         plan, why = stage._plan_panel([SimpleNamespace(duration=7.0, start=0.0, end=7.0)], job, "panel", "", None)
         assert plan is not None, why
         assert (plan.small[2] > 720) == (room == 1920)
+
+
+def test_a_long_label_under_the_full_grid_stays_in_the_visible_frame():
+    spec = LayoutSpec(kind="size_grid", elements=[LayoutElement(role="one", text="Alaska's printed map box"),
+                                                  LayoutElement(role="many", text="9 times that box")])
+    job = LayoutJob(spec=spec, cues=[Cue(i, 0.5 + i, 0.75 + i, 1.2 + i, True) for i in range(2)], duration=5.0,
+                    width=1920, height=1080, fps=10, frame=PROFILES[0])
+    c = comp_class(spec.kind)(job, 1920, 1080, False)
+    assert max(p[5] + p[3].h for p in c.parts) <= PROFILES[0].visible(1920, 1080)[3]
