@@ -268,7 +268,7 @@ class Share(Chart):
             self.need[1] += self.under + p.h + self.fs(12, 9)
             self.used_h += self.under + p.h + self.fs(12, 9)
 
-    def _rows(self, width: float, stacked: bool) -> float:
+    def _rows(self, width: float, stacked: bool, k: float = 1.0) -> float:
         """The figure of every group in its own colour with its label right of it (or under it); returns the height."""
         n = len(self.items)
         vf = 104 if n == 1 else FIGURE_PX
@@ -277,7 +277,7 @@ class Share(Chart):
             qual, head, unit = split_figure(it["shown"]) or ("", it["shown"], "")
             it["q"] = self.piece(qual, 60, LABEL_PX, color=it["col"], max_w=width) if qual else None
             it["qw"] = it["q"].w + qg if qual else 0
-            it["p"] = self.piece(f"{head} {unit}".strip(), {1: 230, 2: 150, 3: 120}.get(n, 100), vf, "Black", it["col"],
+            it["p"] = self.piece(f"{head} {unit}".strip(), k * {1: 230, 2: 150, 3: 120}.get(n, 100), vf, "Black", it["col"],
                                  max(1.0, width - it["qw"]), 1, tracking_em=-0.01)
             it["fw"] = it["qw"] + it["p"].w
         self.figw = max(it["fw"] for it in self.items)
@@ -285,15 +285,15 @@ class Share(Chart):
         fl = font("Medium", self.fs(LABEL_PX, LABEL_PX))
         for it in self.items:
             it["y"] = y
-            it["l"] = self.piece(it["lab"], 60, LABEL_PX, max_w=max(1.0, width - vw), lines=2) if it["lab"] else None
+            it["l"] = self.piece(it["lab"], 60 * k, LABEL_PX, max_w=max(1.0, width - vw), lines=2) if it["lab"] else None
             one = text_width(it["lab"], fl)
             needs.append(one if one <= 0.17 * self.job.width else max(_min2(it["lab"], fl), one / 1.8))
             lh = it["l"].h if it["l"] else 0
-            it["rh"] = it["p"].h + self.fs(24, 16) + lh if stacked else max(it["p"].h, lh)
-            y += it["rh"] + (self.fs(70, 30) if stacked else self.fs(38, 26))
+            it["rh"] = it["p"].h + self.fs(24 * k, 16) + lh if stacked else max(it["p"].h, lh)
+            y += it["rh"] + (self.fs(70 * k * k, 26) if stacked else self.fs(38, 26))
         self.need_w(self.figw + gx + max(needs) + 4)
         self.vw, self.under_v = vw, stacked
-        return y - (self.fs(70, 30) if stacked else self.fs(38, 26))
+        return y - (self.fs(70 * k * k, 26) if stacked else self.fs(38, 26))
 
     def _build_strip(self, rest: Any) -> None:
         top = self.box[1] + self.title_h
@@ -341,11 +341,14 @@ class Share(Chart):
         self.cgap = side * 0.014
         self.cw = self.ch = (side - 9 * self.cgap) / 10
         colw = self.bw - side - gx - lw
-        h = self._rows(min(colw, 0.36 * self.bw), True)
-        if rest is not None:
-            p = self.piece(rest[1].text, 60, LABEL_PX, color="muted", max_w=min(colw, 0.36 * self.bw), lines=2)
-            self.rest = {"p": p, "cue": rest[2], "y": h + self.fs(90, 40)}
-            h += self.fs(90, 40) + p.h
+        for k in (1.0, 0.85, 0.72):  # the column beside the grid is never taller than the grid
+            h = self._rows(min(colw, 0.36 * self.bw), True, k)
+            if rest is not None:
+                p = self.piece(rest[1].text, 60 * k, LABEL_PX, color="muted", max_w=min(colw, 0.36 * self.bw), lines=2)
+                self.rest = {"p": p, "cue": rest[2], "y": h + self.fs(90 * k * k, 30)}
+                h = self.rest["y"] + p.h
+            if h <= side:
+                break
         wide = max([self.figw] + [it["l"].w for it in self.items if it["l"]]
                    + ([self.rest["p"].w] if self.rest else []))
         self.used_w, self.used_h = lw + side + gx + wide, self.title_h + side
@@ -413,7 +416,7 @@ class Share(Chart):
             draw_roll(frame, p.text, p.f, self.house.rgb(it["col"]), fx, py - p.top, t, c.appear + 0.1, end, p.tr)
             p.put(frame, fx, py, o if it["asked"] else ez.progress(t, end, end + 0.12))
             if lab is not None:
-                ly = y + p.h + self.fs(24, 16) if self.under_v else y + (it["rh"] - lab.h) / 2
+                ly = y + it["rh"] - lab.h if self.under_v else y + (it["rh"] - lab.h) / 2
                 lab.put(frame, self.rx + self.vw + ox, ly + self.fs(10, 6) * (1 - o), o)
 
     def _draw_mark(self, frame: np.ndarray, t: float, ox: float, oy: float) -> None:

@@ -84,6 +84,12 @@ def test_the_form_of_a_share_follows_its_text_and_room():
     assert _comp("share", [("group", "Back: 70%")], panel=True).cells == 1
 
 
+def test_the_column_beside_a_grid_stays_within_it():
+    c = _comp("share", [("group", "Clear bottles and jars: 55%"), ("group", "Green bottles: 25%"), ("group", "Amber apothecary bottles: 12%"),
+                        ("rest", "Thrown away"), ("mark", "Legal minimum: 50%")], 1920, 1080, title="What the furnace is fed")
+    assert c.grid and c.ok and c.rest["y"] + c.rest["p"].h <= c.cy + c.side + 1
+
+
 def test_a_part_without_a_size_is_refused_but_a_question_stays_an_outline():
     assert _comp("share", [("group", "Back: many")]).job.missing
     c = _comp("share", [("group", "Back: ?")], panel=True)

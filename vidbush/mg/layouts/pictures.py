@@ -735,7 +735,8 @@ class SizeGrid(DataComp):
         num, unit = split_number(many[1].text) if many else ("", "")
         texts, ng = (one[1].text.strip() if one else "", unit), self.fs(24, 14)
         words = [max((text_width(w, f) for w in x.split()), default=0.0) for x in texts]
-        words[0] = max(words[0], _min2(texts[0], f))
+        line = text_width(texts[0], f)  # a short label never breaks in two
+        words[0] = max(words[0], line if line <= 0.14 * self.job.width else _min2(texts[0], f))
         words[1] += text_width(num, fb) + ng
         side0 = self.fs(least, least)
         need = [max(w, k * side0 + (k - 1) * gap) for w, k in zip(words, (1, cols))]
