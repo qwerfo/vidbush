@@ -48,7 +48,7 @@ def test_different_measures_are_never_one_chart() -> None:
 
 def test_labels_are_short_true_and_no_sentence() -> None:
     for text, reason in (("The hive was very quiet then", "sentence"), ("Hives of the Loire", "not in the script"),
-                         ("Fear and silence", "nobody says")):
+                         ("Fear and silence", "not in the script")):
         g, why = one(HIVE, "fact_tile", ("value", "50,000 bees", "fifty thousand bees"), ("label", text, "fifty thousand bees"))
         assert reason in why and (g is None or text not in texts(g)), why
 
@@ -63,7 +63,7 @@ def test_an_anchor_is_spoken_words_and_elements_follow_the_voice() -> None:
 
 
 def test_a_chain_needs_the_script_to_state_the_cause() -> None:
-    parts = [("cause", "Dam silted up", "the dam silted up"), ("cause", "Dry fields", "fields dried out"), ("cause", "Idle mill", "the mill had nothing")]
+    parts = [("cause", "Dam silted up", "the dam silted up"), ("cause", "Fields dried out", "fields dried out"), ("cause", "Nothing to grind", "the mill had nothing")]
     g, _why = one("Because the dam silted up, the fields dried out, and so the mill had nothing to grind.", "cause", *parts)
     assert g.spec.kind == LayoutKind.step_chain and len(g.spec.elements) == 3
     g, why = one("One spring the dam silted up. The fields dried out. That year the mill had nothing to grind.", "cause", *parts)
@@ -223,3 +223,12 @@ def test_a_malformed_answer_never_stops_the_film() -> None:
     raw = P.merged([{"graphics": [good, *bad], "emotional_beats": True, "one_person_story": []}, {"graphics": 5}, None])
     got, _why = P.checked(raw, G._Reader(nar), script, None, spans)
     assert [texts(g) for g in got] == [["About 50,000 bees"]] and got[0].stars == 4 and raw.emotional == []
+
+
+def test_an_unknown_name_opens_no_label() -> None:
+    text = "The army lost fifty tanks and ninety trucks in the desert."
+    g, why = one(text, "bar_chart", ("bar", "Rommel tanks: 50", "fifty tanks"), ("bar", "Trucks: 90", "ninety trucks"))
+    assert "'Rommel' is not in the script" in why and not (g and any("Rommel" in x for x in texts(g)))
+    g, why = one("The wall is ninety miles long and built of stone.", "fact_sheet", ("row", "Length | 90 miles", "ninety miles long"),
+                 ("row", "Material | stone", "built of stone"))
+    assert texts(g) == ["Length | 90 miles", "Material | stone"], why

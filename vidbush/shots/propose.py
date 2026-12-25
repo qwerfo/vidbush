@@ -136,8 +136,8 @@ EXAMPLES (invented)
 50,000 bees","anchor":"about fifty thousand bees"},{"role":"bar","text":"Midwinter: 10,000","anchor":"ten thousand"}],\
 "presentation":"panel","worth":4}
 "Because the dam silted up, the fields dried out, and so the mill had nothing to grind." {"beat":"b2","kind":\
-"cause","purpose":"Links dam to idle mill","heading":"","elements":[{"role":"cause","text":"Dam silted up","anchor":"the dam \
-silted up"},{"role":"cause","text":"Dry fields","anchor":"the fields dried out"},{"role":"cause","text":"Idle mill","anchor":\
+"cause","purpose":"Links dam to mill","heading":"","elements":[{"role":"cause","text":"Dam silted up","anchor":"the dam \
+silted up"},{"role":"cause","text":"Fields dried out","anchor":"the fields dried out"},{"role":"cause","text":"Nothing to grind","anchor":\
 "the mill had nothing"}],"presentation":"panel","worth":4}
 "He played the final blind in one eye, and told no one." Nothing: emotional, the picture carries it.
 Wrong: "80% fewer bees" (worked out, never spoken); "He told no one" (a sentence of the narration)."""
@@ -598,8 +598,8 @@ class _Checker:
         shown = {t for v in (self.script.shown or {}).values() for t in I.norm_tokens(v)}
         for k, w in enumerate(re.findall(r"[^\W\d_][\w'’.-]*", text)):
             toks = [t for t in I.norm_tokens(w) if not re.search(r"\d", t)]
-            opens = k == 0 or bool(re.search(r"[|:]\s*" + re.escape(w), text))
-            if not w[:1].isupper() or not toks or all(t in self.vocabulary | shown | I.STOP for t in toks):
+            opens = k == 0 and " | " in text  # the left cell of a fact sheet may be a word of its own ('Length')
+            if not w[:1].isupper() or not toks or all(t in self.vocabulary | shown | I.STOP for t in toks) or self.stems(w) & self.spoken:
                 continue
             if not opens or toks[0] in G._MONTHS or w.lower() in geo.FIRST_NAMES or geo.is_country(w) or geo.region_name(w):
                 return f"'{w}' is not in the script"
