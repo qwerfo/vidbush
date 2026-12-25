@@ -82,6 +82,9 @@ class ShapeCompare(PhoneComp):
         self.text_h = self.fs(28, 18) + rows + (self.line[0].h if self.line else 0)
         least = 0.27 * self.job.width  # a shape narrower than this is a blot on a phone
         self.need_w(max(least, *wide))
+        abreast = sum(wide) + self.apart
+        if abreast <= 0.4 * self.job.width:  # both names on one line: the height goes to the shapes
+            self.need_w(abreast)
         self.need[1] = self.title_h + self.text_h + min(least * size[1] / size[0], 0.36 * self.job.height)
         self.used_h, self.fills = self.need[1], True  # the shapes take whatever room is left
         room = max(1.0, self.bh - self.title_h - self.text_h)

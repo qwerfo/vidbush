@@ -592,7 +592,7 @@ class EqualsCard(PhoneComp):
         f = font("Black", self.fs(floor, floor))
         self.sw, self.sg = self.fs(70, 38), self.fs(44, 24)  # a sign and the gap beside it
         lead = self.sw + self.sg
-        lim = 0.17 * self.job.width
+        lim = 0.22 * self.job.width
 
         def want(text: str) -> float:
             one = text_width(text, f, 0.01 * f.size) + 4

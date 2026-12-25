@@ -172,13 +172,16 @@ class FactTile(PhoneComp):
                 used += (space if out[-1] else 0) + ww
                 out[-1].append(w)
             return out
-        lo = max(text_width(w[0], w[1]) for w in words)
-        hi = sum(text_width(w[0], w[1]) + space for w in words)
-        for _ in range(12):
-            mid = (lo + hi) / 2
-            lo, hi = (lo, mid) if len(wrapped(mid)) <= max(1, most) else (mid, hi)
+        widest = max(text_width(w[0], w[1]) for w in words)
+
+        def least(n: int) -> float:
+            lo, hi = widest, sum(text_width(w[0], w[1]) + space for w in words)
+            for _ in range(12):
+                mid = (lo + hi) / 2
+                lo, hi = (lo, mid) if len(wrapped(mid)) <= n else (mid, hi)
+            return hi
         lines = []
-        for ws in wrapped(max(room, max(text_width(w[0], w[1]) for w in words))):
+        for ws in wrapped(least(len(wrapped(max(room, widest))))):  # as many lines as the room asks for, evenly long
             x, line = 0.0, []
             for k in dict.fromkeys(w[4] for w in ws):
                 part = [w for w in ws if w[4] == k]
@@ -186,7 +189,7 @@ class FactTile(PhoneComp):
                 line.append((p, x, part[0][3]))
                 x += p.w + space
             lines.append(line)
-        return lines, hi + 4
+        return lines, least(max(1, most)) + 4
 
     def _lines_full(self, qual: str, unit: list, label: list, src: Any, room: float, hero: float, used: int) -> tuple[float, float]:
         cue, s, m = self.cue_v.appear, self.fs(30, 20), self.fs(46, 30)
@@ -398,8 +401,14 @@ class Share(PhoneComp, Chart):
         return min(max(self.x0 + self.mark["v"] * self.L - p.w / 2, self.box[0]), self.box[2] - p.w)
 
     def _build_grid(self, rest: Any) -> None:
+        for wide in (0.46, 0.38, 0.32):  # a smaller grid before a legend line is cut or set smaller than the others
+            self.ok = True
+            self._lay_grid(rest, min(self.bh - self.title_h, wide * self.bw))
+            if self.ok and len({it["l"].f.size for it in self.items if it["l"]}) <= 1:
+                break
+
+    def _lay_grid(self, rest: Any, side: float) -> None:
         self.n = 0
-        side = min(self.bh - self.title_h, 0.46 * self.bw)
         lw = 0.0
         if self.mark:
             p = self.mark["p"] = self.piece(self.mark["text"], 52, self.lp, max_w=0.14 * self.bw, lines=3, align="right")
