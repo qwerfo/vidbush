@@ -294,7 +294,10 @@ def director_ideas(script: Script, spans: dict[str, tuple[float, float]], resear
     """
     from ..jobs.remake import IDEAS
     if work_dir is not None and (Path(work_dir) / IDEAS).exists():  # a film made again keeps the subjects it was given
-        return DirectorPlan.model_validate(read_json(Path(work_dir) / IDEAS)).ideas
+        kept = read_json(Path(work_dir) / IDEAS)
+        if kept.get("script_hash") in (None, stable_hash(script)):
+            return DirectorPlan.model_validate({"ideas": kept["ideas"]}).ideas
+        log.warn("stored ideas belong to another version of the script, asking the seat")
     if seats is None:
         return []
     chunks = chunk_beats(script)
@@ -692,8 +695,10 @@ def verify_map(spec: MotionSpec, *context: str) -> Optional[MotionSpec]:
     named = [m.get("place") or m.get("label") for m in _dicts(p.get("markers"))]
     named += [r.get(k) for r in _dicts(p.get("routes")) for k in ("from_place", "to_place")]
     # a town that shares its name: the state or country its marker gives picks the one place inside it
+    # (hit: the place itself, when code has settled it)
     known = {str(m.get("place")): h for m in _dicts(p.get("markers"))
-             if m.get("in") and (h := geo.homonym(str(m.get("place")), str(m["in"]))) is not None}
+             if (h := m["hit"] if isinstance(m.get("hit"), geo.GeoHit) else
+                 geo.homonym(str(m.get("place")), str(m["in"])) if m.get("in") else None) is not None}
     first = [h for h in (known.get(str(n)) or resolve(n) for n in named) if h is not None]
     # the map's other places are the context a homonym is judged by; the view centre only when none resolves
     near = [(h.lat, h.lon) for h in first] or ([tuple(view[0])] if view else [])

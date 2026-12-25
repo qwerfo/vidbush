@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
@@ -34,6 +35,7 @@ CHUNK_BEATS = 12
 WORKERS = 4
 TIMEOUT_S = 300.0
 TILE_WORDS = 5  # what a tile shows large
+ANCHOR_WORDS = 8  # a figure spoken later than this after the anchor comes on with its own words
 LABEL_WORDS = 8  # a label holds at most this many words
 COPIED_WORDS = 4  # and at most this many narration words in a row, figures and names apart
 WORTH = {5: 5.0, 4: 3.6, 3: 2.3, 2: 0.9}  # on the scale of the graphics code reads itself (graphics.py)
@@ -136,8 +138,8 @@ EXAMPLES (invented)
 50,000 bees","anchor":"about fifty thousand bees"},{"role":"bar","text":"Midwinter: 10,000","anchor":"ten thousand"}],\
 "presentation":"panel","worth":4}
 "Because the dam silted up, the fields dried out, and so the mill had nothing to grind." {"beat":"b2","kind":\
-"cause","purpose":"Links dam to idle mill","heading":"","elements":[{"role":"cause","text":"Dam silted up","anchor":"the dam \
-silted up"},{"role":"cause","text":"Dry fields","anchor":"the fields dried out"},{"role":"cause","text":"Idle mill","anchor":\
+"cause","purpose":"Links dam to mill","heading":"","elements":[{"role":"cause","text":"Dam silted up","anchor":"the dam \
+silted up"},{"role":"cause","text":"Fields dried out","anchor":"the fields dried out"},{"role":"cause","text":"Nothing to grind","anchor":\
 "the mill had nothing"}],"presentation":"panel","worth":4}
 "He played the final blind in one eye, and told no one." Nothing: emotional, the picture carries it.
 Wrong: "80% fewer bees" (worked out, never spoken); "He told no one" (a sentence of the narration)."""
@@ -279,7 +281,7 @@ def _round(raw: Proposed, ck: _Checker, spans: dict[str, tuple[float, float]], a
     if not refused:
         return raw, False
     order = list(ck.beats)
-    from .seat import _params
+    from .seat import _is_provider_error, _params
     extra = {"timeout": TIMEOUT_S} if "timeout" in _params(ask) else {}
     n = max(1, round(len(refused) / CHUNK_BEATS))
     size = -(-len(refused) // n)
@@ -293,18 +295,35 @@ def _round(raw: Proposed, ck: _Checker, spans: dict[str, tuple[float, float]], a
             return ask("director", TASK, SYSTEM, json.dumps(body, ensure_ascii=False), "shotlist", **extra)
         except Exception as e:  # noqa: BLE001 - the first round stands
             log.warn("graphic proposals: asking again failed", error=str(e)[:300])
-            return None
+            # a seat that is down is asked again by the next run, one that was paid for a useless reply is not
+            return {} if not _is_provider_error(e) or getattr(e, "cost_usd", 0.0) or getattr(e, "refused", False) else None
 
     with ThreadPoolExecutor(WORKERS) as pool:
-        new = [a for a in pool.map(one, [refused[k:k + size] for k in range(0, len(refused), size)]) if _usable(a)]
-    if not new:
+        replies = [a for a in pool.map(one, [refused[k:k + size] for k in range(0, len(refused), size)]) if a is not None]
+    new = [a for a in replies if _usable(a)]
+    if not replies:
         return raw, False
     data = read_json(path)
+    if not new:  # asked and paid: a rerun must not ask again
+        data["answers"][f"{MENDED}{nth}_0"] = {"graphics": []}
+        write_json(path, data)
+        return raw, False
     data["answers"].update({f"{MENDED}{nth}_{k}": {"graphics": a["graphics"]} for k, a in enumerate(new)})
     write_json(path, data)
     got = merged(new)
     log.info("graphic proposals: asked again", refused=len(refused), new=len(got.graphics))
     return raw.model_copy(update={"graphics": raw.graphics + got.graphics}), True
+
+
+def _clean(item: dict[str, Any]) -> dict[str, Any]:
+    """A proposal with every field in the form the checks read: a model also writes "4", a list or a number there."""
+    def text(v: Any) -> str:
+        return str(v) if isinstance(v, (str, int, float)) and not isinstance(v, bool) else ""
+
+    worth, elements = text(item.get("worth")).removesuffix(".0"), item.get("elements")
+    return {**{k: text(v) for k, v in item.items()}, "worth": int(worth) if worth.isascii() and worth.isdigit() else 0,
+            "elements": [{k: text(v) for k, v in e.items()} for e in (elements if isinstance(elements, list) else [])
+                         if isinstance(e, dict)]}
 
 
 def merged(answers: Sequence[Any]) -> Proposed:
@@ -313,8 +332,9 @@ def merged(answers: Sequence[Any]) -> Proposed:
     for raw in answers:
         if not _usable(raw):
             continue
-        out.graphics += [g for g in raw["graphics"] if isinstance(g, dict)]
-        out.emotional += [str(b) for b in raw.get("emotional_beats") or [] if isinstance(b, (str, int))]
+        out.graphics += [_clean(g) for g in raw["graphics"] if isinstance(g, dict)]
+        marked = raw.get("emotional_beats")
+        out.emotional += [str(b) for b in (marked if isinstance(marked, list) else []) if isinstance(b, (str, int))]
         person += str(raw.get("one_person_story")).lower() == "true"
     out.person = bool(told) and 2 * person > len(told)
     return out
@@ -331,10 +351,13 @@ def stored(work: Path) -> Proposed:
 # ---------------------------------------------------------------- figures
 
 _FIGURE = re.compile(r"(?:(?<![\w.,])[-\u2212])?[$£€]?\d[\d,]*(?:\.\d+)?(?:\s*(?:thousand|million|billion)\b)?\s?%?", re.I)
-_QUALIFIERS = ("more than", "fewer than", "less than", "at least", "at most", "up to", "close to", "as many as", "as much as",
+# 'no more than fifty' is a bound from above, not 'more than fifty'
+_BOUNDS = {f"{n} {w} than": bound for w, bound in (("more", "at most"), ("fewer", "at least"), ("less", "at least"))
+           for n in ("no", "not", "never")}
+_QUALIFIERS = (*_BOUNDS, "more than", "fewer than", "less than", "at least", "at most", "up to", "close to", "as many as", "as much as",
                "about", "around", "nearly", "almost", "roughly", "approximately", "over", "under", "perhaps", "some", "barely",
                "only", "just")
-_PLAIN = {"some": "about", "only": "", "just": ""}  # how a spoken qualifier is written
+_PLAIN = {"some": "about", "only": "", "just": "", **_BOUNDS}  # how a spoken qualifier is written
 _QUALIFIED = re.compile(r"(?:\b(?:" + "|".join(_QUALIFIERS) + r")\s+|[~<>]\s*)+$", re.I)
 _CURRENCY = {"$": "dollars", "£": "pounds", "€": "euros"}
 
@@ -354,8 +377,15 @@ class _Said(BaseModel):
     value: float
     before: str = ""  # its qualifier
     unit: str = ""  # the last word of what it counts, 'percent' and 'dollars' included
-    below: bool = False  # 'sixty degrees below zero'
+    below: str = ""  # what a temperature lies below: 'sixty degrees below zero', 'fifty below' ("zero"), 'below freezing'
     change: bool = False  # 'cut by three percent': a difference, no size
+
+
+def _below(toks: list[str], low: list[str], hi: int, unit: str) -> str:
+    k = next((k for k in range(hi + 1, min(hi + 3, len(low))) if low[k] == "below"), 0)
+    if not k or unit not in ("", "degrees") or low[hi + 1:k] not in ([], ["degrees"]):
+        return ""  # 'twenty feet below the deck' is a depth
+    return "zero" if k + 1 == len(low) or G._stops(toks[k]) else low[k + 1]
 
 
 _TENTHS = {w: 10 * (k + 4) for k, w in enumerate("fortieth fiftieth sixtieth seventieth eightieth ninetieth hundredth".split())}
@@ -375,11 +405,11 @@ def _said(rd: G._Reader, a: int, b: int) -> list[_Said]:
             unit = units[x + lo].unit.split()[-1].lower() if x + lo in units and units[x + lo].unit else ""
             if not unit and hi + 1 < len(low) and low[hi + 1] in ("percent", "dollars"):
                 unit = low[hi + 1]
-            if not unit and hi == len(low) - 1 and out and out[-1].lo >= rd.sent[max(0, s - 1)][0]:
+            if not unit and hi == len(low) - 1 and not G._is_year(toks, lo, hi, v) and out and out[-1].lo >= rd.sent[max(0, s - 1)][0]:
                 unit = out[-1].unit
             ahead = low[max(0, lo - 3):lo]
             out.append(_Said(lo=x + lo, hi=x + hi, value=v, before=_PLAIN.get(q, q), unit=unit,
-                             below="below" in low[hi + 1:hi + 3],
+                             below=_below(toks, low, hi, unit),
                              change="by" in ahead and all(w in G._HEDGES for w in ahead[ahead.index("by") + 1:])))
         for k, w in enumerate(low):
             if w in ("a", "an") and k + 1 < len(low) and (low[k + 1] in G._MEASURES or low[k + 1] + "s" in G._MEASURES
@@ -391,6 +421,15 @@ def _said(rd: G._Reader, a: int, b: int) -> list[_Said]:
     return [s for s in out if s.lo >= rd.sent[a][0]]
 
 
+def _cited(fig: str, after: str, facts: list[Any]) -> bool:
+    """A cited fact states exactly this figure, in the unit the label gives it."""
+    from .placing import content_stems
+    sign = "percent" if "%" in fig else _CURRENCY.get(fig.lstrip("-\u2212")[:1], "")
+    named = {sign} if sign else content_stems(re.split(r"[|:]", after)[0])
+    return any(abs(m.value - _value(fig)) < 1e-6 and ((m.unit == sign if sign else bool(content_stems(m.unit) & named)) if m.unit
+                                                      else not named) for m, _f in I.fact_numbers(facts))
+
+
 def _true_figures(text: str, said: list[_Said], at: int, facts: list[Any]) -> tuple[str, list[_Said], str]:
     """text with every figure written as it is spoken nearest word `at`: (text, the spoken numbers, '' or why not)."""
     out, used, pos = "", [], 0
@@ -400,7 +439,7 @@ def _true_figures(text: str, said: list[_Said], at: int, facts: list[Any]) -> tu
         hits = [s for s in said if abs(s.value - v) < 1e-6] or [s for s in said if abs(s.value + v) < 1e-6]
         head = text[pos:m.start()]
         if not hits:
-            if I.number_is_cited(v, facts) is None:
+            if not _cited(fig, text[m.end():], facts):
                 return "", [], f"'{fig}' is not spoken in its sentences"
             out += head + m.group()
             pos = m.end()
@@ -419,13 +458,15 @@ def _true_figures(text: str, said: list[_Said], at: int, facts: list[Any]) -> tu
             body = "$" + body
         if not re.search(r"\b1[0-9]{3}$|\b20[0-9]{2}$", fig) or s.unit:
             head = _QUALIFIED.sub("", head)
-        if s.value < 0:
+        if s.below and "below" not in text.lower():
+            if s.below != "zero":
+                return "", [], f"'{fig}' loses 'below {s.below}'"
+            body = "-" + body
+        elif s.value < 0:
             body = "-" + body
         qualifier = s.before + " " if s.before and not of else ""
         out += head + qualifier + body + (" " if m.group().endswith(" ") else "")
         pos = m.end()
-        low = s.below and "below" not in text.lower() and not fig.startswith(("-", "\u2212"))
-        out += " below" if low else ""
     rest = text[pos:]
     if used and rest[:1] == "+":
         rest = rest[1:]
@@ -479,6 +520,20 @@ def _quoted(text: str, own: str) -> bool:
     return False
 
 
+def _other_unit(text: str, used: Sequence[_Said], said: Sequence[_Said]) -> str:
+    """The thing another number counts, when a text names it beside this number and not what this one counts:
+    'Dogs: 20' where twenty mushers and a hundred fifty dogs are spoken of."""
+    from .placing import content_stems
+    named = content_stems(_FIGURE.sub(" ", text))
+    for u in used:
+        if not u.unit or "%" in text and u.unit == "percent" or "$" in text and u.unit == "dollars" or content_stems(u.unit) & named:
+            continue
+        for s in said:
+            if s.unit and s.unit != u.unit and content_stems(s.unit) & named:
+                return s.unit
+    return ""
+
+
 class _Checker:
     def __init__(self, rd: G._Reader, script: Script, research: Optional[Research]) -> None:
         self.rd, self.script, self.ideas = rd, script, rd.ideas
@@ -496,6 +551,13 @@ class _Checker:
         self.stems = content_stems
         self.spoken = content_stems(" ".join(b.text for b in script.beats()))
         self.sentence = [s for s, (a, b) in enumerate(rd.sent) for _k in range(a, b + 1)]
+
+    @cached_property
+    def places(self) -> dict[str, Any]:
+        """The towns and sights the script names, each where everybody would look for it."""
+        from ..mg import geo
+        named = {n[2] for ns in self.rd.names for n in ns}
+        return {n: h for n in named if not geo.is_area(n) and (h := geo.best_known(n)) is not None}
 
     def find(self, anchor: str, beat: str, after: int) -> Optional[tuple[int, int]]:
         """(first, last) word of the anchor in its beat or the ones just after it, not before word `after`; else in the
@@ -560,8 +622,8 @@ class _Checker:
         shown = {t for v in (self.script.shown or {}).values() for t in I.norm_tokens(v)}
         for k, w in enumerate(re.findall(r"[^\W\d_][\w'’.-]*", text)):
             toks = [t for t in I.norm_tokens(w) if not re.search(r"\d", t)]
-            opens = k == 0 or bool(re.search(r"[|:]\s*" + re.escape(w), text))
-            if not w[:1].isupper() or not toks or all(t in self.vocabulary | shown | I.STOP for t in toks):
+            opens = k == 0 and " | " in text  # the left cell of a fact sheet may be a word of its own ('Length')
+            if not w[:1].isupper() or not toks or all(t in self.vocabulary | shown | I.STOP for t in toks) or self.stems(w) & self.spoken:
                 continue
             if not opens or toks[0] in G._MONTHS or w.lower() in geo.FIRST_NAMES or geo.is_country(w) or geo.region_name(w):
                 return f"'{w}' is not in the script"
@@ -680,10 +742,14 @@ def _one(item: dict[str, Any], ck: _Checker, rd: G._Reader, spans: dict[str, tup
         if why and (near := _true_figures(text, wide, lo, facts))[1] and not near[2]:  # spoken a sentence away: shown there
             true, used, why = near
             lo, hi = used[-1].lo, used[-1].hi
+        if used and (last := max(used, key=lambda u: u.lo)).lo - lo > ANCHOR_WORDS:
+            lo, hi = last.lo, last.hi  # never on screen seconds before it is spoken
         true = _letters(true)
         mine = 0 if role == "group" else -1  # '7 of 10': the part; '1990: 50': the amount
         if not why and used and role in ("bar", "point", "group") and any(vs and vs[mine].lo == used[mine].lo for vs in numbers):
             why = f"'{text}' takes the figure of another element"  # 'more than all others together' gives them no number
+        if not why and (counted := _other_unit(true, used, wide)):
+            why = f"'{true}': that number does not count {counted}"
         why = why or ck.label(true, around if role == "quote" else own, quoted=role == "quote")
         if not why and (far := ck.elsewhere(true, around, beat)):
             why = f"'{far}' is not what these sentences speak of"
@@ -758,6 +824,9 @@ def _one(item: dict[str, Any], ck: _Checker, rd: G._Reader, spans: dict[str, tup
     if layout == "table" and any(("|" in p[1]) != ("|" in parts[0][1]) for p in parts):
         return None, "rows of different forms"
     label = next((p for p in parts if p[0] == "label"), None)
+    if layout in ("fact_tile", "number_over_footage", "chart") and (counted := _other_unit(
+            " ".join([title, *[p[1] for p in parts]]), [v for us in numbers for v in us], wide)):
+        return None, f"its number does not count {counted}"
     if layout == "fact_tile" and label and re.search(r"\d", label[1]) and not re.search(r"\d", main[0][1]):
         parts = [("value", *label[1:]), ("label", *main[0][1:])]  # the figure is what a tile shows large
         parts.sort(key=lambda p: p[2])
@@ -840,6 +909,36 @@ def _marked(g: G.Graphic, item: dict[str, Any], stars: int) -> G.Graphic:
     return g
 
 
+def _located(names: Sequence[str], inside: dict[str, str], ck: _Checker) -> dict[str, Any]:
+    """Which place of its name each one is: the one in the state or country the script says after it, the one in the
+    seat's "in" when the script bears that out, the well known one, or the one beside the map's other places. A name
+    left open is not in the answer."""
+    from ..mg import geo
+    told = " ".join(b.text for b in ck.beats.values())
+    spoken = f" {' '.join(I.norm_tokens(told))} "
+    got: dict[str, Any] = {}
+    for name in names:
+        town, _comma, region = (x.strip() for x in name.partition(","))
+        after = [" ".join(m.group(1).split()[:n]) for m in re.finditer(
+            rf"\b{re.escape(town)},? (?:in )?((?:[A-Z][\w'-]*[ ]?){{1,3}})", told) for n in (3, 2, 1)]
+        hit = next((h for r in (region, *after) if r and (h := geo.homonym(town, r)) is not None), None)
+        region = inside.get(name, "")
+        if hit is None and region and (h := geo.homonym(town, region)) is not None:
+            box = geo.region_bbox(region) or geo.country_bbox(region)
+            others = [p for n, p in ck.places.items() if n != town]
+            if f" {' '.join(I.norm_tokens(region))} " in spoken or any(
+                    box[0] - 3 <= p.lat <= box[2] + 3 and box[1] - 3 <= p.lon <= box[3] + 3 for p in others):
+                hit = h
+        hit = hit or geo.best_known(name)
+        if hit is not None:
+            got[name] = hit
+    settled = list(got.values())
+    for name in names:
+        if name not in got and (hit := geo.beside(name, settled)) is not None:
+            got[name] = hit
+    return got
+
+
 def _place_graphic(item: dict[str, Any], found: list[tuple[str, str, int, int]], ck: _Checker, rd: G._Reader,
                    spans: dict[str, tuple[float, float]], stars: int) -> tuple[Optional[G.Graphic], str]:
     """A map from the names the model gives: coordinates, routes and distances come from the checked geography."""
@@ -851,14 +950,19 @@ def _place_graphic(item: dict[str, Any], found: list[tuple[str, str, int, int]],
     for _r, t, lo, _hi in [f for f in found if f[0] == "route"]:
         m = re.fullmatch(r"(.+?) to (.+?)(?: by (\w+))?", t)
         if m and all(set(I.norm_tokens(x)) <= {t for p, _l in places for t in I.norm_tokens(p)} for x in m.group(1, 2)):
-            routes.append({"from_place": m.group(1), "to_place": m.group(2), "via": m.group(3) or ""})
+            ends = [next(p for p, _l in places if set(I.norm_tokens(x)) <= set(I.norm_tokens(p))) for x in m.group(1, 2)
+                    if any(set(I.norm_tokens(x)) <= set(I.norm_tokens(p)) for p, _l in places)]
+            if len(ends) == 2:
+                routes.append({"from_place": ends[0], "to_place": ends[1], "via": m.group(3) or ""})
     names = [p for p, _lo in places] + [r[k] for r in routes for k in ("from_place", "to_place")]
     unknown = [n for n in names if not set(I.norm_tokens(n)) <= ck.vocabulary]
     if unknown:
         return None, f"'{unknown[0]}' is not in the script"
     inside = {str(e.get("text") or "").strip(): str(e.get("in") or "") for e in item["elements"]}
+    hits = _located(list(dict.fromkeys(names)), inside, ck)
+    routes = [r for r in routes if r["from_place"] in hits and r["to_place"] in hits]
     spec = verify_map(MotionSpec(kind=MotionKind.map, duration=6.0, payload={
-        "markers": [{"place": p, "label": p, "in": inside.get(p, "")} for p, _lo in places], "routes": routes[:1]}), ck.beats[beat].text)
+        "markers": [{"place": p, "label": p, "hit": hits[p]} for p, _lo in places if p in hits], "routes": routes[:1]}), ck.beats[beat].text)
     marks = spec.payload.get("markers") if spec is not None else []
     lost = [n for n in dict.fromkeys(names) if n.lower() not in {str(m.get("label") or "").lower() for m in marks}]
     if not marks or lost and len(marks) < 2:
