@@ -85,6 +85,13 @@ def cmd_resume(settings: Settings, args: argparse.Namespace) -> int:
     return _report(settings, proj)
 
 
+def cmd_remake(settings: Settings, args: argparse.Namespace) -> int:
+    from .jobs.remake import create
+    proj = create(settings, args.project, args.id, args.refuse or [])
+    print(f"{proj.id} is ready: python -m vidbush resume {proj.id} --cost-cap <USD>")
+    return 0
+
+
 def _report(settings: Settings, proj) -> int:
     out = Path(proj.paths.root)
     print(json.dumps({"project": proj.id, "status": proj.status, "final": str(out / "final.mp4"),
@@ -296,6 +303,11 @@ def build_parser() -> argparse.ArgumentParser:
     rs.add_argument("--force", nargs="*", help="stages to rerun even if done")
     rs.add_argument("--quiet", action="store_true")
     rs.add_argument("--cost-cap", type=float, default=None, help="stop (needs_review) once the project spent this many USD")
+    rm = sub.add_parser("remake", help="start a new version of a film: same script and voice, new shot plan, the "
+                        "earlier film's pictures and verdicts first")
+    rm.add_argument("project", help="the earlier film, which is only read")
+    rm.add_argument("id", help="name of the new film")
+    rm.add_argument("--refuse", nargs="*", help="urls of pictures not wanted again")
     sv = sub.add_parser("serve", help="start the API and UI")
     sv.add_argument("--host", default="127.0.0.1", help="0.0.0.0 also serves other computers; there is no login")
     sv.add_argument("--port", type=int, default=8080)
@@ -359,7 +371,7 @@ def _edit_parsers(sub: Any) -> None:
         sp.add_argument("--quiet", action="store_true")
 
 
-COMMANDS = {"demo": cmd_demo, "run": cmd_run, "resume": cmd_resume, "serve": cmd_serve,
+COMMANDS = {"demo": cmd_demo, "run": cmd_run, "resume": cmd_resume, "remake": cmd_remake, "serve": cmd_serve,
             "learn-style": cmd_learn, "swap": cmd_swap, "revise": cmd_revise, "doctor": cmd_doctor, "check": cmd_check,
             "op": cmd_op, "ops": cmd_ops, "projects": cmd_projects, "brands": cmd_brands, "seats": cmd_seats,
             "cleanup": cmd_cleanup,

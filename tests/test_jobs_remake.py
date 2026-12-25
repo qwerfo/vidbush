@@ -1,0 +1,98 @@
+"""A film made again: same script and voice, stored ideas, the earlier film's pictures with the verdicts that still hold."""
+from __future__ import annotations
+
+import pytest
+
+from vidbush.jobs.pipeline import create_project, load_project, project_dir
+from vidbush.jobs.remake import IDEAS, create, seed_pictures
+from vidbush.models import (Beat, Candidate, DirectorPlan, InputMode, Narration, Scene, Script, Shot, ShotList, ShotType,
+                            SourceKind, StageStatus, VisualIdea, Word)
+from vidbush.shots.seat import director_ideas
+from vidbush.util import NullLogger, read_json, write_json
+
+
+def _shot(sid: str, start: float, end: float, intent: str, cands: list[Candidate] = ()) -> Shot:
+    return Shot(id=sid, beat_id="b001", scene_id="s01", start=start, end=end, duration=end - start,
+                type=ShotType.footage, intent=intent, candidates=list(cands))
+
+
+@pytest.fixture
+def old(settings, tmp_path):
+    script = tmp_path / "s.md"
+    script.write_text("# T\n\nA mill by the river.", encoding="utf-8")
+    proj = create_project(settings, "first", InputMode.script, script_path=str(script), seed=7)
+    root = project_dir(settings, "first")
+    work = root / "work"
+    (work / "narration").mkdir()
+    (work / "narration" / "narration.wav").write_bytes(b"voice")
+    sc = Script(title="T", scenes=[Scene(id="s01", title="Mill", purpose="setup", beats=[Beat(id="b001", text="A mill by the river.")])])
+    write_json(work / "script.json", sc)
+    write_json(work / "narration.json", Narration(audio_path=str(work / "narration" / "narration.wav"), duration=8.0,
+                                                  words=[Word(text="A", start=0.0, end=0.2, beat_id="b001")]))
+    write_json(work / "director_plan.json", DirectorPlan(ideas=[
+        VisualIdea(beat_id="b001", family="footage", intent="A water mill turning", must_show=["mill"])]))
+
+    def cand(n: str, source: SourceKind, score: float | None, reject: str | None = None) -> Candidate:
+        p = root / "sources" / f"{n}.jpg"
+        p.write_bytes(b"x")
+        return Candidate(id=f"shot_001_{n}", source=source, url=f"https://x/{n}", local_path=str(p), score=score,
+                         reject_reason=reject)
+
+    sl = ShotList(project_id="first", duration=8.0, shots=[
+        _shot("shot_001", 0.0, 4.0, "A water mill turning", [
+            cand("good", SourceKind.pexels, 80.0), cand("bad", SourceKind.pexels, 0.0, "watermark"),
+            cand("made", SourceKind.ai_image, 75.0)]),
+        _shot("shot_002", 4.0, 8.0, "The river in flood", [cand("river", SourceKind.pexels, 90.0)])])
+    write_json(root / "shotlist.json", sl)
+    for s in ("intake", "script", "narration", "shotlist"):
+        proj.stages[s].status = StageStatus.done
+    for s in ("research", "outline"):
+        proj.stages[s].status = StageStatus.skipped
+    proj.stages["narration"].outputs = [str(work / "narration.json")]
+    write_json(root / "project.json", proj)
+    return root
+
+
+def test_new_film_has_the_voice_and_leaves_the_earlier_one_alone(settings, old):
+    before = {p: p.stat().st_mtime_ns for p in old.rglob("*") if p.is_file()}
+    new = create(settings, "first", "second")
+    root = project_dir(settings, "second")
+    nar = Narration.model_validate(read_json(root / "work" / "narration.json"))
+    assert nar.audio_path == str(root / "work" / "narration" / "narration.wav")
+    assert load_project(settings, "second").seed == 7 and new.stages["narration"].status == StageStatus.done
+    assert new.stages["narration"].outputs == [str(root / "work" / "narration.json")]
+    assert new.stages["shotlist"].status == StageStatus.pending
+    assert before == {p: p.stat().st_mtime_ns for p in old.rglob("*") if p.is_file()}
+    with pytest.raises(ValueError, match="exists already"):
+        create(settings, "first", "second")
+
+
+def test_stored_ideas_are_used_and_the_seat_is_not_asked(settings, old):
+    create(settings, "first", "second")
+    work = project_dir(settings, "second") / "work"
+    assert (work / IDEAS).exists()
+
+    class Seat:
+        def llm_json(self, *a, **k):
+            raise AssertionError("asked")
+    sc = Script.model_validate(read_json(work / "script.json"))
+    got = director_ideas(sc, {}, None, None, None, Seat(), NullLogger(), work)
+    assert [i.intent for i in got] == ["A water mill turning"]
+
+
+def test_verdicts_follow_the_subject_and_other_pictures_are_judged_again(settings, old):
+    create(settings, "first", "second", refuse=["https://x/river"])
+    work = project_dir(settings, "second") / "work"
+    sl = ShotList(project_id="second", duration=8.0, shots=[
+        _shot("shot_001", 0.0, 3.0, "A water mill turning"), _shot("shot_002", 3.0, 4.0, "Hands on a sack of flour"),
+        _shot("shot_003", 4.0, 8.0, "The river in flood")])
+    a, b, c = seed_pictures(sl, work, NullLogger()).shots
+    assert {(x.url[-4:], x.score) for x in a.candidates} == {("good", 80.0), ("/bad", 0.0), ("made", 75.0)}
+    assert [(x.url, x.score, x.judge_reason) for x in b.candidates] == [("https://x/good", None, "")]
+    assert c.candidates == []  # its only picture is refused by the operator
+    assert len({x.id for s in (a, b) for x in s.candidates}) == 4
+
+
+def test_an_ordinary_film_is_untouched(tmp_path):
+    sl = ShotList(project_id="p", duration=3.0, shots=[_shot("shot_001", 0.0, 3.0, "x")])
+    assert seed_pictures(sl, tmp_path, NullLogger()).shots[0].candidates == []

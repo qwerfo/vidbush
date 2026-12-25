@@ -110,10 +110,12 @@ def stage_narration(ctx: StageContext) -> list[str]:
 
 def stage_shotlist(ctx: StageContext) -> list[str]:
     from ..shots.director import build_shotlist
+    from .remake import seed_pictures
     research = ctx.maybe_load("research", Research)
     shotlist, plan = build_shotlist(ctx.project, ctx.load("script", Script), ctx.load("narration", Narration),
                                     research, ctx.profile, ctx.brand, ctx.seats, ctx.rng("shotlist"))
     ctx.save("plan", plan)
+    shotlist = seed_pictures(shotlist, ctx.work, ctx.log)  # only for a film made again (jobs/remake.py)
     record_fallbacks(ctx, "shotlist")
     return [str(ctx.save("shotlist", shotlist))]
 

@@ -27,7 +27,7 @@ from pydantic import ValidationError
 
 from .. import prompt_set
 from ..mg import builders as b
-from ..models import (Brand, ChartPayload, MapLabel, MapMarker, MapPayload, MapRoute, MotionKind, MotionSpec,
+from ..models import (Brand, ChartPayload, DirectorPlan, MapLabel, MapMarker, MapPayload, MapRoute, MotionKind, MotionSpec,
                       Research, Scene, Script, StyleProfile, VisualIdea)
 from ..util import no_em_dash, read_json, stable_hash, write_json
 from . import ideas as I
@@ -292,6 +292,9 @@ def director_ideas(script: Script, spans: dict[str, tuple[float, float]], resear
     heuristic ideas for its beats. When every chunk fails with a ProviderError (real providers configured
     and all down) the error is raised so the stage fails and resume can retry.
     """
+    from ..jobs.remake import IDEAS
+    if work_dir is not None and (Path(work_dir) / IDEAS).exists():  # a film made again keeps the subjects it was given
+        return DirectorPlan.model_validate(read_json(Path(work_dir) / IDEAS)).ideas
     if seats is None:
         return []
     chunks = chunk_beats(script)
