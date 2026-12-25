@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ..models import RunRecord
+from ..util import read_json
+from .context import SETTINGS_OVERRIDE
 
 
 def _git(root: Path, *args: str) -> str:
@@ -43,6 +45,7 @@ def settings_record(ctx: Any) -> dict[str, Any]:
     Never key values: only provider names, model ids and hashes of the config files."""
     s = ctx.settings
     cfg = Path(s.config_folder)
+    own = ctx.work / SETTINGS_OVERRIDE
     from ..providers.seats import ROLES
     seats = {}
     for role in ROLES:
@@ -53,6 +56,7 @@ def settings_record(ctx: Any) -> dict[str, Any]:
     return {
         "seats": seats,
         "config_sha": {name: _file_sha(cfg / name) for name in ("vidbush.yaml", "seats.yaml")},
+        "settings_override": read_json(own) if own.exists() else {},
         "style_profile": ctx.profile.id,
         "style_profile_sha": _file_sha(cfg / "style_profiles" / f"{ctx.profile.id}.yaml"),
         "brand": ctx.brand.id,

@@ -13,10 +13,13 @@ from ..config import Settings, load_brand, load_style_profile
 from ..models import Brand, Project, StyleProfile
 from ..providers.base import CostTracker
 from ..providers.seats import Seats
-from ..util import JsonLogger, write_json
+from ..util import JsonLogger, read_json, write_json
 from .paths import read_rebased, stored_root
 
 T = TypeVar("T", bound=BaseModel)
+
+SETTINGS_OVERRIDE = "settings_override.json"  # work/: this film's own settings, written once when it is created
+FILM_SECTIONS = ("sources", "judge", "render", "cost")  # the sections of config/vidbush.yaml a film may set
 
 # file names inside output/<id>/work, one per stage output
 WORK_FILES = {
@@ -198,7 +201,9 @@ class StageContext:
 
 
 def build_context(settings: Settings, project: Project, echo: bool = True) -> StageContext:
-    """Load brand, style profile, logger, cost tracker and seats for a project."""
+    """Load brand, style profile, logger, cost tracker and seats for a project. ctx.settings is a copy with the
+    film's own settings merged in when it has any, so they never reach another film."""
+    settings = film_settings(settings, Path(project.paths.work))
     brand = load_brand(settings, project.brand_id)
     profile = load_style_profile(settings, project.style_profile_id or brand.style_profile_id)
     profile = apply_profile_override(profile, Path(project.paths.work) / "profile_override.json")
@@ -208,6 +213,51 @@ def build_context(settings: Settings, project: Project, echo: bool = True) -> St
     old = stored_root(Path(project.paths.root) / "project.json")
     return StageContext(settings=settings, project=project, brand=brand, profile=profile, seats=seats,
                         log=log, tracker=tracker, old_roots=[old] if old and old != project.paths.root else [])
+
+
+def film_settings(settings: Settings, work: Path) -> Settings:
+    """settings with work/settings_override.json merged into a deep copy; settings itself when there is none."""
+    path = Path(work) / SETTINGS_OVERRIDE
+    return merge_settings(settings, read_json(path), path) if path.exists() else settings
+
+
+def read_settings_file(settings: Settings, path: Path) -> dict[str, Any]:
+    """A film's settings from a JSON or YAML file laid out as config/vidbush.yaml, checked before anything is made."""
+    import yaml
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        raise ValueError(f"{path}: cannot be read: {e}") from e
+    merge_settings(settings, data, path)
+    return data
+
+
+def merge_settings(settings: Settings, delta: Any, path: Path) -> Settings:
+    """A deep copy of settings with delta merged in. A name no setting has is an error, never ignored."""
+    if not isinstance(delta, dict) or not all(isinstance(v, dict) for v in delta.values()):
+        raise ValueError(f"{path}: expected settings under {', '.join(FILM_SECTIONS)}")
+    if other := sorted(str(k) for k in delta if k not in FILM_SECTIONS):
+        raise ValueError(f"{path}: {', '.join(other)} cannot be set for one film (only {', '.join(FILM_SECTIONS)})")
+    out = settings.model_copy(deep=True)
+    for name, values in delta.items():
+        section = getattr(out, name)
+        _check_names(type(section), values, name, path)
+        data = section.model_dump()
+        _deep_merge(data, values)
+        try:
+            setattr(out, name, type(section)(**data))
+        except ValueError as e:
+            raise ValueError(f"{path}: {name}: {e}") from e
+    return out
+
+
+def _check_names(model: type[BaseModel], values: dict[str, Any], where: str, path: Path) -> None:
+    for k, v in values.items():
+        if k not in model.model_fields:
+            raise ValueError(f"{path}: there is no setting {where}.{k}")
+        kind = model.model_fields[k].annotation
+        if isinstance(v, dict) and isinstance(kind, type) and issubclass(kind, BaseModel):
+            _check_names(kind, v, f"{where}.{k}", path)
 
 
 def apply_profile_override(profile: StyleProfile, path: Path) -> StyleProfile:

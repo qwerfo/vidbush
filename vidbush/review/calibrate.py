@@ -100,7 +100,7 @@ def calibrate(review: Review, threshold: float) -> dict[str, Any]:
 
 
 def calibrate_project(settings: Settings, project_id: str) -> dict[str, Any]:
-    return calibrate(store.load(settings, project_id), float(settings.judge.threshold))
+    return calibrate(store.load(settings, project_id), store.threshold(settings, project_id))
 
 
 def calibration_text(c: dict[str, Any]) -> str:

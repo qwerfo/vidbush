@@ -33,8 +33,10 @@ Measured on the night of 24 December 2026 on the laptop, everything on C:, class
   times as much per call; a film then reaches the 4 USD cap before its thumbnails, titles and description are made.
 - If a place name is spelled for the voice, write both forms in the script: `{Leel|Lille}`. The voice reads the first,
   the captions show the second.
-- After a run, compare `config/vidbush.yaml` with git before the next film: settings changed to save money on one film
-  are otherwise used for the next one too.
+- To change settings for one film only, put them in a file and start the film with `run ... --settings FILE` (or
+  `remake ... --settings FILE`). It is laid out as `config/vidbush.yaml`, sections `sources`, `judge`, `render` and
+  `cost` only, for example `sources: {max_candidates: 4}`. The film keeps them for every resume, and no other film sees
+  them. Leave `config/vidbush.yaml` alone.
 - Each video is stopped once it has spent its cost cap (4 USD), so no single video can run away with your credit.
 - An earlier film (Dunkirk, 7.5 minutes, 2026-12-04) took about 10 hours with two other videos beside it, 2.90 USD.
 - Plan on one or two videos per night. The batch keeps Windows from going to sleep, but a closed lid or an empty

@@ -32,7 +32,7 @@ from typing import Iterable, Optional
 from ..config import Settings, load_brand, load_style_profile
 from ..models import Project, ShotList, StageStatus
 from . import lock
-from .context import apply_profile_override
+from .context import apply_profile_override, film_settings
 from .paths import read_rebased, stored_root
 
 SEGMENT = re.compile(r"[0-9a-f]{20}\.mp4")
@@ -193,7 +193,7 @@ def _wanted_stills(settings: Settings, project: Project, root: Path, stills: lis
 
     from ..render.cache import content_fingerprint, resolve_media
     from ..render.segment import still_key, visible_height
-    r = settings.render
+    r = film_settings(settings, root / "work").render
     brand = load_brand(settings, project.brand_id)
     profile = apply_profile_override(load_style_profile(settings, project.style_profile_id or brand.style_profile_id),
                                      root / "work" / "profile_override.json")

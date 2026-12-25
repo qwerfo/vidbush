@@ -55,8 +55,9 @@ def old(settings, tmp_path):
 
 def test_new_film_has_the_voice_and_leaves_the_earlier_one_alone(settings, old):
     before = {p: p.stat().st_mtime_ns for p in old.rglob("*") if p.is_file()}
-    new = create(settings, "first", "second")
+    new = create(settings, "first", "second", own_settings={"sources": {"max_candidates": 3}})
     root = project_dir(settings, "second")
+    assert read_json(root / "work" / "settings_override.json") == {"sources": {"max_candidates": 3}}
     nar = Narration.model_validate(read_json(root / "work" / "narration.json"))
     assert nar.audio_path == str(root / "work" / "narration" / "narration.wav")
     assert load_project(settings, "second").seed == 7 and new.stages["narration"].status == StageStatus.done
