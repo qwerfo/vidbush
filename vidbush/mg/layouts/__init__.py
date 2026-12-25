@@ -26,7 +26,7 @@ from .base import LayoutComp, LayoutJob, drift
 from .panel import IN_S, PanelComp, PanelPlan
 
 REGISTRY: dict[LayoutKind, type[LayoutComp]] = {}
-_MODULES = ("pictures", "data", "routemap", "document", "infographics")
+_MODULES = ("pictures", "data", "routemap", "document", "infographics", "shapes")
 
 
 def register(kind: LayoutKind) -> Callable[[type[LayoutComp]], type[LayoutComp]]:

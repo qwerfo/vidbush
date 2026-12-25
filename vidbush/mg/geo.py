@@ -21,6 +21,8 @@ from typing import Literal, Optional, Sequence
 
 from pydantic import BaseModel
 
+import numpy as np
+
 from ..config import REPO_ROOT
 
 GEO_DIR = Path(REPO_ROOT) / "assets" / "geo"
@@ -347,6 +349,57 @@ def region_bbox(name: str) -> Optional[tuple[float, float, float, float]]:
     if f is None:
         return box
     return parts_bbox(f["geometry"])
+
+
+MAIN_PART_NAMES = {norm(n) for n in ("lower 48", "the lower 48", "lower 48 states", "lower forty-eight", "contiguous United States",
+                                     "continental United States")}  # said for a country without its far off parts
+EARTH_KM = 6371.0
+ISLE_SHARE = 0.0003  # an outline keeps islands of at least this share of the largest part
+ISLE_GAP_KM = 350.0  # that lie this near a part already kept: an island chain stays, a far off territory does not
+
+
+@lru_cache(maxsize=64)
+def outline_km(name: str) -> Optional[tuple[np.ndarray, ...]]:
+    """The outer rings of a country, state or province in kilometres (x east, y south), on an equal area
+    projection centred on it, so two outlines at one scale compare truly. None for a name without a shape."""
+    region = region_name(US if norm(name) in MAIN_PART_NAMES else name)
+    if region is None:
+        return None
+    feature = admin1().get(norm(region)) if country_name(region) is None else None
+    hit = countries().get(norm(region))
+    if feature is None and hit is not None:
+        feature = next((f for f in _country_features() if f["properties"]["NAME"] == hit.name), None)
+    if feature is None:
+        return None
+    geom = feature["geometry"]
+    rings = [np.radians(np.asarray(poly[0], np.float64)[:, :2])
+             for poly in (geom["coordinates"] if geom["type"] == "MultiPolygon" else [geom["coordinates"]])]
+
+    def flat(ring: np.ndarray, lon0: float, lat0: float) -> np.ndarray:
+        d, lat = ring[:, 0] - lon0, ring[:, 1]
+        c = 1 + math.sin(lat0) * np.sin(lat) + math.cos(lat0) * np.cos(lat) * np.cos(d)
+        k = EARTH_KM * np.sqrt(2 / np.maximum(c, 1e-6))
+        return np.stack([k * np.cos(lat) * np.sin(d),
+                         -k * (math.cos(lat0) * np.sin(lat) - math.sin(lat0) * np.cos(lat) * np.cos(d))], 1)
+
+    def area(p: np.ndarray) -> float:
+        x, y = p[:, 0], p[:, 1]
+        return abs(float(np.dot(x, np.roll(y, 1)) - np.dot(y, np.roll(x, 1)))) / 2
+
+    rough = [r * [math.cos(r[:, 1].mean()), 1.0] for r in rings]
+    main = rings[max(range(len(rings)), key=lambda i: area(rough[i]))]
+    lon0, lat0 = main[:, 0].mean(), main[:, 1].mean()
+    parts = sorted((flat(r, lon0, lat0) for r in rings), key=area, reverse=True)
+    least = ISLE_SHARE * area(parts[0])
+    kept, left = [parts[0]], [p for p in parts[1:] if area(p) >= least]
+    while True:
+        boxes = [(*k.min(0), *k.max(0)) for k in kept]
+        near = [p for p in left if any(max(p[:, 0].min() - b[2], b[0] - p[:, 0].max(), p[:, 1].min() - b[3],
+                                           b[1] - p[:, 1].max()) <= ISLE_GAP_KM for b in boxes)]
+        if not near:
+            return tuple(kept)
+        kept += near
+        left = [p for p in left if not any(p is n for n in near)]
 
 
 def distance_deg(a: tuple[float, float], b: tuple[float, float]) -> float:
