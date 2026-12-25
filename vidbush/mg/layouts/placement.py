@@ -36,6 +36,7 @@ TEXT_OVERLAP = 0.02  # share of a line of burned-in text a panel may touch: one 
 EDGE_COST = 1.5  # weight of the share of the subject a panel covers, so a place beside it wins over its edge
 THING_MIN = 0.006  # a person or thing smaller than this share of the picture is background
 THING_OVERLAP = 0.12  # share of a person or thing a panel may cover
+FRAMED_CORNER = 0.2  # share of a framed picture the last try may cover
 THING_LOOSE = 0.35  # the same when no place is clear by that measure; faces, heads and text stay clear
 THING_MAX = 0.2  # a thing larger than this (a ship across the frame) is protected at its heart only
 HEAD_MIN = 0.03  # a face or head lower than this share of the picture height is one of a crowd
@@ -354,10 +355,10 @@ def subject_heart(sal: Optional[np.ndarray]) -> Optional[tuple[float, float, flo
 
 def choose(samples: Sequence[Analysis], size: tuple[float, float], visible: tuple[float, float, float, float],
            W: int, H: int, previous: str = "", allowed: Sequence[str] = POSITIONS,
-           most: float = THING_OVERLAP, likes: Sequence[str] = (), over_text: bool = False) -> Placement:
+           most: float = THING_OVERLAP, likes: Sequence[str] = (), last: bool = False) -> Placement:
     """The calmest clear position for a panel of size (w, h) px, or position None with the reason. At most `most`
-    of any person or thing is covered. `likes`: the places this kind belongs in, taken when nearly as calm. `over_text`: writing in the
-    picture may be covered, never a face."""
+    of any person or thing is covered. `likes`: the places this kind belongs in, taken when nearly as calm. `last`: the last try before a
+    graphic is lost may cover writing in the picture and a corner of a framed picture, never a face."""
     seen = [(a, subject_core(a.saliency), subject_heart(a.saliency)) for a in samples]
     blocked: dict[str, str] = {}
     scores: dict[str, float] = {}
@@ -370,10 +371,10 @@ def choose(samples: Sequence[Analysis], size: tuple[float, float], visible: tupl
             if any(_overlap(box, f, 0.02) > 0.0 for f in a.faces):
                 why = "covers a face"
                 break
-            if not over_text and any(_overlap(box, tb, 0.01) > TEXT_OVERLAP for tb in a.text):
+            if not last and any(_overlap(box, tb, 0.01) > TEXT_OVERLAP for tb in a.text):
                 why = "covers text"
                 break
-            if any(_overlap(box, pb) > 0.0 for pb in a.protect):
+            if any(_overlap(box, pb) > (FRAMED_CORNER if last else 0.0) for pb in a.protect):
                 why = "covers the framed picture"
                 break
             if any(_hides(box, b, most) for b in a.things):
