@@ -49,3 +49,19 @@ def test_the_second_outline_comes_on_its_word_and_an_unknown_name_is_incomplete(
 @pytest.mark.parametrize("name", ["England", "Georgia", "United States", "the USA"])
 def test_a_name_whose_shape_would_be_another_place_has_no_outline(name):
     assert outline_km(name) is None
+
+
+def test_a_smaller_place_rests_wholly_inside_the_larger_one():
+    import cv2
+
+    from vidbush.mg.layouts.shapes import rest_place
+    assert rest_place("Portugal", "Spain") == (0.0, 0.0)  # the larger one laid on the smaller stays in the middle
+    dx, dy = rest_place("France", "Portugal")
+    ring = {}
+    for name in ("France", "Portugal"):
+        box = np.concatenate(outline_km(name))
+        ring[name] = [r - (box.min(0) + box.max(0)) / 2 for r in outline_km(name)]
+    main = max(ring["France"], key=len).astype(np.float32)
+    big = max(ring["Portugal"], key=len) + (dx, dy)
+    out = [cv2.pointPolygonTest(main, (float(x), float(y)), True) for x, y in big]
+    assert min(out) > -15  # kilometres, the raster's grain

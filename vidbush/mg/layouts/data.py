@@ -37,7 +37,8 @@ SLACK = 1.08  # panels get this much room over their measured need, so content b
 FEW = {1: 1.5, 2: 1.3}  # a panel with this many lines of content sets them this much larger than the floors
 FEW_MAX_W = 0.5  # unless the panel would become wider than this share of the frame
 GROW_S, GROW_APART_S = 0.35, 0.8  # a panel grows for its next row this fast; rows closer than this come as one
-FIGURE_PX, LABEL_PX = 64, 44  # smallest main figure and label of a graphic made to be read on a phone as a panel
+PHONE_PX = ((52, 76), (44, 64))  # (label, main figure) type in a panel: what is wanted, then the least
+PHONE_W = 0.40, 0.46  # a panel goes down to the least type before it gets wider than the first share of the frame
 ROWS = ("bar", "point", "row", "event")  # the roles that are lines of content
 HIDDEN = NEVER / 2  # a cue at or after this is never shown (stage 2 while a panel): left out of the layout
 _NUM = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
@@ -177,6 +178,16 @@ def _min2(text: str, f: Any, tr: float = 0.0) -> float:
                for k in range(1, len(ws)))
 
 
+def min_width(text: str, f: Any, lines: int) -> float:
+    """Narrowest width at which text wraps to at most `lines` lines."""
+    ws = text.split()
+    lo, hi = max((text_width(w, f) for w in ws), default=0.0), text_width(text, f)
+    for _ in range(12):
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if len(wrap(text, f, mid)) <= lines else (mid, hi)
+    return hi + 1
+
+
 def _fill(frame: np.ndarray, x0: float, y0: float, x1: float, y1: float, col: Sequence[int], a: float = 1.0) -> None:
     """Axis aligned rectangle, opaque or blended."""
     H, W = frame.shape[:2]
@@ -256,6 +267,13 @@ class DataComp(LayoutComp):
     share_start = (0.32, 0.30)
     share_max = (0.62, 0.62)  # a panel larger than this is a full layout; 0.62 high still fits the letterbox
 
+    @staticmethod
+    def sizing_job(spec: LayoutSpec, extra: Optional[dict[str, Any]] = None) -> LayoutJob:
+        """A job with everything on screen that a panel of this size shows, for measuring only."""
+        hide = spec.presentation == "panel_then_expand"
+        cues = [Cue(i, *[NEVER if hide and e.stage == 2 else 0.0] * 3, True, e.stage) for i, e in enumerate(spec.elements)]
+        return LayoutJob(spec=spec, cues=cues, duration=1.0, width=1920, height=1080, extra={**(extra or {}), "_no_zoom": True})
+
     @classmethod
     def panel_share(cls, spec: LayoutSpec, extra: Optional[dict[str, Any]] = None) -> tuple[float, float]:
         """(width, height) share of a 1920x1080 frame this content needs as a panel, type at the floors.
@@ -264,11 +282,8 @@ class DataComp(LayoutComp):
         height). panel_then_expand sizes the panel for its stage 1 content only. extra carries the job's
         kind inputs (timeline "history")."""
         W, H = 1920, 1080
-        hide = spec.presentation == "panel_then_expand"
-        cues = [Cue(i, NEVER if hide and e.stage == 2 else 0.0, NEVER if hide and e.stage == 2 else 0.0,
-                    NEVER if hide and e.stage == 2 else 0.0, True, e.stage) for i, e in enumerate(spec.elements)]
-        job = LayoutJob(spec=spec, cues=cues, duration=1.0, width=W, height=H, extra={**(extra or {}), "_no_zoom": True})
-        (w, h), (mw, mh) = cls.share_start, cls.share_max
+        job = cls.sizing_job(spec, extra)
+        (w, h), (mw, mh) = cls.share_start, job.extra.get("_max", cls.share_max)
         if sum(e.role in ROWS for e in spec.elements) <= 2:  # little to say: no room beyond what it takes
             w, h = 0.24 if spec.title.strip() else 0.16, 0.12
 
@@ -295,6 +310,7 @@ class DataComp(LayoutComp):
     steps: list[tuple[float, float]] = []  # (when a row appears, where it ends): a panel is as tall as its rows so far
     z = 1.0  # zoom over the design sizes; setup() picks the largest that fits the box
     tight = False  # readable, but a larger panel would be better
+    title_px = MIN_BODY_PX  # least type of a panel's title
     strict = False  # its need is measured at the zoom: no zoom at which it passes the box
     full_zoom = 1.0  # how far a full frame with little content may grow past the design sizes
 
@@ -369,7 +385,7 @@ class DataComp(LayoutComp):
         self.title_h = 0.0
         self.pre_build()
         if self.spec.title.strip():
-            floor = MIN_BODY_PX if self.panel else MIN_HEAD_PX
+            floor = self.title_px if self.panel else MIN_HEAD_PX
             t = self.spec.title.strip()
             self.title_spr = self.txt(t, 72, floor, "SemiBold", True, self.bw, 2, tracking_em=0.08)
             fl = self.fs(floor, floor)
@@ -402,7 +418,8 @@ class DataComp(LayoutComp):
               max_w: Optional[float] = None, lines: int = 1, caps: bool = False, tracking_em: float = 0.0,
               align: str = "left") -> Piece:
         f, ln, tr = self.fitted(text, base, floor, weight, caps, max_w, lines, tracking_em)
-        col = self.house.rgb(color)
+        # "soft" is paper at 70 percent: second to the main line and still read on a phone, which grey is not
+        col = _mix(self.house.rgb("ink"), self.house.rgb("paper"), 0.7) if color == "soft" else self.house.rgb(color)
         spr = text_sprite(ln[0], f, col, tr) if len(ln) == 1 else text_block(ln, f, col, align, 1.12, tr)
         _x0, y0, _x1, y1 = f.getbbox("H")
         return Piece(spr, int(y0), int(y1 - y0) + int(f.size * 1.12) * (len(ln) - 1), f, " ".join(ln), tr)
@@ -452,6 +469,31 @@ class DataComp(LayoutComp):
         _fill(frame, x, ry, x + rw, ry + self.rule_h, self.c_accent)
 
 
+class PhoneComp(DataComp):
+    """A DataComp whose panel is read on a phone: PHONE_PX type, tried from the wanted size down before it widens."""
+
+    strict = True
+    title_px = PHONE_PX[1][0]
+    lp, vp = PHONE_PX[0]  # label and main figure type of the size being laid out
+
+    @classmethod
+    def panel_share(cls, spec: LayoutSpec, extra: Optional[dict[str, Any]] = None) -> tuple[float, float]:
+        share = cls.share_max
+        for px, wide in ((PHONE_PX[0], PHONE_W[0]), (PHONE_PX[1], PHONE_W[0]), (PHONE_PX[1], PHONE_W[1])):
+            ex = {**(extra or {}), "_px": px, "_max": (wide, cls.share_max[1])}
+            share = super().panel_share(spec, ex)
+            if cls(cls.sizing_job(spec, ex), int(1920 * share[0]) // 2 * 2, int(1080 * share[1]) // 2 * 2, True).fits():
+                break
+        return share
+
+    def setup(self) -> None:
+        asked = self.job.extra.get("_px")
+        for self.lp, self.vp in ((asked,) if asked else PHONE_PX):
+            self._fill()
+            if self.fits() if self.panel else self.ok:
+                break
+
+
 # ---------------------------------------------------------------- chart
 
 @register(LayoutKind.chart)
@@ -477,12 +519,17 @@ class Chart(DataComp):
     def _value_sprites(self, base: float, floor: float) -> float:
         f = font("Bold", self.fs(base, floor))
         for k, it in enumerate(self.items):
-            col = self.c_accent if k == self.emph else self.c_paper
+            col = self.bar_rgb(k)
             it["vs"], it["vf"] = text_sprite(it["shown"], f, col) if it["shown"] else None, f
         return max((it["vs"].w for it in self.items if it["vs"] is not None), default=0)
 
+    def bar_rgb(self, k: int, u: float = 0.0) -> tuple[int, ...]:
+        """Colour of bar k and its value: one amber bar, the others paper, muted by u once the amber one stands."""
+        return self.c_accent if k == self.emph else _mix(self.c_paper, self.c_muted, u)
+
     # bars
     label_px = value_px = MIN_BODY_PX
+    bar_px = 18  # least thickness of a stacked bar
 
     def _build_stacked(self, top: Optional[float] = None) -> None:
         """Label left and value right above a bar of the full width: a panel no wider than its longest label
@@ -500,7 +547,7 @@ class Chart(DataComp):
         self.need_w(nat if nat <= 0.36 * self.job.width else
                     max(0.36 * self.job.width, max(_min2(it["lab"], fl) for it in self.items) + gx + vn))
         head = [max(it["ls"].h, it["vs"].h if it["vs"] is not None else 0) for it in self.items]
-        thin, mingap = self.fs(30, 18), self.fs(30, 13)
+        thin, mingap = self.fs(30, self.bar_px), self.fs(30, 13)
         avail = self.bh - self.title_h - sum(head) - n * self.lgap
         self.bt = max(thin, min(self.fs(72, 30), int(avail / n * 0.45)))
         gap = min(self.fs(80, 28), max(mingap, (avail - n * self.bt) / n)) if n > 1 else 0.0
@@ -596,7 +643,7 @@ class Chart(DataComp):
             # any value but zero shows a visible stub, so a tiny bar never reads as a missing one
             full = max(self.L * abs(it["v"]) / self.vmax, self.bt * (0.25 if self.stacked else 0.6) if it["v"] else 0.0)
             ln = full * ez.ease_out_cubic(ez.progress(t, c.appear, end))
-            col = self.c_accent if k == self.emph else _mix(self.c_paper, self.c_muted, u)
+            col = self.bar_rgb(k, u)
             if it["v"] < 0:
                 _fill(frame, self.x0 - self.base_w - ln + ox, it["by"] + oy, self.x0 - self.base_w + ox, it["by"] + self.bt + oy, col)
             else:
@@ -605,7 +652,7 @@ class Chart(DataComp):
                 continue
             x, y = ((it["vx"] - it["vs"].w, it["vy"]) if self.stacked else
                     (self.x0 + full + self.vgap, it["by"] + (self.bt - it["vs"].h) / 2))
-            draw_roll(frame, it["shown"], it["vf"], self.c_accent if k == self.emph else self.c_paper, x + ox, y + oy,
+            draw_roll(frame, it["shown"], it["vf"], self.bar_rgb(k), x + ox, y + oy,
                       t, c.appear + 0.1, end)
             va = ez.progress(t, end, end + 0.15)  # the true value, only once the bar has its true length
             if va > 0:

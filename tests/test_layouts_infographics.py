@@ -11,7 +11,7 @@ from vidbush.models import LayoutElement as E, LayoutSpec
 FPS = 20
 
 
-def _comp(kind, rows, W=960, H=540, panel=False, appears=None, title="", size=None):
+def _comp(kind, rows, W=1920, H=1080, panel=False, appears=None, title="", size=None):
     spec = LayoutSpec(kind=kind, title=title, elements=[E(role=r, text=t) for r, t in rows])
     appears = appears or [0.5 + i for i in range(len(rows))]
     cues = [Cue(i, a, a + 0.25, a + 0.8, True) for i, a in enumerate(appears)]
@@ -59,7 +59,7 @@ def test_a_rolling_figure_never_stands_readable_before_its_last_word():
     c = _comp("fact_tile", [("value", "480")], size=(1920, 1080))
     end, col = landing(c.cue_v), np.array(c.house.rgb("paper"))
     x, y = int(c.x0 + c.off(end)[0]), int(c.y0 + c.off(end)[1])
-    box = (slice(y, y + c.val.h), slice(x, x + c.val.w))
+    box = (slice(y, y + c.val.h), slice(x, x + c.val.w))  # form 0 or 1: the figure stands first
     solid = lambda t: (np.abs(c.render(int(t * FPS))[box][..., :3].astype(int) - col).max(-1) < 12).mean()  # noqa: E731
     assert max(solid(end - s) for s in (0.1, 0.2, 0.3)) < 0.01 < 0.2 < solid(end + 0.3)
 
@@ -88,6 +88,8 @@ def test_the_column_beside_a_grid_stays_within_it():
     c = _comp("share", [("group", "Clear bottles and jars: 55%"), ("group", "Green bottles: 25%"), ("group", "Amber apothecary bottles: 12%"),
                         ("rest", "Thrown away"), ("mark", "Legal minimum: 50%")], 1920, 1080, title="What the furnace is fed")
     assert c.grid and c.ok and c.rest["y"] + c.rest["p"].h <= c.cy + c.side + 1
+    at = [c.cy + it["y"] for it in c.items] + [c.rest["y"]]
+    assert at == sorted(at) and c._cell(0)[1] == c.cy  # from the top, in spoken order, the rest last
 
 
 def test_a_part_without_a_size_is_refused_but_a_question_stays_an_outline():
@@ -109,9 +111,27 @@ def test_a_chain_runs_across_when_short_and_down_when_long():
 def test_no_type_under_the_phone_sizes_in_a_panel():
     for kind, rows in (("share", SHARE), ("step_chain", STEPS), ("fact_tile", TILE)):
         c = _comp(kind, rows, 1920, 1080, True)
+        assert c.fits() and c.W <= 0.46 * 1920
         if kind == "share":
             assert all(it["p"].f.size >= 64 and it["l"].f.size >= 44 for it in c.items) and c.mark["p"].f.size >= 44
         elif kind == "step_chain":
-            assert all(p.f.size >= 44 for nd in c.nodes for p in [nd["p"], *(q for q, _ in nd["t"])])
+            assert all(nd["p"].f.size >= 44 for nd in c.nodes)
         else:
-            assert c.val.f.size >= 64 and c.lab[0].f.size >= 44 and c.src[0].f.size >= 38
+            texts = [p for p, *_ in c.at if p != "rule"]
+            assert c.val.f.size >= 64 and all(p.f.size >= 44 for p in texts)
+            assert len({round(y) for p, _x, y, _w in c.at if p != "rule"}) <= 3 and c.job.notes  # no source line, and it is noted
+
+
+def test_five_steps_with_long_labels_are_a_panel_and_a_finished_chain_stays_lit():
+    rows = [("step", f"The gravel under rail {k} settles") for k in range(5)]
+    rows[2] = ("step", "Optical sorters split colours up")
+    assert max(len(x) for _r, x in rows) == 32
+    c = _comp("step_chain", rows, 1920, 1080, True, title="From kerb to shelf")
+    assert c.down and c.fits()
+    f = c.render(int((c.dur - 0.5) * FPS)).astype(int)
+    white = np.array(c.house.rgb("paper"))
+    ox, oy = c.off(c.dur - 0.5)
+    for nd in c.nodes:
+        x, y = int(nd["tx"] + ox), int(nd["ty"] + oy)
+        assert (np.abs(f[y:y + nd["p"].h, x:x + nd["p"].w, :3] - white).max(-1) < 10).mean() > 0.08
+
