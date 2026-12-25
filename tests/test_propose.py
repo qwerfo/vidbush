@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from vidbush.models import FactCard, LayoutKind
+from vidbush.providers.base import ProviderError
 from vidbush.shots import graphics as G
 from vidbush.shots import propose as P
 from vidbush.util import NullLogger
@@ -269,3 +270,18 @@ def test_a_place_that_shares_its_name_is_the_one_the_words_mean() -> None:
     assert at == {"Dover": [39, -76]}
     for name, where in (("Jacksonville", [30, -82]), ("Portland", [46, -123]), ("Paris", [49, 2])):
         assert _drawn(f"The mail left {name} at noon.", name)[0] == {name: where}
+
+
+def test_a_useless_second_answer_is_not_paid_for_twice(tmp_path) -> None:  # noqa: ANN001
+    script, nar, spans = film([HIVE])
+    seat = Seat({"graphics": [{"beat": "b001", "kind": "cause", "worth": 4, "elements": []}]})
+    raw = P.propose(script, None, seat, NullLogger(), tmp_path)
+
+    def again() -> int:
+        P.mend(P.stored(tmp_path), script, nar, None, [], spans, seat, NullLogger(), tmp_path)
+        return seat.asked
+
+    seat.reply = ProviderError("down")
+    assert (again(), again()) == (2, 3)  # nobody answered: the next run asks
+    seat.reply = {"sorry": "no"}
+    assert (again(), again()) == (4, 4) and P.stored(tmp_path).graphics == raw.graphics

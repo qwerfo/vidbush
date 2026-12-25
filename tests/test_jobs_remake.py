@@ -8,7 +8,8 @@ from vidbush.jobs.remake import IDEAS, create, seed_pictures
 from vidbush.models import (Beat, Candidate, DirectorPlan, InputMode, Narration, Scene, Script, Shot, ShotList, ShotType,
                             SourceKind, StageStatus, VisualIdea, Word)
 from vidbush.shots.seat import director_ideas
-from vidbush.util import NullLogger, read_json, write_json
+from vidbush.util import NullLogger, read_json, stable_hash, write_json
+from test_shots_helpers import brand, profile
 
 
 def _shot(sid: str, start: float, end: float, intent: str, cands: list[Candidate] = ()) -> Shot:
@@ -79,6 +80,17 @@ def test_stored_ideas_are_used_and_the_seat_is_not_asked(settings, old):
     sc = Script.model_validate(read_json(work / "script.json"))
     got = director_ideas(sc, {}, None, None, None, Seat(), NullLogger(), work)
     assert [i.intent for i in got] == ["A water mill turning"]
+    sc.scenes[0].beats[0].text = "A bridge over the river."  # another script: its ideas are asked for
+    assert director_ideas(sc, {}, None, profile(), brand(), Seat(), NullLogger(), work) == []
+
+
+def test_paid_graphic_proposals_come_along_and_still_belong_to_the_script(settings, old):
+    sc = Script.model_validate(read_json(old / "work" / "script.json"))
+    write_json(old / "work" / "graphic_proposals.json", {"script_hash": stable_hash(sc), "answers": {"b001": {"graphics": []}}})
+    create(settings, "first", "second")
+    work = project_dir(settings, "second") / "work"
+    new = Script.model_validate(read_json(work / "script.json"))
+    assert read_json(work / "graphic_proposals.json")["script_hash"] == stable_hash(new)
 
 
 def test_verdicts_follow_the_subject_and_other_pictures_are_judged_again(settings, old):

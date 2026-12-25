@@ -294,7 +294,10 @@ def director_ideas(script: Script, spans: dict[str, tuple[float, float]], resear
     """
     from ..jobs.remake import IDEAS
     if work_dir is not None and (Path(work_dir) / IDEAS).exists():  # a film made again keeps the subjects it was given
-        return DirectorPlan.model_validate(read_json(Path(work_dir) / IDEAS)).ideas
+        kept = read_json(Path(work_dir) / IDEAS)
+        if kept.get("script_hash") in (None, stable_hash(script)):
+            return DirectorPlan.model_validate({"ideas": kept["ideas"]}).ideas
+        log.warn("stored ideas belong to another version of the script, asking the seat")
     if seats is None:
         return []
     chunks = chunk_beats(script)

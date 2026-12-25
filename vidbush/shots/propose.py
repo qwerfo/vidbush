@@ -281,7 +281,7 @@ def _round(raw: Proposed, ck: _Checker, spans: dict[str, tuple[float, float]], a
     if not refused:
         return raw, False
     order = list(ck.beats)
-    from .seat import _params
+    from .seat import _is_provider_error, _params
     extra = {"timeout": TIMEOUT_S} if "timeout" in _params(ask) else {}
     n = max(1, round(len(refused) / CHUNK_BEATS))
     size = -(-len(refused) // n)
@@ -295,13 +295,19 @@ def _round(raw: Proposed, ck: _Checker, spans: dict[str, tuple[float, float]], a
             return ask("director", TASK, SYSTEM, json.dumps(body, ensure_ascii=False), "shotlist", **extra)
         except Exception as e:  # noqa: BLE001 - the first round stands
             log.warn("graphic proposals: asking again failed", error=str(e)[:300])
-            return None
+            # a seat that is down is asked again by the next run, one that was paid for a useless reply is not
+            return {} if not _is_provider_error(e) or getattr(e, "cost_usd", 0.0) or getattr(e, "refused", False) else None
 
     with ThreadPoolExecutor(WORKERS) as pool:
-        new = [a for a in pool.map(one, [refused[k:k + size] for k in range(0, len(refused), size)]) if _usable(a)]
-    if not new:
+        replies = [a for a in pool.map(one, [refused[k:k + size] for k in range(0, len(refused), size)]) if a is not None]
+    new = [a for a in replies if _usable(a)]
+    if not replies:
         return raw, False
     data = read_json(path)
+    if not new:  # asked and paid: a rerun must not ask again
+        data["answers"][f"{MENDED}{nth}_0"] = {"graphics": []}
+        write_json(path, data)
+        return raw, False
     data["answers"].update({f"{MENDED}{nth}_{k}": {"graphics": a["graphics"]} for k, a in enumerate(new)})
     write_json(path, data)
     got = merged(new)

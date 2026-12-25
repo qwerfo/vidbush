@@ -13,7 +13,7 @@ from typing import Any
 
 from ..config import Settings
 from ..models import GENERATED_SOURCES, Candidate, DirectorPlan, Project, Script, Shot, ShotList, SourceKind, StageStatus
-from ..util import read_json, write_json
+from ..util import read_json, stable_hash, write_json
 from .context import SETTINGS_OVERRIDE
 from .paths import rebase_path
 
@@ -21,7 +21,7 @@ FILE = "remake.json"  # work/remake.json: {"from": earlier project folder, "refu
 IDEAS = "stored_ideas.json"  # read by shots.seat.director_ideas instead of asking the seat
 SPOKEN = ("intake", "research", "outline", "script", "narration")
 COPIED = ("script.json", "script_summary.json", "source_notes.json", "narration.json", "research.json",
-          "outline.json", "profile_override.json")
+          "outline.json", "profile_override.json", "graphic_proposals.json")
 CARRIED = "verdict_of_earlier_film"  # candidate flag: scored for this very subject there
 SAME_WORDS = 0.6  # share of a new shot the earlier shot must cover before its pictures are looked at for it
 
@@ -58,7 +58,9 @@ def create(settings: Settings, old_id: str, new_id: str, refuse: list[str] | Non
         if (old_work / name).exists():
             write_json(work / name, moved(read_json(old_work / name)))
     plan = DirectorPlan.model_validate(read_json(old_work / "director_plan.json"))
-    write_json(work / IDEAS, DirectorPlan(ideas=seat_ideas(plan.ideas, Script.model_validate(read_json(work / "script.json")))))
+    script = Script.model_validate(read_json(work / "script.json"))
+    kept = DirectorPlan(ideas=seat_ideas(plan.ideas, script)).model_dump(mode="json")
+    write_json(work / IDEAS, {**kept, "script_hash": stable_hash(script)})
     write_json(work / FILE, {"from": str(src), "refuse": refuse or []})
     if own_settings:
         write_json(work / SETTINGS_OVERRIDE, own_settings)
