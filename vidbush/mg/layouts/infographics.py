@@ -567,8 +567,8 @@ class Tag:
 
 @register(LayoutKind.step_chain)
 class StepChain(PhoneComp):
-    """Three to five nodes joined by arrows: across the page, or downward in a tall panel or when the labels are too
-    long to stand side by side. Every place is there from the start, empty until its words; the newest is amber, the
+    """Three to five nodes joined by arrows: across the page, or downward when the labels are too long to stand side by
+    side. Causes in a panel always run downward, no line of them wrapped. Every place is there from the start, empty until its words; the newest is amber, the
     ones before it stay in full paper white."""
 
     share_start = (0.3, 0.2)
@@ -597,7 +597,8 @@ class StepChain(PhoneComp):
         card = max(max(min_width(nd["text"], fl, 3), tw) for nd, tw in zip(self.nodes, tag_w)) + 2 * self.pad + 4
         across = n * card + (n - 1) * self.arrow
         room = self.ACROSS_MAX * self.job.width if self.panel and self.job.extra.get("_no_zoom") else self.bw
-        self.down = across > room + 0.5 or bool(self.job.extra.get("_down"))
+        self.stack = self.panel and not self.numbered
+        self.down = self.stack or across > room + 0.5
         if self.down:
             self._build_down(fl, ft)
         else:
@@ -607,15 +608,15 @@ class StepChain(PhoneComp):
     def _texts(self, width: float, lines: int) -> None:
         for nd in self.nodes:
             nd["p"] = self.piece(nd["text"], 72, self.lp, "Medium", max_w=width, lines=lines)
-            nd["t"] = [(self._tag(x, width), c) for x, c in nd["tags"]]
+            nd["t"] = [(self._tag(x, width, min(lines, 2)), c) for x, c in nd["tags"]]
 
-    def _tag(self, text: str, width: float) -> "Tag":
+    def _tag(self, text: str, width: float, lines: int) -> "Tag":
         """A figure on its node. Full frame it is large with its unit under it; in a panel one line in two colours."""
         fig = None if self.panel else split_figure(text)
         parts = [(text, 96, "Bold")] if fig is None else [(" ".join(x for x in fig[:2] if x), 96, "Black"), (fig[2], 52, "SemiBold")]
         if self.panel:
             parts = [(text, 72, "Bold")]
-        rows = [[self.piece(x, base, self.lp, w, col, width, 2) for col in ("accent", "paper")] for x, base, w in parts if x]
+        rows = [[self.piece(x, base, self.lp, w, col, width, lines) for col in ("accent", "paper")] for x, base, w in parts if x]
         return Tag(rows, self.fs(22, 14), keep=not self.panel)
 
     def _build_across(self, n: int) -> None:
@@ -645,7 +646,7 @@ class StepChain(PhoneComp):
     def _build_down(self, fl: Any, ft: Any) -> None:
         lead = self.pad + (2 * self.r + self.pad if self.numbered else 0)
         many = len(self.nodes) >= 4  # flat rows, or the list is as tall as the picture
-        lim = (0.36 if many else 0.24) * self.job.width
+        lim = (0.36 if many or self.stack else 0.24) * self.job.width
         side = self.fs(44, 30)
         one = [text_width(nd["text"], fl) for nd in self.nodes]
         tag1 = [max((text_width(x, ft) for x, _ in nd["tags"]), default=0.0) for nd in self.nodes]
@@ -654,9 +655,9 @@ class StepChain(PhoneComp):
         for nd, a, b in zip(self.nodes, one, tag1):
             for x, f, w in [(nd["text"], fl, a + side + b if beside and b else a)] + [
                     (x, ft, text_width(x, ft)) for x, _ in nd["tags"] if not beside]:
-                need = max(need, w if w <= lim else max(min_width(x, f, 2), lim))
+                need = max(need, w if w <= lim or self.stack else max(min_width(x, f, 2), lim))
         self.need_w(lead + need + self.pad + 6)
-        self._texts(self.bw - lead - self.pad, 2)
+        self._texts(self.bw - lead - self.pad, 1 if self.stack else 2)
         g, gap = self.fs(24, 16), self.fs(48 if many else 56, 24 if many else 34)
         edge = self.fs(18, 10) if many else self.fs(22, 15)
         y0 = y = self.box[1] + self.title_h

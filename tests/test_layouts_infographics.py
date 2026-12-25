@@ -102,10 +102,17 @@ def test_a_part_without_a_size_is_refused_but_a_question_stays_an_outline():
 
 def test_a_chain_runs_across_when_short_and_down_when_long():
     assert not _comp("step_chain", STEPS[:3], panel=True).down
-    long = [("cause", f"The gravel under the rail sinks {i}") for i in range(5)]
+    long = [("step", f"The gravel under the rail sinks {i}") for i in range(5)]
     c = _comp("step_chain", long, 1920, 1080, True)
     assert c.down and c.fits()
     assert _comp("step_chain", [("tag", "9%"), ("step", "Sort")]).job.missing
+
+
+def test_causes_in_a_panel_are_a_stack_of_single_lines_and_run_across_only_full_frame():
+    rows = [("cause", "Early ice"), ("cause", "The barge turns back"), ("cause", "Fuel is flown in"), ("tag", "$18 a gallon")]
+    c = _comp("step_chain", rows, panel=True)
+    assert c.down and c.fits() and not _comp("step_chain", rows).down
+    assert all(nd["p"].h < 1.2 * nd["p"].f.size for nd in c.nodes)  # one line each
 
 
 def test_no_type_under_the_phone_sizes_in_a_panel():
