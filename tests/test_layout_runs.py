@@ -60,3 +60,13 @@ def test_a_run_with_one_bare_shot_is_not_shown_in_any(tmp_path, monkeypatch):
     stage.render_shot_layouts(sl, ctx)
     assert not any(s.overlay_path for s in sl.shots)
     assert all("graphic_dropped" in s.flags for s in sl.shots)
+
+
+def test_a_kind_takes_the_place_it_belongs_in_only_when_that_is_nearly_as_calm():
+    from vidbush.mg.layouts.placement import Analysis, choose
+    calm = np.full((270, 480), 0.05, np.float32)
+    calm[150:, :240] = 0.10  # low left a little busier
+    a = dict(size=(500, 250), visible=(0, 0, 1920, 1080), W=1920, H=1080, likes=("lower_left",))
+    assert choose([Analysis(detail=calm)], **a).position == "lower_left"
+    calm[150:, :240] = 0.9
+    assert choose([Analysis(detail=calm)], **a).position != "lower_left"

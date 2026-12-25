@@ -46,6 +46,10 @@ FULL_LATE_S = 0.75  # first words later than this after the cut: the layout ente
 DOC_MAX_S = 14.0  # a document read in two or three marked passages needs longer than a card
 GRAPHIC_DROPPED = "graphic_dropped"  # shot flag: a planned graphic could not be shown whole, so it is not shown
 SAMPLES = 4  # frames of the underlying picture read for placement
+# where a kind belongs when the picture leaves the choice, so panels do not all sit in one corner
+LIKES = {LayoutKind.name_card: ("lower_left", "lower_right"), LayoutKind.equals_card: ("lower_right", "lower_left"),
+         LayoutKind.fact_tile: ("left_centre", "right_centre"), LayoutKind.step_chain: ("right_centre", "upper_right"),
+         LayoutKind.share: ("upper_right", "upper_left"), LayoutKind.size_grid: ("upper_right", "upper_left")}
 PANEL_SHRINK = (0.85, 0.72)  # smaller sizes tried when no position clears the picture at the preferred size
 
 
@@ -641,7 +645,8 @@ def _plan_panel(shots: list[Shot], job: LayoutJob, pres: str, previous: str,
                 if not _fits(job, small):
                     break  # smaller would cut or shrink text under the floors
                 sizes.append((k, small))
-            pl = choose(samples, sizes[i][1], visible, W, H, previous, most=most)
+            pl = choose(samples, sizes[i][1], visible, W, H, previous, most=most,
+                        likes=LIKES.get(job.spec.kind, ()))
             if pl.position is not None:
                 break
         if pl.position is not None:

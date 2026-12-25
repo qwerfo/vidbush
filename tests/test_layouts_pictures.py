@@ -90,3 +90,48 @@ def test_missing_picture_makes_the_layout_incomplete_never_a_card(tmp_path, kind
     job = _job(kind, els, [1.0, 2.0], {0: a}, PROFILES[1])
     comp_class(kind)(job, W, H, False).close()
     assert any("element 1" in m and "no real picture" in m for m in job.missing)
+
+
+def _panel(kind, elements, title=""):
+    spec = LayoutSpec(kind=kind, title=title, elements=[LayoutElement(**e) for e in elements])
+    cues = [Cue(i, 0.5 + i, 0.75 + i, 1.2 + i, True) for i in range(len(elements))]
+    job = LayoutJob(spec=spec, cues=cues, duration=len(elements) + 4.0, width=1920, height=1080, fps=10)
+    cls = comp_class(spec.kind)
+    w, h = cls.panel_share(spec)
+    return cls(job, int(1920 * w) // 2 * 2, int(1080 * h) // 2 * 2, True)
+
+
+@pytest.mark.parametrize("kind,els", [
+    ("equals_card", [dict(role="left", text="1 barge"), dict(role="right", text="60 trucks")]),
+    ("equals_card", [dict(role="left", text="1 lb of glass")] + [dict(role="right", text=t) for t in ("Sand", "Soda", "Lime")]),
+    ("size_grid", [dict(role="one", text="Texas"), dict(role="many", text="2.5 times")]),
+    ("name_card", [dict(role="name", text="Ada Lin"), dict(role="role", text="Surveyor"), dict(role="name", text="Edwin Marsh")]),
+])
+def test_a_panel_holds_its_content_and_every_part_waits_for_its_words(kind, els):
+    c = _panel(kind, els)
+    assert not c.job.missing and c.fits()  # a name needs no portrait as a lower third
+    assert np.array_equal(c.render(0), c.canvas(0))
+    seen = [c.render(int(10 * (0.4 + i))).astype(int) for i in range(len(els) + 1)]
+    assert all(np.abs(a - b).max() > 40 for a, b in zip(seen, seen[1:]))
+
+
+def test_a_fraction_draws_the_last_tile_in_part():
+    c = _panel("size_grid", [dict(role="one", text="Texas"), dict(role="many", text="2.5 times")])
+    assert len(c.parts[1][2]) == 3 and c.last == pytest.approx(0.5)
+    f = c.render(int(c.dur * 10) - 5)
+    x, y = c.parts[1][2][-1]
+    ox, oy = c.off(c.dur - 0.5)
+    row = f[int(y + oy + c.side / 2), :, :3].astype(int)
+    teal = np.array(c.house.rgb("accent2"))
+    assert np.abs(row[int(x + ox + 0.25 * c.side)] - teal).max() < 8 < np.abs(row[int(x + ox + 0.75 * c.side)] - teal).max()
+
+
+def test_a_sum_is_drawn_whole_as_a_full_frame_and_a_full_card_carries_one_name():
+    frame = PROFILES[1]
+    job = _job("equals_card", [dict(role="left", text="Glass"), dict(role="right", text="Sand"), dict(role="right", text="Soda")],
+               [0.1, 0.5, 1.0], {}, frame)
+    c = comp_class(LayoutKind.equals_card)(job, W, H, False)
+    assert [p[0] for p in c.parts] == [None, "=", "+"]
+    job = _job("name_card", [dict(role="name", text="Ada"), dict(role="name", text="Edwin")], [0.1, 0.5], {}, frame)
+    NameCard(job, W, H, False)
+    assert job.missing

@@ -6,8 +6,8 @@ the cues, nothing shows before the first cue. Type goes through fs() at the hous
 setup() also records `need`, the content size (w, h) it needs at those floors, and `ok` (no text had to
 be cut), which panel_share() uses to choose a panel size that fits its own content.
 
-Values are never false at a readable moment: a bar's value shows only once the bar has reached its true
-length, a point's value only once the line has reached it. The largest bar, or the turning point of a
+Values are never false at a readable moment: a bar's value rolls unreadably while the bar grows and shows only
+once it has reached its true length, a point's value only once the line has reached it. The largest bar, or the turning point of a
 line, is amber from the moment it is spoken; the rest are paper fading to muted. Bars always start at zero
 (a negative one grows to the left of it), a dated line spaces its points by their years, and every value is
 written beside its own mark: there is no legend to look up.
@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import math
 import re
+from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Optional, Sequence
 
 import cv2
@@ -35,6 +37,7 @@ SLACK = 1.08  # panels get this much room over their measured need, so content b
 FEW = {1: 1.5, 2: 1.3}  # a panel with this many lines of content sets them this much larger than the floors
 FEW_MAX_W = 0.5  # unless the panel would become wider than this share of the frame
 GROW_S, GROW_APART_S = 0.35, 0.8  # a panel grows for its next row this fast; rows closer than this come as one
+FIGURE_PX, LABEL_PX = 64, 44  # smallest main figure and label of a graphic made to be read on a phone as a panel
 ROWS = ("bar", "point", "row", "event")  # the roles that are lines of content
 HIDDEN = NEVER / 2  # a cue at or after this is never shown (stage 2 while a panel): left out of the layout
 _NUM = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
@@ -201,6 +204,50 @@ def _ease_in(t: float, start: float, length: float = SETTLE_S) -> float:
     return ez.ease_out_cubic(ez.progress(t, start, start + length))
 
 
+def smear(text: str, f: Any, col: Sequence[int], tr: float, seed: int) -> Sprite:
+    """The text with other digits, blurred well past reading: a figure still rolling never shows a wrong value."""
+    rng = np.random.default_rng(seed)
+    fake = "".join(str(rng.integers(0, 10)) if ch.isdigit() else ch for ch in text)
+    spr = text_sprite(fake, f, col, tr)
+    return Sprite(cv2.GaussianBlur(spr.arr, (1, max(3, int(f.size * 0.9)) | 1), 0), spr.pad)
+
+
+ROLL_S, ROLL_STEPS, ROLL_FPS = 0.7, 6, 15
+
+
+@lru_cache(maxsize=48)
+def _rolls(text: str, f: Any, col: tuple[int, ...], tr: float) -> list[Sprite]:
+    return [smear(text, f, col, tr, k) for k in range(ROLL_STEPS)]
+
+
+def draw_roll(frame: np.ndarray, text: str, f: Any, col: Sequence[int], x: float, y: float, t: float, start: float,
+              end: float, tr: float = 0.0) -> None:
+    """The figure counting up between start and end; the true value is drawn by the caller from `end` on."""
+    start = max(start, end - ROLL_S)
+    if start <= t < end and any(ch.isdigit() for ch in text):
+        blit(frame, _rolls(text, f, tuple(col), tr)[int(t * ROLL_FPS) % ROLL_STEPS], x, y,
+             0.2 + 0.25 * ez.progress(t, start, end))
+
+
+@dataclass
+class Piece:
+    """Text placed by its capitals, not its line box, so gaps round large type are what they look like."""
+
+    spr: Sprite
+    top: int  # empty rows above the capitals of the first line
+    h: int  # from there to the last baseline
+    f: Any
+    text: str
+    tr: float = 0.0
+
+    @property
+    def w(self) -> int:
+        return self.spr.w
+
+    def put(self, frame: np.ndarray, x: float, y: float, o: float = 1.0) -> None:
+        blit(frame, self.spr, x, y - self.top, o)
+
+
 # ---------------------------------------------------------------- shared base
 
 class DataComp(LayoutComp):
@@ -248,6 +295,7 @@ class DataComp(LayoutComp):
     steps: list[tuple[float, float]] = []  # (when a row appears, where it ends): a panel is as tall as its rows so far
     z = 1.0  # zoom over the design sizes; setup() picks the largest that fits the box
     tight = False  # readable, but a larger panel would be better
+    strict = False  # its need is measured at the zoom: no zoom at which it passes the box
     full_zoom = 1.0  # how far a full frame with little content may grow past the design sizes
 
     def fs(self, base: float, floor: float = MIN_LABEL_PX) -> int:
@@ -330,6 +378,8 @@ class DataComp(LayoutComp):
             self.title_h = self.title_spr.h + self.rule_gap + self.rule_h + self.fs(40, 26)
         self.used_w, self.used_h = self.bw, self.bh  # builders set the size their content really takes
         self.build()
+        if self.strict and (self.need[0] > self.bw + 0.5 or self.need[1] > self.bh + 0.5):
+            self.shrunk = True
 
     def pre_build(self) -> None:
         pass
@@ -344,6 +394,22 @@ class DataComp(LayoutComp):
             max_w: Optional[float] = None, lines: int = 1, color: str = "paper", tracking_em: float = 0.0,
             align: str = "left") -> Sprite:
         """Text fitted to max_w: shrink to the floor, wrap to `lines`; a cut (ellipsis) marks the layout not ok."""
+        f, ln, tr = self.fitted(text, base, floor, weight, caps, max_w, lines, tracking_em)
+        col = self.house.rgb(color)
+        return text_sprite(ln[0], f, col, tr) if len(ln) == 1 else text_block(ln, f, col, align, 1.12, tr)
+
+    def piece(self, text: str, base: float, floor: float, weight: str = "Medium", color: str = "paper",
+              max_w: Optional[float] = None, lines: int = 1, caps: bool = False, tracking_em: float = 0.0,
+              align: str = "left") -> Piece:
+        f, ln, tr = self.fitted(text, base, floor, weight, caps, max_w, lines, tracking_em)
+        col = self.house.rgb(color)
+        spr = text_sprite(ln[0], f, col, tr) if len(ln) == 1 else text_block(ln, f, col, align, 1.12, tr)
+        _x0, y0, _x1, y1 = f.getbbox("H")
+        return Piece(spr, int(y0), int(y1 - y0) + int(f.size * 1.12) * (len(ln) - 1), f, " ".join(ln), tr)
+
+    def fitted(self, text: str, base: float, floor: float, weight: str, caps: bool, max_w: Optional[float], lines: int,
+               tracking_em: float) -> tuple[Any, list[str], float]:
+        """(font, lines, tracking) of txt() and piece()."""
         t = text.upper() if caps else text
         floor = max(floor, MIN_LABEL_PX)
         want = self.fs(base, floor)
@@ -353,9 +419,7 @@ class DataComp(LayoutComp):
         if re.sub(r"[\s-]", "", "".join(ln)) != re.sub(r"[\s-]", "", t):  # cut or abbreviated
             self.ok = False
         tr = tracking_em * f.size
-        col = self.house.rgb(color)
         if len(ln) == 2 and ELLIPSIS not in "".join(ln):  # balance the two lines: no orphan word on the second
-            from ..textdraw import wrap
             lo, hi = max(text_width(w, f, tr) for w in t.split()), float(max_w or self.bw)
             for _ in range(14):
                 mid = (lo + hi) / 2
@@ -364,7 +428,7 @@ class DataComp(LayoutComp):
                 else:
                     lo = mid
             ln = wrap(t, f, hi + 0.5, tr)
-        return text_sprite(ln[0], f, col, tr) if len(ln) == 1 else text_block(ln, f, col, align, 1.12, tr)
+        return f, ln, tr
 
     def title_at(self) -> float:
         return self.t0
@@ -414,19 +478,23 @@ class Chart(DataComp):
         f = font("Bold", self.fs(base, floor))
         for k, it in enumerate(self.items):
             col = self.c_accent if k == self.emph else self.c_paper
-            it["vs"] = text_sprite(it["shown"], f, col) if it["shown"] else None
+            it["vs"], it["vf"] = text_sprite(it["shown"], f, col) if it["shown"] else None, f
         return max((it["vs"].w for it in self.items if it["vs"] is not None), default=0)
 
     # bars
-    def _build_stacked(self) -> None:
+    label_px = value_px = MIN_BODY_PX
+
+    def _build_stacked(self, top: Optional[float] = None) -> None:
         """Label left and value right above a bar of the full width: a panel no wider than its longest label
-        and value need, and one zero line that negative bars grow left from."""
+        and value need, and one zero line that negative bars grow left from. `top` is the value of
+        the full width (the largest when None)."""
         n = len(self.items)
-        fl, fv = font("Medium", self.fs(MIN_BODY_PX, MIN_BODY_PX)), font("Bold", self.fs(44, MIN_BODY_PX))
-        vw = self._value_sprites(60, MIN_BODY_PX)
+        lpx, vpx = self.label_px, self.value_px
+        fl, fv = font("Medium", self.fs(lpx, lpx)), font("Bold", self.fs(max(44, vpx), vpx))
+        vw = self._value_sprites(max(60, vpx), vpx)
         gx, self.lgap = self.fs(28, 20), self.fs(10, 7)
         for it in self.items:
-            it["ls"] = self.txt(it["lab"], 54, MIN_BODY_PX, "Medium", max_w=max(1.0, self.bw - vw - gx), lines=2)
+            it["ls"] = self.txt(it["lab"], 54, lpx, "Medium", max_w=max(1.0, self.bw - vw - gx), lines=2)
         vn = max(text_width(it["shown"], fv) for it in self.items)
         nat = max(text_width(it["lab"], fl) for it in self.items) + gx + vn
         self.need_w(nat if nat <= 0.36 * self.job.width else
@@ -437,7 +505,7 @@ class Chart(DataComp):
         self.bt = max(thin, min(self.fs(72, 30), int(avail / n * 0.45)))
         gap = min(self.fs(80, 28), max(mingap, (avail - n * self.bt) / n)) if n > 1 else 0.0
         self.need[1] = self.title_h + sum(head) + n * (self.lgap + thin) + mingap * (n - 1)
-        lo, hi = min(0.0, min(it["v"] for it in self.items)), max(0.0, max(it["v"] for it in self.items))
+        lo, hi = min(0.0, min(it["v"] for it in self.items)), top or max(0.0, max(it["v"] for it in self.items))
         self.vmax = max(hi - lo, 1e-9)
         self.L = self.bw
         self.x0 = self.box[0] + self.L * -lo / self.vmax
@@ -533,11 +601,15 @@ class Chart(DataComp):
                 _fill(frame, self.x0 - self.base_w - ln + ox, it["by"] + oy, self.x0 - self.base_w + ox, it["by"] + self.bt + oy, col)
             else:
                 _fill(frame, self.x0 + ox, it["by"] + oy, self.x0 + ln + ox, it["by"] + self.bt + oy, col)
+            if it["vs"] is None:
+                continue
+            x, y = ((it["vx"] - it["vs"].w, it["vy"]) if self.stacked else
+                    (self.x0 + full + self.vgap, it["by"] + (self.bt - it["vs"].h) / 2))
+            draw_roll(frame, it["shown"], it["vf"], self.c_accent if k == self.emph else self.c_paper, x + ox, y + oy,
+                      t, c.appear + 0.1, end)
             va = ez.progress(t, end, end + 0.15)  # the true value, only once the bar has its true length
-            if va > 0 and it["vs"] is not None and self.stacked:
-                blit(frame, it["vs"], it["vx"] - it["vs"].w + ox, it["vy"] + oy, va)
-            elif va > 0 and it["vs"] is not None:
-                blit(frame, it["vs"], self.x0 + full + self.vgap + ox, it["by"] + (self.bt - it["vs"].h) / 2 + oy, va)
+            if va > 0:
+                blit(frame, it["vs"], x + ox, y + oy, va)
 
     # line
     def _build_line(self) -> None:

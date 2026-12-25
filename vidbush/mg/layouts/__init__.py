@@ -7,7 +7,8 @@ Entry points:
 Each returns the seconds the render took, so the cost of each kind can be reported.
 
 Kinds live in pictures.py (split_comparison, number_over_footage, name_card, list_slideshow, date_title,
-equals_card), data.py (chart, table, timeline), routemap.py (route_map) and document.py (document_focus).
+equals_card, size_grid), data.py (chart, table, timeline), routemap.py (route_map), document.py (document_focus) and
+infographics.py (fact_tile, share, step_chain).
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ from .base import LayoutComp, LayoutJob, drift
 from .panel import IN_S, PanelComp, PanelPlan
 
 REGISTRY: dict[LayoutKind, type[LayoutComp]] = {}
-_MODULES = ("pictures", "data", "routemap", "document", "shapes")
+_MODULES = ("pictures", "data", "infographics", "routemap", "document", "shapes")
 
 
 def register(kind: LayoutKind) -> Callable[[type[LayoutComp]], type[LayoutComp]]:
