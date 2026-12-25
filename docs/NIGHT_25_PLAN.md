@@ -61,6 +61,9 @@ subtitles posing as graphics, cards that label two photos and compare nothing.
 ## Running jobs
 
 - Awake process: pid in `night25_scratch\awake.pid`; stop it at the end.
+- Shared machine: take the render (from about 09:45) and the full suite (from about 11:15) through the common lock:
+  `node "D:/coding projects/Baton/night/tools/heavy.mjs" run -- <command>`. Agreed with the session "Night lane project landings";
+  tell it in one line when the render ends. It may take night25/main into the local main if ready before 11:30.
 
 ## Phase 3, commands
 
