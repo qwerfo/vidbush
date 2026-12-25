@@ -137,3 +137,28 @@ def test_a_sum_is_drawn_whole_as_a_full_frame_and_a_full_card_carries_one_name()
     job = _job("name_card", [dict(role="name", text="Ada"), dict(role="name", text="Edwin")], [0.1, 0.5], {}, frame)
     NameCard(job, W, H, False)
     assert job.missing
+
+
+def test_a_name_card_widens_to_900_px_before_a_name_wraps_and_has_a_narrow_form():
+    c = _panel("name_card", [dict(role="name", text="Margaret Holloway"), dict(role="role", text="Chief surveyor")])
+    assert c.fits() and c.W <= 900 and c.people[0]["np"].h < 1.2 * c.people[0]["np"].f.size
+    long = LayoutSpec(kind="name_card", elements=[LayoutElement(role="name", text="Margaret Anne Holloway")])
+    wide, narrow = NameCard.panel_share(long), NameCard.wrapped_share(long)
+    assert narrow[0] < wide[0] and int(1920 * wide[0]) // 2 * 2 <= 900 and narrow[1] > wide[1]
+
+
+def test_a_name_card_takes_its_narrow_form_where_the_picture_has_no_room_for_the_wide_one(monkeypatch):
+    from types import SimpleNamespace
+
+    from vidbush.mg.layouts import placement, stage
+    monkeypatch.setattr(stage, "_frames_beneath", lambda *a: [np.zeros((90, 160, 3), np.uint8)])
+    monkeypatch.setattr(stage, "_framed_rect", lambda *a: None)
+    monkeypatch.setattr(placement, "analyse", lambda f: None)
+    for room in (1920, 720):
+        monkeypatch.setattr(placement, "choose", lambda s, size, *a, room=room, **k: placement.Placement(
+            *(("lower_left", (0, 0, *size)) if size[0] <= room else (None, None)), "", {}))
+        spec = LayoutSpec(kind="name_card", presentation="panel", elements=[LayoutElement(role="name", text="Margaret Anne Holloway")])
+        job = LayoutJob(spec=spec, cues=[Cue(0, 0.2, 0.4, 1.0, True)], duration=7.0, width=1920, height=1080, fps=10)
+        plan, why = stage._plan_panel([SimpleNamespace(duration=7.0, start=0.0, end=7.0)], job, "panel", "", None)
+        assert plan is not None, why
+        assert (plan.small[2] > 720) == (room == 1920)

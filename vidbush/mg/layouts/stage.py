@@ -641,11 +641,17 @@ def _plan_panel(shots: list[Shot], job: LayoutJob, pres: str, previous: str,
         if framed is not None:  # a framed narrow still: the whole framed picture is the subject
             for a in samples:
                 a.protect.append(framed)
-    sizes = [(1.0, size)]
-    for most in (THING_OVERLAP, THING_LOOSE):  # clear of people and things, else over part of one, never of a face
+    forms = [[(1.0, size)]]
+    wrapped = getattr(comp_class(job.spec.kind), "wrapped_share", None)
+    if wrapped is not None:  # the wide form first; the narrower one where the picture has no room for it
+        w, h = wrapped(job.spec, dict(job.extra))
+        if w < share[0] and _fits(job, (w * W, h * H)):
+            forms.append([(1.0, (w * W, h * H))])
+    for most, sizes in ((m, f) for m in (THING_OVERLAP, THING_LOOSE) for f in forms):
+        # clear of people and things, else over part of one, never of a face
         for i, k in enumerate((1.0, *PANEL_SHRINK)):  # a smaller panel (content relaid out at the type floors) before giving up
             if i == len(sizes):
-                small = (size[0] * k, size[1] * k)
+                small = (sizes[0][1][0] * k, sizes[0][1][1] * k)
                 if not _fits(job, small):
                     break  # smaller would cut or shrink text under the floors
                 sizes.append((k, small))

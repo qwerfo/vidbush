@@ -96,16 +96,38 @@ def test_a_part_without_a_size_is_refused_but_a_question_stays_an_outline():
     assert _comp("share", [("group", "Back: many")]).job.missing
     c = _comp("share", [("group", "Back: ?")], panel=True)
     f = c.render(int(3 * FPS))
-    y, x = int(c.cy + c.ch / 2 + c.dy), int(c.x0 + c.L / 2 + c.dx)
-    assert not c.job.missing and f[y, x, :3].max() < 60 < f[int(c.cy + c.dy) + 1, x, :3].max()
+    ox, oy = c.off(3)
+    x, y = int(c.x0 + ox), round(c.cy + oy)
+    edge = f[y + 1, x + 2:x + int(c.L) - 2, 0].astype(int)
+    assert not c.job.missing and f[int(y + c.ch / 2), int(x + c.L / 2), :3].max() < 60
+    assert 0.35 < (edge > 120).mean() < 0.65 and (np.diff((edge > 120).astype(int)) > 0).sum() > 5  # dashes, not a line
 
 
 def test_a_chain_runs_across_when_short_and_down_when_long():
     assert not _comp("step_chain", STEPS[:3], panel=True).down
-    long = [("cause", f"The gravel under the rail sinks {i}") for i in range(5)]
+    long = [("step", f"The gravel under the rail sinks {i}") for i in range(5)]
     c = _comp("step_chain", long, 1920, 1080, True)
     assert c.down and c.fits()
     assert _comp("step_chain", [("tag", "9%"), ("step", "Sort")]).job.missing
+
+
+def test_causes_in_a_panel_are_a_stack_of_single_lines_and_run_across_only_full_frame():
+    rows = [("cause", "Early ice"), ("cause", "The barge turns back"), ("cause", "Fuel is flown in"), ("tag", "$18 a gallon")]
+    c = _comp("step_chain", rows, panel=True)
+    assert c.down and c.fits() and not _comp("step_chain", rows).down
+    assert all(nd["p"].h < 1.2 * nd["p"].f.size for nd in c.nodes)  # one line each
+
+
+@pytest.mark.parametrize("panel", [False, True])
+@pytest.mark.parametrize("role", ["step", "cause"])
+def test_a_figure_on_the_lit_node_is_paper_white(role, panel):
+    c = _comp("step_chain", [(role, "Sort"), (role, "Crush"), (role, "Melt"), ("tag", "1,500 degrees")], panel=panel)
+    t = c.dur - 0.5
+    f, (ox, oy) = c.render(int(t * FPS)).astype(int), c.off(t)
+    (tag, _cue), (x, y) = c.nodes[-1]["t"][0], c.nodes[-1]["at"][0]
+    box = f[int(y + oy):int(y + oy + tag.h), int(x + ox):int(x + ox + tag.w), :3]
+    near = lambda col: (np.abs(box - np.array(c.house.rgb(col))).max(-1) < 12).mean()  # noqa: E731
+    assert near("paper") > 0.1 and near("accent") == 0
 
 
 def test_no_type_under_the_phone_sizes_in_a_panel():

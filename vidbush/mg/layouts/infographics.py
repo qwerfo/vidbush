@@ -458,17 +458,28 @@ class Share(PhoneComp, Chart):
             _fill(frame, x + self.cw * u0 + ox, y + oy, x + self.cw * u1 + ox, y + self.ch + oy, col, op)
             k += 1
 
+    def _dashed(self, frame: np.ndarray, x0: float, y0: float, x1: float, y1: float, o: float) -> None:
+        """A broken outline with a dash at every corner."""
+        lw, dash = self.fs(4, 3), self.fs(24, 15)
+        X, Y, w, h = round(x0), round(y0), round(x1 - x0), round(y1 - y0)  # whole pixels: the drift must not make dashes flicker
+        for level, along, across in ((True, w, h), (False, h, w)):
+            n = max(2, round((along / dash + 1) / 2))
+            u = along / (2 * n - 1)
+            for k in range(n):
+                a, b = round(2 * k * u), round((2 * k + 1) * u)
+                for c in (0, across - lw):
+                    r = (a, c, b, c + lw) if level else (c, a, c + lw, b)
+                    _fill(frame, X + r[0], Y + r[1], X + r[2], Y + r[3], self.c_paper, o)
+
     def _draw_whole(self, frame: np.ndarray, t: float, ox: float, oy: float) -> None:
         g = _ease_in(t, self.t0, 0.5)
         asked = [it for it in self.items if it["asked"]]
-        if asked:  # a question: the parts stand empty, only their outline
-            lw = max(2, self.fs(4, 3))
-            for k in range(self.cells):
-                x, y = self._cell(k)
-                x, y = x + ox, y + oy
-                for r in ((x, y, x + self.cw, y + lw), (x, y + self.ch - lw, x + self.cw, y + self.ch),
-                          (x, y, x + lw, y + self.ch), (x + self.cw - lw, y, x + self.cw, y + self.ch)):
-                    _fill(frame, *r, self.c_paper, 0.62 * g)
+        if asked:  # a question: the whole stands empty in a broken outline, not known yet
+            if self.cells > 1:
+                self._span(frame, 0.0, 1.0, self.c_paper, 0.13 * g, ox, oy)
+            m = self.fs(12, 8) if self.cells > 1 else 0
+            (x0, y0), (x1, y1) = self._cell(0), self._cell(self.cells - 1)
+            self._dashed(frame, x0 - m + ox, y0 - m + oy, x1 + self.cw + m + ox, y1 + self.ch + m + oy, 0.8 * g)
         else:
             self._span(frame, 0.0, 1.0, self.c_paper, 0.13 * g, ox, oy)
         a = 0.0
@@ -536,6 +547,10 @@ class Share(PhoneComp, Chart):
         if not self.items or t < self.t0:
             return
         (self._draw_bars if self.sep else self._draw_whole)(frame, t, ox, oy)
+        for it in self.items if self.sep else ():
+            if it["asked"] and t >= it["cue"].appear:
+                self._dashed(frame, self.box[0] + ox, it["by"] + oy, self.box[2] + ox, it["by"] + self.bt + oy,
+                             0.8 * _ease_in(t, it["cue"].appear))
         self._draw_mark(frame, t, ox, oy)
 
 
@@ -543,32 +558,29 @@ class Share(PhoneComp, Chart):
 
 @dataclass
 class Tag:
-    """The figure on a node: its rows in amber and in paper (amber marks only the newest node of a panel)."""
+    """The figure on a node, in paper white: amber type on the amber tint is too weak to read."""
 
-    rows: list[list[Piece]]
+    rows: list[Piece]
     gap: int
-    keep: bool  # always amber
 
     @property
     def w(self) -> int:
-        return max(r[0].w for r in self.rows)
+        return max(r.w for r in self.rows)
 
     @property
     def h(self) -> int:
-        return sum(r[0].h for r in self.rows) + self.gap * (len(self.rows) - 1)
+        return sum(r.h for r in self.rows) + self.gap * (len(self.rows) - 1)
 
-    def put(self, frame: np.ndarray, x: float, y: float, o: float, hot: float) -> None:
-        for amber, paper in self.rows:
-            if hot < 1:
-                paper.put(frame, x, y, o)
-            amber.put(frame, x, y, o * hot)
-            y += amber.h + self.gap
+    def put(self, frame: np.ndarray, x: float, y: float, o: float) -> None:
+        for p in self.rows:
+            p.put(frame, x, y, o)
+            y += p.h + self.gap
 
 
 @register(LayoutKind.step_chain)
 class StepChain(PhoneComp):
-    """Three to five nodes joined by arrows: across the page, or downward in a tall panel or when the labels are too
-    long to stand side by side. Every place is there from the start, empty until its words; the newest is amber, the
+    """Three to five nodes joined by arrows: across the page, or downward when the labels are too long to stand side by
+    side. Causes in a panel always run downward, no line of them wrapped. Every place is there from the start, empty until its words; the newest is amber, the
     ones before it stay in full paper white."""
 
     share_start = (0.3, 0.2)
@@ -597,7 +609,8 @@ class StepChain(PhoneComp):
         card = max(max(min_width(nd["text"], fl, 3), tw) for nd, tw in zip(self.nodes, tag_w)) + 2 * self.pad + 4
         across = n * card + (n - 1) * self.arrow
         room = self.ACROSS_MAX * self.job.width if self.panel and self.job.extra.get("_no_zoom") else self.bw
-        self.down = across > room + 0.5 or bool(self.job.extra.get("_down"))
+        self.stack = self.panel and not self.numbered
+        self.down = self.stack or across > room + 0.5
         if self.down:
             self._build_down(fl, ft)
         else:
@@ -607,16 +620,15 @@ class StepChain(PhoneComp):
     def _texts(self, width: float, lines: int) -> None:
         for nd in self.nodes:
             nd["p"] = self.piece(nd["text"], 72, self.lp, "Medium", max_w=width, lines=lines)
-            nd["t"] = [(self._tag(x, width), c) for x, c in nd["tags"]]
+            nd["t"] = [(self._tag(x, width, min(lines, 2)), c) for x, c in nd["tags"]]
 
-    def _tag(self, text: str, width: float) -> "Tag":
-        """A figure on its node. Full frame it is large with its unit under it; in a panel one line in two colours."""
+    def _tag(self, text: str, width: float, lines: int) -> "Tag":
+        """A figure on its node. Full frame it is large with its unit under it; in a panel one line."""
         fig = None if self.panel else split_figure(text)
         parts = [(text, 96, "Bold")] if fig is None else [(" ".join(x for x in fig[:2] if x), 96, "Black"), (fig[2], 52, "SemiBold")]
         if self.panel:
             parts = [(text, 72, "Bold")]
-        rows = [[self.piece(x, base, self.lp, w, col, width, 2) for col in ("accent", "paper")] for x, base, w in parts if x]
-        return Tag(rows, self.fs(22, 14), keep=not self.panel)
+        return Tag([self.piece(x, base, self.lp, w, "paper", width, lines) for x, base, w in parts if x], self.fs(22, 14))
 
     def _build_across(self, n: int) -> None:
         cw = min((self.bw - (n - 1) * self.arrow) / n, self.fs(540, 420))
@@ -645,7 +657,7 @@ class StepChain(PhoneComp):
     def _build_down(self, fl: Any, ft: Any) -> None:
         lead = self.pad + (2 * self.r + self.pad if self.numbered else 0)
         many = len(self.nodes) >= 4  # flat rows, or the list is as tall as the picture
-        lim = (0.36 if many else 0.24) * self.job.width
+        lim = (0.36 if many or self.stack else 0.24) * self.job.width
         side = self.fs(44, 30)
         one = [text_width(nd["text"], fl) for nd in self.nodes]
         tag1 = [max((text_width(x, ft) for x, _ in nd["tags"]), default=0.0) for nd in self.nodes]
@@ -654,9 +666,9 @@ class StepChain(PhoneComp):
         for nd, a, b in zip(self.nodes, one, tag1):
             for x, f, w in [(nd["text"], fl, a + side + b if beside and b else a)] + [
                     (x, ft, text_width(x, ft)) for x, _ in nd["tags"] if not beside]:
-                need = max(need, w if w <= lim else max(min_width(x, f, 2), lim))
+                need = max(need, w if w <= lim or self.stack else max(min_width(x, f, 2), lim))
         self.need_w(lead + need + self.pad + 6)
-        self._texts(self.bw - lead - self.pad, 2)
+        self._texts(self.bw - lead - self.pad, 1 if self.stack else 2)
         g, gap = self.fs(24, 16), self.fs(48 if many else 56, 24 if many else 34)
         edge = self.fs(18, 10) if many else self.fs(22, 15)
         y0 = y = self.box[1] + self.title_h
@@ -729,7 +741,7 @@ class StepChain(PhoneComp):
                 blit(frame, w, nd["tx"] + ox, nd["ty"] - nd["p"].top + oy)
             for (tag, tc), (tx, ty) in zip(nd["t"], nd["at"]):
                 q = _ease_in(t, max(tc.appear, c.appear + wait))
-                tag.put(frame, tx + ox, ty + oy + self.fs(10, 6) * (1 - q), q, 1.0 if tag.keep else hot)
+                tag.put(frame, tx + ox, ty + oy + self.fs(10, 6) * (1 - q), q)
 
     def _badge(self, frame: np.ndarray, k: int, nd: dict[str, Any], hot: float, o: float, ox: float, oy: float) -> None:
         x, y = nd["badge"][0] + ox, nd["badge"][1] + oy
