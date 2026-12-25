@@ -11,6 +11,9 @@ No search and no judge call.
   It shares the shot's subject (two weighty words or more), else it shows the setting: the same scene of the
   narration or the place the film is about. A portrait stands only for the person it names, and a picture of another
   place or season stands for nothing.
+- repeats: an asset is on screen in at most ASSET_SHOWN_MAX shots, and a repeat shows other seconds of the clip or
+  another framing of the still (view). Film.most and Film.same_view hold what is allowed while one shot is repaired:
+  classic_rulings.fix loosens them step by step when nothing else serves.
 - split: a long still keeps at most AI_HOLD_MAX_S, cut on a spoken word, and a real picture takes the rest.
 """
 from __future__ import annotations
@@ -18,6 +21,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, Optional, Sequence
 
 from ..models import Candidate, LayoutElement, LayoutKind, LayoutSpec, MotionKind, Shot, ShotType, SourceKind
@@ -118,6 +122,9 @@ class Film:
     creatures: frozenset[str] = frozenset()  # people and animals named like places
     centre: list[tuple[float, float]] = field(default_factory=list)
     setting: set[str] = field(default_factory=set)  # the place the narration names most
+    most: float = V.ASSET_SHOWN_MAX  # shots an asset may be on screen in, the one being filled included
+    worth: dict[tuple, float] = field(default_factory=dict)  # _worth, asked again at every step a limit loosens
+    same_view: bool = False  # a repeat may show the very same seconds or framing
 
 
 def usable(c: Candidate, donor: Shot, least: float = LOOSE_MIN) -> bool:
@@ -264,11 +271,118 @@ def period_ok(s: Shot, a: Asset, scene_years: Sequence[int] = ()) -> bool:
     return a.year is not None and abs(a.year - want) <= PERIOD_YEARS and not (want < COLOUR_YEAR and staged(a))
 
 
+Showing = tuple[Shot, Candidate, bool]  # (shot, picture, plain: not inside or under a full layout)
+
+
+def on_screen(shots: Sequence[Shot], skip: Sequence[Shot] = ()) -> dict[str, list[Showing]]:
+    """Every showing of every asset, in the order of the shots: a shot's pick, and the pictures inside its layout."""
+    from .classic_rulings import _pick
+    from .director_loop import asset_key
+    out: dict[str, list[Showing]] = {}
+    pool: dict[str, Candidate] = {}
+    for t in shots:
+        if any(t is x for x in skip):
+            continue
+        pick = _pick(t)
+        found = {asset_key(pick): (t, pick, not full_layout(t))} if pick is not None else {}
+        for e in t.layout.elements if t.layout is not None else ():
+            if e.picture and (pick is None or e.picture != pick.id):
+                pool = pool or {c.id: c for x in shots for c in x.candidates}
+                if e.picture in pool:
+                    found.setdefault(asset_key(pool[e.picture]), (t, pool[e.picture], False))
+        for k, showing in found.items():
+            out.setdefault(k, []).append(showing)
+    return out
+
+
+def _near(showings: Sequence[Showing], start: float, end: float) -> bool:
+    return any(t.start < end + V.REPEAT_GAP_S and t.end > start - V.REPEAT_GAP_S for t, _, _ in showings)
+
+
 def shown_near(shots: Sequence[Shot], key: str, start: float, end: float, skip: Sequence[Shot] = ()) -> bool:
     """The asset is on screen less than REPEAT_GAP_S before start or after end."""
-    from .classic_rulings import _key
-    return any(_key(t) == key and t.start < end + V.REPEAT_GAP_S and t.end > start - V.REPEAT_GAP_S
-               for t in shots if not any(t is x for x in skip))
+    return _near(on_screen(shots, skip).get(key, ()), start, end)
+
+
+@lru_cache(maxsize=512)
+def _crop(path: str, w: int, h: int, framing: str) -> Optional[tuple[float, ...]]:
+    """The window visuals/derive.py will show for this framing; None for the whole picture, also when it is too small
+    to crop or every window would cut a face."""
+    import cv2
+
+    from ..visuals.derive import framing_crop
+    try:
+        got = framing_crop(path, w, h, framing)
+    except (ValueError, cv2.error):  # unreadable
+        return None
+    return tuple(got) if got else None
+
+
+def _framed(c: Candidate, framing: str) -> str:
+    """The framing the viewer sees when c is shown in this one."""
+    from ..visuals.derive import SCALES, _dims
+    return framing if framing in SCALES and _crop(c.local_path, *_dims(c), framing) else "full"
+
+
+def view(showings: Sequence[Showing], s: Shot, c: Candidate, length: float) -> Optional[tuple[float, str]]:
+    """(in point, framing) that shows c for length seconds in s unlike every other showing of it: other seconds of the
+    clip, another framing of the still. Its own when nothing clashes, None when there is no other view."""
+    from .director_loop import _timeline
+    others = [(t, o) for t, o, plain in showings if plain and o.media == c.media]
+    if not others or full_layout(s):
+        return c.in_point, s.framing
+    if c.media == "image":
+        used = {_framed(o, t.framing) for t, o in others}
+        for f in (s.framing, "full", "tight", "detail"):
+            if f not in used and _framed(c, f) == f:
+                return c.in_point, f
+        return None
+    family, offset = _timeline(c)
+    taken = []
+    for t, o in others:
+        f, by = _timeline(o)
+        if f != family:  # another file of the same address: its seconds cannot be told apart
+            return None
+        taken.append((o.in_point + by - offset, o.in_point + by - offset + t.duration))
+    free = lambda at: all(at >= b - 0.05 or at + length <= a + 0.05 for a, b in taken)  # noqa: E731
+    if free(c.in_point):
+        return c.in_point, s.framing
+    from ..plan.live import _file_s
+    last = _file_s(c) - length
+    for at in [b for _, b in taken] + [a - length for a, _ in taken]:
+        if -0.05 <= at <= last + 0.05 and free(at):
+            return round(max(0.0, at), 3), s.framing
+    return None
+
+
+def apply_view(shots: Sequence[Shot], s: Shot, earlier: bool = False) -> bool:
+    """s shows its pick unlike the other showings of it (earlier: only those before s). False, and nothing changed,
+    when it has no other view."""
+    from .classic_rulings import _key, _pick
+    c = _pick(s)
+    if c is None:
+        return True
+    others = [x for x in on_screen(shots, skip=(s,)).get(_key(s), ()) if not earlier or x[0].start < s.start]
+    got = view(others, s, c, s.duration)
+    if got is None:
+        return False
+    at, framing = got
+    if at != c.in_point:
+        c.in_point, c.out_point = at, round(at + s.duration, 3)
+    if framing != s.framing:
+        from ..visuals.derive import _dims
+        s.framing = framing  # type: ignore[assignment]
+        crop = _crop(c.local_path, *_dims(c), framing)
+        c.crop = list(crop) if crop else None  # the visuals stage sets the same one; a later fill relies on this
+    return True
+
+
+def allowed(film: Film, shots: Sequence[Shot], s: Shot, c: Candidate, start: float, end: float) -> bool:
+    """c may be shown over [start, end) of s: not within a minute, not too often, and unlike its other showings."""
+    from .director_loop import asset_key
+    shown = on_screen(shots, skip=(s,)).get(asset_key(c), [])
+    return not shown or (len(shown) < film.most and not _near(shown, start, end)
+                         and (film.same_view or view(shown, s, c, end - start) is not None))
 
 
 def holds(c: Candidate, start: float, end: float, earlier: float = 0.0) -> bool:
@@ -354,13 +468,20 @@ def fit(film: Film, s: Shot, a: Asset, start: float, end: float, last: bool = Fa
     return value + (0.1 if a.timeless else 0.0) + (0.15 if cold else 0.0)
 
 
+def full_layout(s: Shot) -> bool:
+    """The shot's layout fills the frame: what lies under it is hidden, or darkened as its ground."""
+    from ..plan.emit import _full_layout
+    return _full_layout(s) and not s.layout.run  # one that goes on over several shots is always a panel
+
+
 def _beside(shots: Sequence[Shot], s: Shot, key: str, c: Candidate, length: float) -> Optional[float]:
     """In point for a second shot in a row of the footage the previous shot plays: it runs on where that one
     stops. None when it is not that footage, is already the second, or has no frames left."""
-    from .classic_rulings import _key
+    from .classic_rulings import _key, _one_graphic
     i = next((k for k, t in enumerate(shots) if t is s), 0)
     prev = shots[i - 1] if i else None
-    if prev is None or c.media != "video" or _key(prev) != key or prev.type == ShotType.motion_graphic:
+    if prev is None or c.media != "video" or _key(prev) != key or prev.type == ShotType.motion_graphic \
+            or _one_graphic(prev, s):
         return None
     if i > 1 and _key(shots[i - 2]) == key or shown_near(shots, key, s.start, s.end, skip=(s, prev)):
         return None
@@ -378,29 +499,39 @@ def film_pick(film: Film, shots: Sequence[Shot], s: Shot, start: float, end: flo
             or (_film_pick(film, shots, s, start, end, setting=True) if setting else None))
 
 
+def _worth(film: Film, s: Shot, a: Asset, start: float, end: float, last: bool, setting: bool, years: Sequence[int]) -> float:
+    """How well a serves [start, end) of s, 0 when it cannot stand there at all; where it was shown is not asked."""
+    if look(a)[0] < DARK_MAX:
+        return 0.0
+    undated = last and a.year is None and not _MADE.search(a.text) and not staged(a)
+    if not (undated or period_ok(s, a, years)) or not holds(a.cand, start, end):
+        return 0.0
+    return _setting(film, s, a, start, end) if setting else fit(film, s, a, start, end, last)
+
+
 def _film_pick(film: Film, shots: Sequence[Shot], s: Shot, start: float, end: float,
                last: bool = False, setting: bool = False) -> Optional[Candidate]:
-    from .classic_rulings import _key
     best, top, best_at = None, 0.0, None
-    seen = [_key(t) for t in shots]
+    seen = on_screen(shots, skip=(s,))
     years = [y for t in shots if t.scene_id == s.scene_id for y in shot_years(t)]
     for k, a in (film.scenery if setting else film.assets).items():
-        if look(a)[0] < DARK_MAX:
+        at, shown = None, seen.get(k, [])
+        if len(shown) >= film.most:
             continue
-        undated = last and a.year is None and not _MADE.search(a.text) and not staged(a)
-        if not (undated or period_ok(s, a, years)) or not holds(a.cand, start, end):
-            continue
-        at = None
-        if shown_near(shots, k, start, end, skip=(s,)):
+        if _near(shown, start, end):
             at = _beside(shots, s, k, a.cand, end - start) if start <= s.start + 1e-6 else None
             if at is None:
                 continue
-        v = _setting(film, s, a, start, end) if setting else fit(film, s, a, start, end, last)
+        ask = (k, s.id, start, end, last, setting)
+        if ask not in film.worth:
+            film.worth[ask] = _worth(film, s, a, start, end, last, setting, years)
+        v = film.worth[ask]
         if v <= 0:
             continue
         # a picture the film has not shown yet comes first, inside its tier
-        v = max(v - 0.08 * seen.count(k), 1.0 if v > 1 else min(v, 0.001))
-        if v > top:
+        v = max(v - 0.08 * len(shown), 1.0 if v > 1 else min(v, 0.001))
+        if v > top and (not shown or film.same_view or view(
+                shown, s, a.cand if at is None else a.cand.model_copy(update={"in_point": at}), end - start) is not None):
             best, top, best_at = a, v, at
     if best is None:
         return None
@@ -450,20 +581,18 @@ def split(film: Film, shots: list[Shot], i: int, ahead: bool, setting: bool = Fa
         lo, hi = (at, s.start + far) if first else (s.end - far, at)
         for cut in dict.fromkeys((cut_near(film, lo, hi, at), round(at, 3))):  # on a clause, else the shortest
             a, b, keep = (s.start, cut, (cut, s.end)) if first else (cut, s.end, (s.start, cut))
-            if not _overlay_fits(s, *keep):
+            if not _overlay_fits(s, *keep, film.words):
                 continue
-            c = _own_loose(shots, s, a, b) or film_pick(film, shots, s, a, b, setting)
+            c = _own_loose(film, shots, s, a, b) or film_pick(film, shots, s, a, b, setting)
             if c is not None:
                 return part(s, a, b, c), first
     return None
 
 
-def _own_loose(shots: Sequence[Shot], s: Shot, start: float, end: float) -> Optional[Candidate]:
+def _own_loose(film: Film, shots: Sequence[Shot], s: Shot, start: float, end: float) -> Optional[Candidate]:
     """Another real candidate of the shot itself, judged for these very words."""
-    from .director_loop import asset_key
     pool = [c for c in s.candidates if usable(c, s, FILM_MIN) and holds(c, start, end)
-            and not unreal(c)
-            and not shown_near(shots, asset_key(c), start, end, skip=(s,))]
+            and not unreal(c) and allowed(film, shots, s, c, start, end)]
     best = max(pool, key=lambda c: c.score or 0.0, default=None)
     return best.model_copy(deep=True) if best is not None else None
 
@@ -501,7 +630,7 @@ def fill_empty(shots: Sequence[Shot], words: Sequence[Any] = ()) -> list[str]:
         if s.selected_candidate() is not None:
             continue
         film = film or film_of(shots, words)
-        found = _own_loose(shots, s, s.start, s.end)
+        found = _own_loose(film, shots, s, s.start, s.end)
         how = "own real picture"
         prev = shots[i - 1] if i else None
         pc = prev.selected_candidate() if prev is not None else None  # a filled graphic shot counts too
@@ -522,7 +651,7 @@ def fill_empty(shots: Sequence[Shot], words: Sequence[Any] = ()) -> list[str]:
                     break
         if found is None:
             own = [c for c in s.candidates if usable(c, s) and not unreal(c) and holds(c, s.start, s.end)
-                   and not shown_near(shots, asset_key(c), s.start, s.end, skip=(s,))]
+                   and allowed(film, shots, s, c, s.start, s.end)]
             found, how = max(own, key=lambda c: c.score or 0.0, default=None), "own loose picture"
         if found is None:
             found, how = film_pick(film, shots, s, s.start, s.end), "film picture"
@@ -532,6 +661,7 @@ def fill_empty(shots: Sequence[Shot], words: Sequence[Any] = ()) -> list[str]:
         if all(c.id != found.id for c in s.candidates):
             s.candidates.append(found)
         s.selected = found.id
+        apply_view(shots, s)
         s.flags = [f for f in s.flags if f != "no_picture"] + ["ruling:no_picture:filled"]
         notes.append(f"{s.id}: {how} {found.id}")
     return notes

@@ -68,6 +68,7 @@ AI_OPENING_S = 15.0  # Adam: no AI-looking picture in the first 15 s
 HOLD_FILL_MAX_S = 7.0  # Adam: a neighbouring picture held over a clause with nothing, about 7 s in total
 REPEAT_GAP_S = 60.0  # Adam: an asset is never shown again within a minute
 REPEAT_RUN_MAX = 2  # Adam: one asset serves at most two consecutive shots (a whole view, then one closer)
+ASSET_SHOWN_MAX = 2  # an asset is on screen in at most two shots of a film; the second shows other seconds or another framing
 LAYOUT_MIN_S = 3.0  # Adam: every layout and panel is visible for at least 3 s with all its elements
 READ_S_PER_WORD = 0.3
 READ_MIN_S = 1.0

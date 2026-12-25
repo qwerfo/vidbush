@@ -249,3 +249,84 @@ def test_a_spoken_size_ratio_is_drawn_as_tiles_and_stays_3_s(text, grid, monkeyp
         assert [e.text for e in out[0].layout.elements] == ["1 box", "9 boxes"]
         assert out[0].layout.elements[0].anchor == "Blow its box"  # on screen from the first word, else the stage drops it
         assert out[0].end == pytest.approx(said + 3.0, abs=0.01) and out[1].start == out[0].end
+
+
+# ---------------------------------------------------------------- one asset at most twice, never the same view
+
+def clip(sid: str, n: int, url: str, start: float = 0.0, **kw: Any):
+    c = real(sid, n, 2, media="video", url=url, **kw)
+    c.local_path, c.in_point, c.out_point = "clip.mp4", start, start + 4.0
+    return c
+
+
+@pytest.fixture
+def ten_seconds(monkeypatch):
+    monkeypatch.setattr("vidbush.plan.live._file_s", lambda c: 10.0)
+
+
+def test_a_clip_shown_again_shows_other_seconds(ten_seconds, monkeypatch):
+    out = run([shot(0, 30.0, 4.0, [clip("shot_000", 1, "http://x/a")]),
+               shot(1, 200.0, 4.0, [clip("shot_001", 1, "http://x/a")], scene="s2")], [], monkeypatch)
+    assert [s.selected_candidate().in_point for s in out] == [0.0, 4.0]
+    assert not any(f.startswith(R.GAVE_WAY) for s in out for f in s.flags)
+
+
+def test_a_still_shown_again_takes_another_framing_and_one_that_has_none_is_refused(monkeypatch):
+    def film(width: int):
+        a, b = (real(f"shot_00{i}", 1, 1, url="http://x/a", width=width, height=width * 9 // 16) for i in (0, 1))
+        spare = real("shot_001", 2, 3, score=60.0, url="http://x/b")
+        return run([shot(0, 30.0, 4.0, [a]), shot(1, 200.0, 4.0, [b, spare], scene="s2")], [], monkeypatch)[1]
+    wide = film(2400)
+    assert wide.selected == "shot_001_local_1" and wide.framing != "full" and wide.selected_candidate().crop
+    assert film(900).selected == "shot_001_local_2"  # too small to crop: the same view again is refused
+
+
+def test_an_asset_is_shown_twice_and_a_third_time_only_when_nothing_else_fits(ten_seconds, monkeypatch):
+    def film(*spare: Any):
+        shots = [shot(i, 30.0 + 100 * i, 3.0, [clip(f"shot_00{i}", 1, "http://x/a")], scene=f"s{i}", beat=f"b{i}")
+                 for i in range(3)]
+        shots[2].candidates += spare
+        shots.insert(2, shot(7, 150.0, 3.0, [real("shot_007", 1, 4, url="http://x/between")], scene="s7", beat="b7"))
+        return run(shots, [], monkeypatch)[3]
+    other = film(real("shot_002", 2, 3, score=60.0, url="http://x/b"))
+    assert other.selected == "shot_002_local_2"
+    alone = film()
+    assert alone.selected == "shot_002_local_1" and alone.selected_candidate().in_point == 6.0
+    assert f"{R.GAVE_WAY}:repeat_too_often" in alone.flags and "gave way" in alone.judge_notes
+
+
+@pytest.mark.parametrize("shown_before, takes", [(False, "from the film"), (True, "second still")])
+def test_a_still_that_is_too_long_takes_a_new_picture_then_a_second_still_then_a_repeat(shown_before, takes, monkeypatch):
+    s = shot(1, 100.0, 7.0, [ai("shot_001", 1, 1, url="http://x/1"), ai("shot_001", 2, 3, url="http://x/2")])
+    s.intent, s.must_show = "Fishing boats leaving a harbour at dawn", ["fishing boats", "harbour"]
+    boats = far_shot("Fishing boats in a harbour", start=400.0, url="http://x/boats")
+    if not shown_before:  # judged, but the film shows another picture there
+        boats.candidates.append(real("shot_009", 5, 2, url="http://x/c"))
+        boats.selected = boats.candidates[1].id
+    out = run([s, boats], say("the boats left the harbour", 100, 107), monkeypatch)
+    second = [x for x in out if x.id == "shot_001b"][0].selected_candidate()
+    assert ("from_film" in second.flags) == (takes == "from the film") and R.is_ai(second) == (takes == "second still")
+
+
+def test_a_picture_inside_a_layout_counts_as_shown():
+    from vidbush.models import LayoutElement, LayoutSpec
+    a = shot(0, 30.0, 4.0, [real("shot_000", 1, 1, url="http://x/own")])
+    a.layout = LayoutSpec(kind=LayoutKind.split_comparison, elements=[LayoutElement(role="left", picture="shot_001_local_2")])
+    b = shot(1, 60.0, 4.0, [real("shot_001", 1, 3, url="http://x/b"), real("shot_001", 2, 4, url="http://x/left")])
+    from vidbush.judge.director_loop import asset_key
+    between = shot(2, 34.0, 26.0, [real("shot_002", 1, 2, url="http://x/c")])
+    assert R.repeat_break([a, between, b], 2, asset_key(b.candidates[1])) == "repeat_within_60s"
+
+
+def test_a_repair_that_cuts_and_joins_the_same_shot_comes_to_an_end(monkeypatch):
+    shots = [shot(0, 30.0, 6.0, [real("shot_000", 1, 1)]), shot(1, 36.0, 4.0, [real("shot_001", 1, 2)])]
+    calls = []
+
+    def fix(shots, i, rules, ctx, film):
+        calls.append(i)
+        shots.insert(i, shots[i].model_copy()) if len(calls) % 2 else shots.pop(i)
+        return "again"
+    monkeypatch.setattr(R, "fix", fix)
+    monkeypatch.setattr(R, "ai_breaks", lambda shots, i: [])
+    monkeypatch.setattr(R, "repeat_rules", lambda shots, i: ["repeat_too_often"] if i == 0 else [])
+    assert R._repairs(shots, _Ctx(), F.Film()) and len(calls) < 10
