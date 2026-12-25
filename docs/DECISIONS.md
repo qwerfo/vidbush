@@ -1334,4 +1334,10 @@ of the fitting time and the original judge 93%.
 - A figure taken from a cited fact must match the fact exactly, value and unit.
 - A provider that failed for want of balance is looked at again with a limit of 45 seconds per question. It held up the start of alaska_prod5 for more than five minutes.
 - `remake` stops with an error when any output of the stages up to the narration is missing: one missing record made alaska_prod5's first start speak a piece of the narration again (one chunk, stopped by hand).
+- When a panel finds no clear place, its last try may cover writing or up to a fifth of a framed picture, never a face. Before, four graphics were lost to a ship's name or a framed print.
+- Maps in a panel are larger (up to 0.49 of the width): a map nobody can read explains nothing.
+- A picture taken over from an earlier film as a filler does not bring its old verdict into another shot.
+- Before the render of alaska_prod5 Fable marked 14 places on its sheets. 22 pictures were exchanged by hand in this film's plan, only for pictures the film already had, and carry the flag `operator_pick`. Their old score is not claimed as a fit in the new place. The causes that are general were fixed in code; the exchanges themselves are this film's only.
+- The step chain over the fuel delivery was taken out: the footage already shows each step (Fable's judgement). A tile with the 1.3 million gallons took its place.
+- Fable's outline of Alaska over the lower 48 was tried as the first frame and taken back: on an equal area map the thin island chain is hardly seen, so the drawing seemed to deny the sentence. The road footage stays.
 - Open question for Adam: may a picture come back within 60 seconds in another framing, rather than a third AI still in a row? The rule is unchanged tonight.

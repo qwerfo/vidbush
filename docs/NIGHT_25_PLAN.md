@@ -58,7 +58,11 @@ subtitles posing as graphics, cards that label two photos and compare nothing.
 | 2 | faults | Opus | done 08:06 |
 | 2 | review of the merged change | Opus, fresh, twice | drawing and filling: 10 findings, 9 fixed. Planner and faults: 10 findings, being fixed |
 | 2 | last look at every new kind on light, dark and busy | Fable, fresh | done 08:53, all GO |
-| 3 | alaska_prod5 made, planning and picture search | lead | running since 09:02, log night25_scratch/prod5_run1.log |
+| 3a, 3b | alaska_prod5 made, planned, searched, judged | lead | done 10:20, about 1.6 USD |
+| 3c | sheets marked | Fable, fresh | done 10:30, 14 marks, 12 followed (night25_scratch/edit5.py) |
+| 3d | render | lead | running since 10:46, log night25_scratch/prod5_run7.log |
+| 3e | blind comparison | Fable, fresh | after the render: ab_sheet.py on both films |
+| 4 | full suite, merge, tag trunk-4 | lead | after the render, through the common lock |
 | 2 | runs over cuts, shape_compare, remake | lead | done 07:32 |
 
 ## Running jobs
