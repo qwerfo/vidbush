@@ -6,6 +6,7 @@ words. Every number written is the text given; an area may be drawn from it, a r
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Any, Optional
 
 import numpy as np
@@ -530,10 +531,35 @@ def min_width(text: str, f: Any, lines: int) -> float:
     return hi + 1
 
 
+@dataclass
+class Tag:
+    """The figure on a node: its rows in amber and in paper (amber marks only the newest node of a panel)."""
+
+    rows: list[list[Piece]]
+    gap: int
+    keep: bool  # always amber
+
+    @property
+    def w(self) -> int:
+        return max(r[0].w for r in self.rows)
+
+    @property
+    def h(self) -> int:
+        return sum(r[0].h for r in self.rows) + self.gap * (len(self.rows) - 1)
+
+    def put(self, frame: np.ndarray, x: float, y: float, o: float, hot: float) -> None:
+        for amber, paper in self.rows:
+            if hot < 1:
+                paper.put(frame, x, y, o)
+            amber.put(frame, x, y, o * hot)
+            y += amber.h + self.gap
+
+
 @register(LayoutKind.step_chain)
 class StepChain(PhoneComp):
     """Three to five nodes joined by arrows: across the page, or downward in a tall panel or when the labels are too
-    long to stand side by side. The node being spoken is lit; the ones before it stay readable."""
+    long to stand side by side. Every place is there from the start, empty until its words; the newest is amber, the
+    ones before it stay in full paper white."""
 
     share_start = (0.3, 0.2)
     ACROSS_MAX = 0.46  # of the frame's width: a strip that needs more would leave no place for the picture
@@ -553,8 +579,8 @@ class StepChain(PhoneComp):
         if not n:
             self.job.missing.append("step_chain: no node")
             return
-        self.r = self.fs(34, 28)
-        self.pad, self.arrow = self.fs(26, 18), self.fs(84, 46)
+        self.r = self.fs(34, 24)
+        self.pad, self.arrow = self.fs(26, 14), self.fs(84, 46)
         self.numbered = any(nd["no"] for nd in self.nodes)
         fl, ft = font("Medium", self.fs(self.lp, self.lp)), font("Bold", self.fs(self.lp, self.lp))
         tag_w = [max((min_width(x, ft, 2) for x, _ in nd["tags"]), default=0.0) for nd in self.nodes]
@@ -570,17 +596,28 @@ class StepChain(PhoneComp):
 
     def _texts(self, width: float, lines: int) -> None:
         for nd in self.nodes:
-            nd["p"] = self.piece(nd["text"], 58, self.lp, "Medium", max_w=width, lines=lines)
-            nd["t"] = [(self.piece(x, 58, self.lp, "Bold", "accent", width, 2), c) for x, c in nd["tags"]]
+            nd["p"] = self.piece(nd["text"], 72, self.lp, "Medium", max_w=width, lines=lines)
+            nd["t"] = [(self._tag(x, width), c) for x, c in nd["tags"]]
+
+    def _tag(self, text: str, width: float) -> "Tag":
+        """A figure on its node. Full frame it is large with its unit under it; in a panel one line in two colours."""
+        fig = None if self.panel else split_figure(text)
+        parts = [(text, 96, "Bold")] if fig is None else [(" ".join(x for x in fig[:2] if x), 96, "Black"), (fig[2], 52, "SemiBold")]
+        if self.panel:
+            parts = [(text, 72, "Bold")]
+        rows = [[self.piece(x, base, self.lp, w, col, width, 2) for col in ("accent", "paper")] for x, base, w in parts if x]
+        return Tag(rows, self.fs(22, 14), keep=not self.panel)
 
     def _build_across(self, n: int) -> None:
-        cw = min((self.bw - (n - 1) * self.arrow) / n, self.fs(470, 420))
+        cw = min((self.bw - (n - 1) * self.arrow) / n, self.fs(540, 420))
         self._texts(cw - 2 * self.pad, 3)
         g = self.fs(30, 22)
         head = 2 * self.r + g if self.numbered else self.fs(8, 6)
         th = max(nd["p"].h for nd in self.nodes)
         tags = max(sum(p.h + g for p, _ in nd["t"]) for nd in self.nodes)
         ch = self.pad + head + th + tags + self.pad + self.fs(8, 6)
+        if not self.panel:
+            ch = max(ch, self.fs(300))
         self.used_w, self.used_h = n * cw + (n - 1) * self.arrow, self.title_h + ch
         self.need[1] = self.used_h
         y = self.box[1] + self.title_h
@@ -598,7 +635,7 @@ class StepChain(PhoneComp):
     def _build_down(self, fl: Any, ft: Any) -> None:
         lead = self.pad + (2 * self.r + self.pad if self.numbered else 0)
         many = len(self.nodes) >= 4  # flat rows, or the list is as tall as the picture
-        lim = (0.38 if many else 0.24) * self.job.width
+        lim = (0.36 if many else 0.24) * self.job.width
         side = self.fs(44, 30)
         one = [text_width(nd["text"], fl) for nd in self.nodes]
         tag1 = [max((text_width(x, ft) for x, _ in nd["tags"]), default=0.0) for nd in self.nodes]
@@ -629,7 +666,6 @@ class StepChain(PhoneComp):
             for p, _c in under:
                 nd["at"].append((nd["tx"], yy))
                 yy += p.h + g
-            self.steps.append((nd["cue"].appear, y + ch))
             y += ch + gap
         self.gap = gap
         self.used_w = cw
@@ -658,8 +694,7 @@ class StepChain(PhoneComp):
             return
         for k, nd in enumerate(self.nodes):
             x0, y0, x1, y1 = (v + d for v, d in zip(nd["card"], (ox, oy, ox, oy)))
-            if not self.down:  # the empty places of a strip, so it is never a panel with a hole
-                _fill(frame, x0, y0, x1, y1, self.c_paper, 0.035 * _ease_in(t, self.t0))
+            _fill(frame, x0, y0, x1, y1, self.c_paper, 0.05 * _ease_in(t, self.t0))  # a place not yet spoken of stands empty
             c = nd["cue"]
             if t < c.appear:
                 continue
@@ -669,27 +704,27 @@ class StepChain(PhoneComp):
             o = _ease_in(t, c.appear + wait)
             if k:
                 self._arrow(frame, k, ez.ease_out_cubic(ez.progress(t, c.appear, c.appear + 0.3)),
-                            _mix(self.c_muted, self.c_accent, max(hot, 1 - o)), ox, oy)
+                            _mix(self.c_paper, self.c_accent, max(hot, 1 - o)), ox, oy)
             if o <= 0:
                 continue
-            _fill(frame, x0, y0, x1, y1, self.c_paper, 0.05 * o)
-            _fill(frame, x0, y0, x1, y1, self.c_accent, 0.13 * hot)
+            _fill(frame, x0, y0, x1, y1, self.c_paper, 0.07 * o)
+            _fill(frame, x0, y0, x1, y1, self.c_accent, 0.16 * hot)
             e = max(3, self.fs(7, 5))
             rule = (x0, y0, x0 + e, y1) if self.down else (x0, y0, x0 + (x1 - x0) * o, y0 + e)
-            _fill(frame, *rule, _mix(self.c_muted, self.c_accent, hot), o * (0.45 + 0.55 * hot))
-            dim = o * (0.72 + 0.28 * hot)
+            _fill(frame, *rule, _mix(self.c_paper, self.c_accent, hot), o)
             if nd["no"]:
                 self._badge(frame, k, nd, hot, o, ox, oy)
-            rise = self.fs(12, 8) * (1 - o)
-            nd["p"].put(frame, nd["tx"] + ox, nd["ty"] + oy + rise, dim)
-            for (p, tc), (tx, ty) in zip(nd["t"], nd["at"]):
+            w = wipe(nd["p"].spr, ez.ease_out_cubic(ez.progress(t, c.appear + wait, c.appear + wait + 0.4)))
+            if w is not None:  # written on, never a grey ghost of the word
+                blit(frame, w, nd["tx"] + ox, nd["ty"] - nd["p"].top + oy)
+            for (tag, tc), (tx, ty) in zip(nd["t"], nd["at"]):
                 q = _ease_in(t, max(tc.appear, c.appear + wait))
-                p.put(frame, tx + ox, ty + oy + self.fs(10, 6) * (1 - q), q * (0.72 + 0.28 * hot))
+                tag.put(frame, tx + ox, ty + oy + self.fs(10, 6) * (1 - q), q, 1.0 if tag.keep else hot)
 
     def _badge(self, frame: np.ndarray, k: int, nd: dict[str, Any], hot: float, o: float, ox: float, oy: float) -> None:
         x, y = nd["badge"][0] + ox, nd["badge"][1] + oy
         r = self.r * (0.8 + 0.2 * o)
-        ring = _mix(self.house.rgb("ink2"), self.c_muted, 0.75 * o)
+        ring = _mix(self.house.rgb("ink2"), self.c_paper, o)
         disc(frame, x, y, r, _mix(ring, self.c_accent, hot))
         if hot < 1:
             disc(frame, x, y, max(0.0, (r - max(2, self.fs(4, 3))) * (1 - hot)), self.house.rgb("ink2"))
