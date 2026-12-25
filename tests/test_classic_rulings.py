@@ -203,7 +203,7 @@ def test_a_judge_outage_is_not_swallowed_by_the_repeat_repair(monkeypatch):
 
     monkeypatch.setattr(dl, "add_ai", down)
     with pytest.raises(J.JudgeOutage):
-        R._new_still([shot(0, 30.0, 3.0, [real("shot_000", 1, 1)])], 0, "repeat_run", _Ctx())
+        R._new_still([shot(0, 30.0, 3.0, [real("shot_000", 1, 1)])], 0, "repeat_run", R.F.Film(), _Ctx())
 
 
 def test_selection_never_picks_an_asset_shown_within_a_minute_or_a_third_time_in_a_row():

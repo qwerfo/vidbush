@@ -8,6 +8,7 @@ Running it twice changes nothing.
   judge's note names the thing; a portrait shows one large face of the person named; a document is a page with text.
 What cannot be filled: number and date become a fact_tile, a name card the panel without portrait, a comparison a table
 when both sides hold a figure or differ by a word, the rest leaves the shot's own picture alone. A note says so.
+A panel name card never lies over a face its picture's record and the judge do not name as that person: it goes then.
 """
 from __future__ import annotations
 
@@ -38,26 +39,21 @@ _NOT_THE_PERSON = re.compile(r"\b(statue|bust|monument|memorial|grave|tomb|plaqu
 def complete_layouts(shotlist: ShotList, ctx: Any) -> dict[str, str]:
     """Fill or replace every layout that needs pictures; {shot id: what was done} for those replaced or dropped."""
     changed: dict[str, str] = {}
-    runs: dict[str, Optional[LayoutSpec]] = {}  # a graphic that goes on over cuts is settled once for all its shots
+    runs: dict[str, tuple[Optional[LayoutSpec], str]] = {}  # a graphic that goes on over cuts is settled once for all its shots
     shots = shotlist.shots
     for s in shots:
-        if s.layout is None or not needs_pictures(s.layout):
+        if s.layout is None or not (needs_pictures(s.layout) or s.layout.kind == LayoutKind.name_card):
             continue
         old, run = s.layout, s.layout.run
-        if run in runs and run:
-            new, why = runs[run], RUN_IS_PANEL
+        if run and run in runs:
+            new, why = runs[run]
         else:
-            why = RUN_IS_PANEL if run else fill(shots, s, ctx)
-            new = s.layout if not why else instead(old)
-            if run:  # a panel lies over a picture: one shot without any, and the graphic goes from all of them
-                if not all(x.selected_candidate() or _give_picture(x) for x in shots if x.layout and x.layout.run == run):
-                    new = None
-                runs[run] = new
+            new, why = _settle(shots, s, ctx)
+            if run:
+                runs[run] = new, why
         if new is not None and new.kind == old.kind and new.presentation == old.presentation:
             s.layout = new
             continue
-        if new is not None and s.selected_candidate() is None and not _give_picture(s):
-            new = None  # a panel lies over a picture
         name = old.kind.value
         if new is None:
             drop_layout(s, why)
@@ -71,7 +67,39 @@ def complete_layouts(shotlist: ShotList, ctx: Any) -> dict[str, str]:
         s.flags.append(f"{REPLACED}:{name}:{new.kind.value if new is not None else 'picture'}")
         s.judge_notes = " | ".join(x for x in (s.judge_notes, changed[s.id]) if x)
         ctx.log.info("layout replaced", shot=s.id, note=changed[s.id])
-    return changed
+    # a full layout that became a panel shows its shot's picture again, which another layout may have taken
+    return {**changed, **complete_layouts(shotlist, ctx)} if changed else changed
+
+
+def _settle(shots: Sequence[Shot], s: Shot, ctx: Any) -> tuple[Optional[LayoutSpec], str]:
+    """(what the layout of s, and of every shot it goes on over, becomes, why when that is not what was planned)."""
+    from .classic_rulings import _one_graphic
+    old, on = s.layout, [x for x in shots if x is s or _one_graphic(x, s)]
+    if not needs_pictures(old):  # a panel name card
+        new, why = old, ""
+    elif old.run and old.kind != LayoutKind.document_focus:
+        new, why = instead(old), RUN_IS_PANEL
+    else:
+        why = fill(shots, s, ctx)
+        if not why:
+            return (s.layout.model_copy(update={"presentation": "panel"}), RUN_IS_PANEL) if old.run else (s.layout, "")
+        new = instead(old)
+    # a panel lies over a picture: one shot without any, and the graphic goes from all of them
+    if new is not old and new is not None and not all(x.selected_candidate() or _give_picture(x) for x in on):
+        new = None
+    if new is not None and new.kind == LayoutKind.name_card and any(_somebody_else(x, new) for x in on):
+        return None, "the picture shows somebody else"
+    return new, why
+
+
+def _somebody_else(s: Shot, lay: LayoutSpec) -> bool:
+    """A face stands in the shot's picture and nothing says that it is the person the card names."""
+    from .classic_rulings import picture_evidence
+    c, said = s.selected_candidate(), [e.text for e in lay.elements if e.role == "name" and e.text]
+    if c is None or not said or all(I.name_in(n, picture_evidence(c)) for n in said):
+        return False
+    frames = _faces(c)
+    return not frames or any(boxes for boxes, _, _ in frames)  # one that cannot be read may show anybody
 
 
 def needs_pictures(lay: LayoutSpec) -> bool:
@@ -91,7 +119,7 @@ def fill(shots: Sequence[Shot], s: Shot, ctx: Any) -> str:
             return "the words would cover a face"
         set_background(s)
         return ""
-    if lay.presentation in (None, "full") and _words_late(s, narration_words(ctx)) and not _own_real(s):
+    if lay.presentation in (None, "full") and not lay.run and _words_late(s, narration_words(ctx)) and not _own_real(s):
         return "its words come late and the shot has no real picture to show until then"
     roles = PICTURE_ROLES[lay.kind]
     els = [e.model_copy() for e in lay.elements]
@@ -102,11 +130,13 @@ def fill(shots: Sequence[Shot], s: Shot, ctx: Any) -> str:
         return "a side of it is missing"
     pool = list(_judged(shots, s, float(ctx.settings.judge.threshold)))
     used: set[str] = set()
+    from .classic_rulings import _one_graphic
+    apart = [t for t in shots if t is s or not _one_graphic(t, s)]  # the shots it goes on over show the same page
     from .director_loop import asset_key
     for e in need:
         others = [o.text for o in need if o is not e]
         fits = [(c, d) for c, d in pool if asset_key(c) not in used and _shows(c, d, e, s, others)
-                and F.allowed(F.Film(), shots, s, c, s.start, s.end)]
+                and F.allowed(F.Film(), apart, s, c, s.start, s.end)]
         got = next((c for c, _ in fits if c.id == e.picture), fits[0][0] if fits else None)
         if got is None:
             return f"no judged picture shows {_wanted(s, e) or e.role}"

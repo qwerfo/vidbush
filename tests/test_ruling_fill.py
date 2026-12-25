@@ -308,6 +308,38 @@ def test_a_still_that_is_too_long_takes_a_new_picture_then_a_second_still_then_a
     assert ("from_film" in second.flags) == (takes == "from the film") and R.is_ai(second) == (takes == "second still")
 
 
+def test_a_repeat_planned_in_another_framing_gets_its_window(monkeypatch):
+    monkeypatch.setattr(F, "_crop", lambda path, w, h, framing: (0.1, 0.1, 0.68, 0.68) if framing == "tight" else None)
+    shots = [shot(0, 30.0, 4.0, [real("shot_000", 1, 1, url="http://x/a")]), shot(1, 130.0, 4.0, [real("shot_001", 1, 1, url="http://x/a")])]
+    shots[1].framing = "tight"
+    assert F.apply_view(shots, shots[1]) and shots[1].framing == "tight"
+    assert shots[1].selected_candidate().crop == [0.1, 0.1, 0.68, 0.68]
+
+
+def test_a_repair_asks_for_one_new_still_at_most(monkeypatch):
+    from vidbush.judge import director_loop as D
+    calls = []
+
+    def bad(s, ctx, *a, **k):
+        calls.append(s.id)
+        s.candidates.append(ai(s.id, 5 + len(calls), 5 + len(calls), score=20.0, reject_reason="wrong_subject"))
+        return s.candidates[-1]
+    monkeypatch.setattr(D, "add_ai", bad)
+    for rules in (["ai_over_4s"], ["repeat_too_often"]):
+        calls.clear()
+        shots = [shot(1, 100.0, 7.0, [ai("shot_001", 1, 1)])]
+        assert "kept" in R.fix(shots, 0, rules, _Ctx(), F.film_of(shots, [])) or rules == ["repeat_too_often"]
+        assert len(calls) <= 1 and (calls or rules == ["repeat_too_often"])
+
+
+def test_a_third_still_in_a_row_that_nothing_replaces_is_broken_up_before_it(monkeypatch):
+    stills = [shot(k, 100.0 + 4 * k, 4.0, [ai(f"shot_00{k}", 1, 1 + k, url=f"http://x/{k}")]) for k in range(3)]
+    stills[1].candidates.append(real("shot_001", 5, 9))  # only the middle one has a real picture of its own
+    monkeypatch.setattr(R, "_borrowed", lambda shots, i, film: None)
+    R.fix(stills, 2, R.ai_breaks(stills, 2), _Ctx(), F.film_of(stills, []))
+    assert [R.is_ai(s.selected_candidate()) for s in stills] == [True, False, True] and not R.ai_breaks(stills, 2)
+
+
 def test_a_picture_inside_a_layout_counts_as_shown():
     from vidbush.models import LayoutElement, LayoutSpec
     a = shot(0, 30.0, 4.0, [real("shot_000", 1, 1, url="http://x/own")])
