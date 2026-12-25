@@ -574,7 +574,7 @@ class EqualsCard(PhoneComp):
     of several parts (a sum), is set as an equation: in one row when that is not too wide, else line under line."""
 
     share_start = (0.22, 0.16)
-    ACROSS_MAX = 0.44  # of the frame's width; a wider equation is set line under line
+    ACROSS_MAX = 0.38  # of the frame's width; a wider equation is set line under line
 
     def build(self) -> None:
         left = self.job.first("left")
@@ -587,7 +587,7 @@ class EqualsCard(PhoneComp):
                 return
         many = len(rights) > 1
         floor = self.vp
-        base = 100 if many else 130
+        bases = (120, 96) if many else (130, 130)  # left term, right terms
         f = font("Black", self.fs(floor, floor))
         self.sw, self.sg = self.fs(70, 38), self.fs(44, 24)  # a sign and the gap beside it
         lead = self.sw + self.sg
@@ -607,9 +607,9 @@ class EqualsCard(PhoneComp):
         else:
             self.need_w(max(lw, lead + rw))
             lmax, rmax = self.bw, self.bw - lead
-        piece = lambda text, color, w: self.piece(text, base, floor, "Black", color, w, 2, tracking_em=0.01)  # noqa: E731
-        lp = piece(left[1].text.strip(), "paper", lmax)
-        rps = [piece(e.text.strip(), "accent2", rmax) for _i, e, _c in rights]
+        piece = lambda text, base, color, w: self.piece(text, base, floor, "Black", color, w, 2, tracking_em=0.01)  # noqa: E731
+        lp = piece(left[1].text.strip(), bases[0], "paper", lmax)
+        rps = [piece(e.text.strip(), bases[1], "accent2", rmax) for _i, e, _c in rights]
         g, desc = self.fs(56, 34), self.fs(16, 11)
         right_h = sum(p.h for p in rps) + g * max(0, len(rps) - 1)
         top = self.box[1] + self.title_h
