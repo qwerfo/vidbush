@@ -60,8 +60,8 @@ subtitles posing as graphics, cards that label two photos and compare nothing.
 | 2 | last look at every new kind on light, dark and busy | Fable, fresh | done 08:53, all GO |
 | 3a, 3b | alaska_prod5 made, planned, searched, judged | lead | done 10:20, about 1.6 USD |
 | 3c | sheets marked | Fable, fresh | done 10:30, 14 marks, 12 followed (night25_scratch/edit5.py) |
-| 3d | render | lead | running since 10:46, log night25_scratch/prod5_run7.log |
-| 3e | blind comparison | Fable, fresh | after the render: ab_sheet.py on both films |
+| 3d | render | lead | done 10:56, sound and length checks passed |
+| 3e | blind comparison | Fable, fresh | done 11:01: new film ahead in 9 of 12 minutes, 2 even. Repairs rendered from 11:11, log prod5_run9.log |
 | 4 | full suite, merge, tag trunk-4 | lead | after the render, through the common lock |
 | 2 | runs over cuts, shape_compare, remake | lead | done 07:32 |
 
