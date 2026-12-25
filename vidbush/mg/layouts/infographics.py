@@ -15,9 +15,9 @@ from ...models import LayoutKind
 from ...util import stable_hash
 from .. import easing as ez
 from ..house import MIN_LABEL_PX
-from ..textdraw import blit, disc, fill_poly, font, polyline, text_sprite, text_width, wrap
+from ..textdraw import blit, disc, fill_poly, font, polyline, text_sprite, text_width
 from . import register
-from .data import PHONE_PX, Chart, PhoneComp, Piece, _ease_in, _fill, _live, _min2, _mix, draw_roll, parse_value
+from .data import PHONE_PX, Chart, PhoneComp, Piece, _ease_in, _fill, _live, _min2, _mix, draw_roll, min_width, parse_value
 from .pictures import wipe
 from .panel import NEVER
 from .timing import Cue
@@ -526,16 +526,6 @@ class Share(PhoneComp, Chart):
 
 
 # ---------------------------------------------------------------- step chain
-
-def min_width(text: str, f: Any, lines: int) -> float:
-    """Narrowest width at which text wraps to at most `lines` lines."""
-    ws = text.split()
-    lo, hi = max((text_width(w, f) for w in ws), default=0.0), text_width(text, f)
-    for _ in range(12):
-        mid = (lo + hi) / 2
-        lo, hi = (lo, mid) if len(wrap(text, f, mid)) <= lines else (mid, hi)
-    return hi + 1
-
 
 @dataclass
 class Tag:

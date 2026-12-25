@@ -178,6 +178,16 @@ def _min2(text: str, f: Any, tr: float = 0.0) -> float:
                for k in range(1, len(ws)))
 
 
+def min_width(text: str, f: Any, lines: int) -> float:
+    """Narrowest width at which text wraps to at most `lines` lines."""
+    ws = text.split()
+    lo, hi = max((text_width(w, f) for w in ws), default=0.0), text_width(text, f)
+    for _ in range(12):
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if len(wrap(text, f, mid)) <= lines else (mid, hi)
+    return hi + 1
+
+
 def _fill(frame: np.ndarray, x0: float, y0: float, x1: float, y1: float, col: Sequence[int], a: float = 1.0) -> None:
     """Axis aligned rectangle, opaque or blended."""
     H, W = frame.shape[:2]

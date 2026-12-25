@@ -19,7 +19,7 @@ from ..house import MIN_BODY_PX, MIN_HEAD_PX, MIN_HERO_PX, MIN_LABEL_PX
 from ..textdraw import ELLIPSIS, Sprite, blit, fit_text, font, rect, scaled, text_sprite, text_width
 from . import register
 from .base import Footage, LayoutComp, LayoutJob, darken, framed, ink_ground
-from .data import PHONE_PX, PhoneComp, _ease_in, _fill, _live, _min2, smear
+from .data import PHONE_PX, PhoneComp, _ease_in, _fill, _live, _min2, min_width, smear
 
 NUMBER_RE = re.compile(r"^\s*(?P<pre>[$£€]?)(?P<num>\d[\d,]*(?:\.\d+)?)\s*(?P<suf>%|[a-zA-Z]{0,2}\b)?\s*(?P<unit>.*)$")
 ROLL_S = 0.25  # within the 0.3 s lead rule  # the digits roll only in the last moments before the spoken number, blurred: never readable
@@ -290,9 +290,9 @@ class NameCard(PhoneComp, PictureComp):
             for text, f in ((p["name"], fn), (p["role"], fr)):
                 if text:
                     one = text_width(text, f)
-                    self.need_w(side + 4 + (one if one <= lim else max(_min2(text, f), one / 1.8)))
-            p["np"] = self.piece(p["name"], 76, self.vp, "Bold", max_w=self.bw - side, lines=2)
-            p["rp"] = self.piece(p["role"], 52, self.lp, "Medium", "soft", self.bw - side, 2) if p["role"] else None
+                    self.need_w(side + 4 + (one if one <= lim else max(min_width(text, f, 3), one / 1.8)))
+            p["np"] = self.piece(p["name"], 76, self.vp, "Bold", max_w=self.bw - side, lines=3)
+            p["rp"] = self.piece(p["role"], 52, self.lp, "Medium", "soft", self.bw - side, 3) if p["role"] else None
             p["y"] = y
             y += p["np"].h
             if p["rp"] is not None:
