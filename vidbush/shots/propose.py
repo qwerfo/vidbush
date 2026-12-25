@@ -235,6 +235,7 @@ def propose(script: Script, research: Optional[Research], seats: Any, log: Any, 
 
 
 MENDED = "mended"  # the answers of the second round, kept beside the first ones
+ROUNDS = 2  # times what the checks refuse goes back to the seat
 MEND = """A check refused the proposals listed under "refused", each for the reason beside it. For each beat send a new one \
 that passes: correct the text, the anchor or the role, take the kind that fits what the words really say, or show another \
 fact of the same beat. "more than X" is no bar of X: write the bound in a fact_tile or an equals sign's place in words. \
@@ -243,27 +244,40 @@ Leave out what can only be shown by breaking a rule. "beats" gives the words. An
 
 def mend(raw: Proposed, script: Script, narration: Any, research: Optional[Research], ideas: Sequence[VisualIdea],
          spans: dict[str, tuple[float, float]], seats: Any, log: Any, work: Optional[Path] = None) -> Proposed:
-    """One second round: what the checks refused goes back to the seat with the reasons, once a film. The new answers
-    pass the same checks. Without a seat, or on a failure, raw as it is."""
+    """Two more rounds, once a film: what the checks refused goes back to the seat with the reasons, the second time
+    only for beats that still have nothing. The new answers pass the same checks. Without a seat, or on a failure, raw
+    as it is."""
     ask = getattr(seats, "llm_json", None)
     path = Path(work) / FILE if work is not None else None
     if not callable(ask) or not raw.graphics or path is None or not path.exists():
         return raw
-    data = read_json(path)
-    if any(k.startswith(MENDED) for k in data["answers"]):
+    if any(k.startswith(MENDED) for k in read_json(path)["answers"]):
         return raw
     ck = _Checker(G._Reader(narration, ideas), script, research)
-    refused = []
+    for k in range(ROUNDS):
+        raw, more = _round(raw, ck, spans, ask, log, path, k)
+        if not more:
+            break
+    return raw
+
+
+def _round(raw: Proposed, ck: _Checker, spans: dict[str, tuple[float, float]], ask: Any, log: Any, path: Path,
+           nth: int) -> tuple[Proposed, bool]:
+    refused, done = [], set()
     for item in _joined(raw.graphics, list(ck.beats)):
         notes: list[str] = []
         try:
             g, why = _one(item, ck, ck.rd, spans, notes)
         except (TypeError, ValueError, KeyError, AttributeError):
             continue
-        if g is None and why != "a call to action":
+        if g is not None:
+            done.add(str(item["beat"]))
+        elif why != "a call to action":
             refused.append({"proposal": item, "reason": "; ".join([why, *notes])})
+    if nth:
+        refused = [r for r in refused if str(r["proposal"].get("beat")) not in done]
     if not refused:
-        return raw
+        return raw, False
     order = list(ck.beats)
     from .seat import _params
     extra = {"timeout": TIMEOUT_S} if "timeout" in _params(ask) else {}
@@ -278,18 +292,19 @@ def mend(raw: Proposed, script: Script, narration: Any, research: Optional[Resea
         try:
             return ask("director", TASK, SYSTEM, json.dumps(body, ensure_ascii=False), "shotlist", **extra)
         except Exception as e:  # noqa: BLE001 - the first round stands
-            log.warn("graphic proposals: second round failed", error=str(e)[:300])
+            log.warn("graphic proposals: asking again failed", error=str(e)[:300])
             return None
 
     with ThreadPoolExecutor(WORKERS) as pool:
         new = [a for a in pool.map(one, [refused[k:k + size] for k in range(0, len(refused), size)]) if _usable(a)]
     if not new:
-        return raw
-    data["answers"].update({f"{MENDED}{k}": {"graphics": a["graphics"]} for k, a in enumerate(new)})
+        return raw, False
+    data = read_json(path)
+    data["answers"].update({f"{MENDED}{nth}_{k}": {"graphics": a["graphics"]} for k, a in enumerate(new)})
     write_json(path, data)
     got = merged(new)
-    log.info("graphic proposals: second round", refused=len(refused), new=len(got.graphics))
-    return raw.model_copy(update={"graphics": raw.graphics + got.graphics})
+    log.info("graphic proposals: asked again", refused=len(refused), new=len(got.graphics))
+    return raw.model_copy(update={"graphics": raw.graphics + got.graphics}), True
 
 
 def merged(answers: Sequence[Any]) -> Proposed:
@@ -495,13 +510,6 @@ class _Checker:
                 if [t for t, _k in toks[i:i + len(want)]] == want:
                     return toks[i][1], toks[i + len(want) - 1][1]
         return None
-
-    def homonym(self, name: str, region: str) -> Any:
-        """The one place of that name inside the state or country given, else None."""
-        from ..mg import geo
-        box = geo.region_bbox(region) or geo.country_bbox(region) if region else None
-        inside = [h for h in geo.candidates(name) if box and box[0] <= h.lat <= box[2] and box[1] <= h.lon <= box[3]]
-        return inside[0] if len(inside) == 1 else None
 
     def elsewhere(self, text: str, own: str, beat: str) -> str:
         """A name in a label that neither its sentences nor its beat say: the script does not join them ('Bergen,
@@ -835,6 +843,7 @@ def _marked(g: G.Graphic, item: dict[str, Any], stars: int) -> G.Graphic:
 def _place_graphic(item: dict[str, Any], found: list[tuple[str, str, int, int]], ck: _Checker, rd: G._Reader,
                    spans: dict[str, tuple[float, float]], stars: int) -> tuple[Optional[G.Graphic], str]:
     """A map from the names the model gives: coordinates, routes and distances come from the checked geography."""
+    from ..mg import geo
     from .seat import verify_map
     beat = str(item["beat"])
     places = [(t, lo) for r, t, lo, _hi in found if r == "place"]
@@ -847,19 +856,16 @@ def _place_graphic(item: dict[str, Any], found: list[tuple[str, str, int, int]],
     unknown = [n for n in names if not set(I.norm_tokens(n)) <= ck.vocabulary]
     if unknown:
         return None, f"'{unknown[0]}' is not in the script"
+    inside = {str(e.get("text") or "").strip(): str(e.get("in") or "") for e in item["elements"]}
     spec = verify_map(MotionSpec(kind=MotionKind.map, duration=6.0, payload={
-        "markers": [{"place": p, "label": p} for p, _lo in places], "routes": routes[:1]}), ck.beats[beat].text)
+        "markers": [{"place": p, "label": p, "in": inside.get(p, "")} for p, _lo in places], "routes": routes[:1]}), ck.beats[beat].text)
     marks = spec.payload.get("markers") if spec is not None else []
     lost = [n for n in dict.fromkeys(names) if n.lower() not in {str(m.get("label") or "").lower() for m in marks}]
-    for name in list(lost):  # a town that shares its name: the state the seat gives picks one the gazetteer knows
-        hit = ck.homonym(name, next((str(e.get("in") or "") for e in item["elements"] if str(e.get("text") or "").strip() == name), ""))
-        if hit is not None and spec is not None:
-            marks.append({"label": name, "lat": hit.lat, "lon": hit.lon})
-            lost.remove(name)
     if not marks or lost and len(marks) < 2:
+        shared = [n for n in lost if len(geo.candidates(n)) > 1]
+        if shared:
+            return None, f"several places are called {shared[0]}: give the state or country of this one in \"in\""
         return None, f"not known on the map: {', '.join(lost)}"
-    if spec is not None:
-        spec.payload["markers"] = marks
     lo, hi = found[0][2], found[0][3]
     idea = VisualIdea(beat_id=beat, family="footage", intent="map", anchor=rd.say(lo, hi), overlay=spec)
     got = G.map_graphics(rd, [idea], spans)

@@ -219,6 +219,13 @@ def lookup(name: str, us_bias: bool = False, *, near: Sequence[tuple[float, floa
     return None
 
 
+def homonym(name: str, region: str) -> Optional[GeoHit]:
+    """The one place of that name inside the state or country given, else None."""
+    box = region_bbox(region) or country_bbox(region) if region else None
+    inside = [h for h in candidates(name) if box and box[0] <= h.lat <= box[2] and box[1] <= h.lon <= box[3]]
+    return inside[0] if len(inside) == 1 else None
+
+
 def _variants(name: str) -> list[str]:
     n = norm(name)
     out = [n]

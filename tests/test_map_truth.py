@@ -305,3 +305,14 @@ def test_far_apart_places_keep_their_well_known_hits_without_a_view():
     pts = {m["label"]: (m["lat"], m["lon"]) for m in verify_map(spec).payload["markers"]}
     assert pts["Jacksonville"][1] > -85  # Florida, the well known one
     assert "Santa Monica" not in pts or pts["Santa Monica"][1] < -117  # California or no dot, never Texas
+
+
+def test_a_shared_name_with_its_state_is_the_place_in_that_state_and_joins_the_route() -> None:
+    from vidbush.mg import geo
+    assert geo.lookup("Santa Monica", small=True) is None and geo.homonym("Santa Monica", "California").lon < -118
+    assert geo.homonym("Santa Monica", "Texas").lon > -98 and geo.homonym("Santa Monica", "Ohio") is None
+    spec = verify_map(MotionSpec(kind=MotionKind.map, duration=6.0, payload={
+        "markers": [{"place": "Santa Monica", "in": "California"}, {"place": "Jacksonville", "in": ""}],
+        "routes": [{"from_place": "Santa Monica", "to_place": "Jacksonville", "via": "road"}]}))
+    assert spec is not None and len(spec.payload["markers"]) == 2 and spec.payload["routes"][0]["points"]
+    assert min(m["lon"] for m in spec.payload["markers"]) < -118

@@ -691,12 +691,17 @@ def verify_map(spec: MotionSpec, *context: str) -> Optional[MotionSpec]:
     # so a small town drawn beside Talkeetna is the Alaska one, not one in another state.
     named = [m.get("place") or m.get("label") for m in _dicts(p.get("markers"))]
     named += [r.get(k) for r in _dicts(p.get("routes")) for k in ("from_place", "to_place")]
-    first = [h for h in (resolve(n) for n in named) if h is not None]
+    # a town that shares its name: the state or country its marker gives picks the one place inside it
+    known = {str(m.get("place")): h for m in _dicts(p.get("markers"))
+             if m.get("in") and (h := geo.homonym(str(m.get("place")), str(m["in"]))) is not None}
+    first = [h for h in (known.get(str(n)) or resolve(n) for n in named) if h is not None]
     # the map's other places are the context a homonym is judged by; the view centre only when none resolves
     near = [(h.lat, h.lon) for h in first] or ([tuple(view[0])] if view else [])
     _resolve = resolve
 
     def resolve(name: Any) -> Optional[geo.GeoHit]:  # noqa: F811 - the near-aware resolver every check uses
+        if str(name) in known:
+            return known[str(name)]
         # The plain hit (the well known place) wins unless it is off the director's own view: near only places a
         # name the plain lookup cannot, or one whose plain hit is off the map. The centre of far apart places is
         # no place at all (Santa Monica and Jacksonville averaged to Texas and picked the Texas homonyms). A place
